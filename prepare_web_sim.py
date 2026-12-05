@@ -943,12 +943,10 @@ def main() -> None:
         })
         extra_excl_geoms.append(Point(hx, hy).buffer(4.5))
 
-    # T-bar bottom wooden huts (Center L1, North L5, West L2/L3/L4/L6) from OSM footprints + 1m imagery clearings
+    # T-bar bottom wooden huts (Center L1, West L2/L3/L4/L6; North L5 equalized below)
     tbar_base_osm_ids = [
         # Center L1
         194251368, 1461313572, 194251406, 1461313574, 1461313573, 194251475, 194251394,
-        # North L5
-        194440404,
         # Lower West L3
         1466215052, 1466215053, 1466215051, 1466215050, 1466215056, 1466215040, 1466215057, 1466215055, 1466215058,
         # Upper West L6
@@ -985,13 +983,37 @@ def main() -> None:
         lift_bots[int(idx_l)] = (bp.x, bp.y)
 
     tbar_sat_huts = [
-        # North L5 companion hut east of station clearing
-        (lift_bots[5][0] + 14.0, lift_bots[5][1] - 4.0, 8.5, 5.8, 0.44, 0.12),
         # Middle West L2 station wooden hut
         (lift_bots[2][0] + 12.0, lift_bots[2][1] + 10.0, 7.8, 5.4, 0.42, -0.45),
         # Far West L4 station wooden hut
         (lift_bots[4][0] + 14.0, lift_bots[4][1] - 16.0, 7.8, 5.4, 0.42, 0.35),
     ]
+
+    # North L5 entry huts: 5 equalized perpendicular-ish houses
+    # (tight uphill row of 3 above + 1 lower + 1 lower-far duplicate across clearing)
+    l5_raw = lifts_gdf.iloc[5].geometry
+    l5_p0, l5_p1 = l5_raw.interpolate(0.0), l5_raw.interpolate(l5_raw.length)
+    l5_z0 = float(bilinear_sample(dem_3, tf_3, np.array([l5_p0.x]), np.array([l5_p0.y]))[0])
+    l5_z1 = float(bilinear_sample(dem_3, tf_3, np.array([l5_p1.x]), np.array([l5_p1.y]))[0])
+    l5_bt = l5_raw if l5_z0 <= l5_z1 else LineString(list(reversed(l5_raw.coords)))
+    l5_b = l5_bt.interpolate(0.0)
+    l5_n = l5_bt.interpolate(min(l5_bt.length, 60.0))
+    l5_len = max(1e-4, math.hypot(l5_n.x - l5_b.x, l5_n.y - l5_b.y))
+    ux5, uy5 = (l5_n.x - l5_b.x) / l5_len, (l5_n.y - l5_b.y) / l5_len
+    rx5, ry5 = uy5, -ux5  # UTM uphill-right vector
+    # Ridge (+X local) perpendicular to North L5 line: matches Three.js rightVec = (rx5, -ry5)
+    yaw_l5_perp = math.atan2(ry5, rx5)
+    north_hut_offsets = [
+        (+18.5, -14.5, -0.02),  # Row #1 (above)
+        (+26.5, -14.5, +0.02),  # Row #2 (above dup 1)
+        (+34.5, -14.5, -0.01),  # Row #3 (above dup 2)
+        (-2.5,  -14.5, +0.03),  # Below #1
+        (+4.5,  -34.0, -0.03),  # Below #2 (further from lift & slightly higher)
+    ]
+    for along_m, across_m, dyaw in north_hut_offsets:
+        hx = l5_b.x + ux5 * along_m + rx5 * across_m
+        hy = l5_b.y + uy5 * along_m + ry5 * across_m
+        tbar_sat_huts.append((hx, hy, 9.2, 6.4, 0.42, round(yaw_l5_perp + dyaw, 4)))
     for hx, hy, lm, wm, hu, hyaw in tbar_sat_huts:
         hz = float(bilinear_sample(dem_3, tf_3, np.array([hx]), np.array([hy]))[0])
         huts_list.append({

@@ -211,20 +211,6 @@
       "yaw": -2.1285
     },
     {
-      "osm_id": 194440404,
-      "kind": "base_hut",
-      "has_smoke": true,
-      "pos": [
-        -24.439,
-        23.21,
-        -46.638
-      ],
-      "length_u": 1.042,
-      "width_u": 0.765,
-      "height_u": 0.44,
-      "yaw": 3.1144
-    },
-    {
       "osm_id": 1466215052,
       "kind": "base_hut",
       "has_smoke": true,
@@ -425,20 +411,6 @@
       "kind": "base_hut",
       "has_smoke": true,
       "pos": [
-        -23.5,
-        22.727,
-        -48.573
-      ],
-      "length_u": 0.85,
-      "width_u": 0.58,
-      "height_u": 0.44,
-      "yaw": 0.12
-    },
-    {
-      "osm_id": 0,
-      "kind": "base_hut",
-      "has_smoke": true,
-      "pos": [
         -147.999,
         21.43,
         -81.382
@@ -461,6 +433,76 @@
       "width_u": 0.54,
       "height_u": 0.42,
       "yaw": 0.35
+    },
+    {
+      "osm_id": 0,
+      "kind": "base_hut",
+      "has_smoke": true,
+      "pos": [
+        -24.445,
+        23.204,
+        -46.667
+      ],
+      "length_u": 0.92,
+      "width_u": 0.64,
+      "height_u": 0.42,
+      "yaw": 2.6517
+    },
+    {
+      "osm_id": 0,
+      "kind": "base_hut",
+      "has_smoke": true,
+      "pos": [
+        -24.807,
+        23.347,
+        -45.954
+      ],
+      "length_u": 0.92,
+      "width_u": 0.64,
+      "height_u": 0.42,
+      "yaw": 2.6917
+    },
+    {
+      "osm_id": 0,
+      "kind": "base_hut",
+      "has_smoke": true,
+      "pos": [
+        -25.169,
+        23.45,
+        -45.241
+      ],
+      "length_u": 0.92,
+      "width_u": 0.64,
+      "height_u": 0.42,
+      "yaw": 2.6617
+    },
+    {
+      "osm_id": 0,
+      "kind": "base_hut",
+      "has_smoke": true,
+      "pos": [
+        -23.494,
+        22.735,
+        -48.54
+      ],
+      "length_u": 0.92,
+      "width_u": 0.64,
+      "height_u": 0.42,
+      "yaw": 2.7017
+    },
+    {
+      "osm_id": 0,
+      "kind": "base_hut",
+      "has_smoke": true,
+      "pos": [
+        -22.072,
+        23.003,
+        -47.032
+      ],
+      "length_u": 0.92,
+      "width_u": 0.64,
+      "height_u": 0.42,
+      "yaw": 2.6417
     },
     {
       "osm_id": 564239353,

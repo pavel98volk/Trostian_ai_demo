@@ -363,12 +363,18 @@ export function buildSkiersSimulation(
   let skiGearSlot = 0;
   let boardGearSlot = 0;
 
+  const TBAR_BOARD_OFFSET_U = 0.58; // Catch бугель ~5.8 m uphill past rotating 4-leg station
+  const TBAR_UNROLL_LAG_U = 0.52;
+  for (const ls of liftSimData) {
+    ls.boardU = ls.isChair ? 0 : Math.min(0.08, TBAR_BOARD_OFFSET_U / Math.max(1, ls.upCable.totalLen));
+  }
+
   // Round-robin even carrier pool across all 6 T-bars (L1..L6)
   const tbarInitialCarriers = [];
   const perTbarCars = [1, 2, 3, 4, 5, 6].map((lid) => {
     const ls = liftSimData[lid];
     if (!ls) return [];
-    const up = ls.carriers.filter((c) => c.side === 'up');
+    const up = ls.carriers.filter((c) => c.side === 'up' && c.baseU >= ls.boardU + 0.015);
     const step = Math.max(2, Math.floor(up.length / (isMobile ? 7 : 14)));
     return up.filter((_, idx) => idx % step === 0).map((car) => ({ lid, car }));
   });
@@ -607,8 +613,6 @@ export function buildSkiersSimulation(
     return out;
   }
 
-  const TBAR_UNROLL_LAG_U = 0.52;
-
   for (const ls of liftSimData) {
     ls.midCableU = -1;
     ls.midApproachRoute = (routesByLift.get(ls.id) || []).find((r) => r.to_mid_station) || null;
@@ -689,7 +693,7 @@ export function buildSkiersSimulation(
       for (const car of ls.carriers) {
         if (car.side !== 'up' || car.riders.length > 0) continue;
         const u = getCarrierPoseInto(ls, car, sCarPos, sCarDir);
-        if (q.length > 0 && u < 0.045) {
+        if (q.length > 0 && (ls.isChair ? u < 0.045 : u >= ls.boardU && u <= ls.boardU + 0.028)) {
           // Snowboarders board T-bar solo so their sideways board fits cleanly
           const canPairTwo = !ls.isChair && q.length >= 2 && !q[0].isSnowboarder && !q[1].isSnowboarder && Math.random() < 0.65;
           const count = canPairTwo ? 2 : 1;
@@ -740,10 +744,19 @@ export function buildSkiersSimulation(
         const botPt = ls.upCable.samples[0];
         sUpDir.subVectors(ls.upCable.samples[1], botPt).normalize();
         sRight.set(-sUpDir.z, 0, sUpDir.x).normalize();
-        sWaitPos
-          .copy(botPt)
-          .addScaledVector(sUpDir, -0.35 - Math.max(0, qIdx) * 0.22)
-          .addScaledVector(sRight, qIdx % 2 === 0 ? -0.07 : 0.07);
+        if (ls.isChair) {
+          sWaitPos
+            .copy(botPt)
+            .addScaledVector(sUpDir, -0.35 - Math.max(0, qIdx) * 0.22)
+            .addScaledVector(sRight, qIdx % 2 === 0 ? -0.07 : 0.07);
+        } else {
+          // Wait uphill just past the 4-leg station & clear of the uptrack
+          const qi = Math.max(0, qIdx);
+          sWaitPos
+            .copy(botPt)
+            .addScaledVector(sUpDir, TBAR_BOARD_OFFSET_U - qi * 0.04)
+            .addScaledVector(sRight, 0.24 + qi * 0.16);
+        }
         sk.yaw = Math.atan2(sUpDir.x, sUpDir.z);
         sk.bodyYaw = sk.yaw;
         sampleSkiSurface(sWaitPos.x, sWaitPos.z, sk.yaw);
@@ -795,7 +808,7 @@ export function buildSkiersSimulation(
           sk.terrainRoll = 0;
           sk.roll = 0;
         } else {
-          const lagFrac = smoothstep(0.0, 0.035, uCable) * (1.0 - smoothstep(0.93, 0.968, uCable));
+          const lagFrac = smoothstep(ls.boardU, ls.boardU + 0.035, uCable) * (1.0 - smoothstep(0.93, 0.968, uCable));
           const uLag = (TBAR_UNROLL_LAG_U * lagFrac) / ls.upCable.totalLen;
           const uRider = Math.max(0.0, uCable - uLag);
           sampleCableInto(ls.upCable, uRider, sRiderPos, sRiderDir);
