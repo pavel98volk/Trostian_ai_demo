@@ -11,6 +11,7 @@ import { buildSkiLifts } from './lifts.js';
 import { buildSkiersSimulation } from './skiers.js';
 import { buildWinterAtmosphere } from './atmosphere.js';
 import { buildSkiTrails } from './trails.js';
+import { buildSnowSpray } from './snowSpray.js';
 import { buildLandmarks } from './landmarks.js';
 
 function createSpruceGeometry(isMobile) {
@@ -300,16 +301,19 @@ async function init() {
   const landmarksCtrl = buildLandmarks(landmarksData, metalMat, sampleTerrainY);
   scene.add(landmarksCtrl.group);
 
-  // 5. Lightweight Carved-Snow & Snowboard Trails + 4x Optimized Skiers & Snowboarders Simulation
+  // 5. Lightweight Carved-Snow & Snowboard Trails + Screen-Space Snow Spray + Seated/Skiing Crowd
   const trailsCtrl = buildSkiTrails(isMobile);
   scene.add(trailsCtrl.mesh);
+  const sprayCtrl = buildSnowSpray(isMobile);
+  scene.add(sprayCtrl.points);
   const skiersCtrl = buildSkiersSimulation(
     liftsCtrl,
     skiGraph,
     sampleTerrainY,
     sampleTerrainNormal,
     trailsCtrl,
-    isMobile
+    isMobile,
+    sprayCtrl
   );
   scene.add(skiersCtrl.group);
 
@@ -711,8 +715,9 @@ async function init() {
     lastT = now;
 
     liftsCtrl.advanceLifts(dt);
-    skiersCtrl.updateSkiers(dt, now * 0.001);
+    skiersCtrl.updateSkiers(dt, now * 0.001, camera.position);
     trailsCtrl.update(now * 0.001);
+    sprayCtrl.update(now * 0.001, renderer.domElement.height);
     landmarksCtrl.updateLandmarks(now * 0.001);
     liftsCtrl.updateCarrierVisuals();
     atmoCtrl.updateAtmosphere(dt);

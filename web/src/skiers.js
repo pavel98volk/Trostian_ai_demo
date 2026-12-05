@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-function mergeBodyPartsWithId(parts) {
+function mergeBodyPartsWithSit(parts, sitParts = null) {
   let totalV = 0;
   let totalI = 0;
   for (const p of parts) {
@@ -9,15 +9,23 @@ function mergeBodyPartsWithId(parts) {
   }
   const pos = new Float32Array(totalV * 3);
   const norm = new Float32Array(totalV * 3);
+  const sitPos = sitParts ? new Float32Array(totalV * 3) : null;
+  const sitNorm = sitParts ? new Float32Array(totalV * 3) : null;
   const partAttr = new Float32Array(totalV);
   const idx = new Uint32Array(totalI);
   let vo = 0;
   let io = 0;
-  for (const p of parts) {
+  for (let pi = 0; pi < parts.length; pi++) {
+    const p = parts[pi];
     const g = p.geo;
     const vc = g.attributes.position.count;
     pos.set(g.attributes.position.array, vo * 3);
     norm.set(g.attributes.normal.array, vo * 3);
+    if (sitParts) {
+      const sg = sitParts[pi].geo;
+      sitPos.set(sg.attributes.position.array, vo * 3);
+      sitNorm.set(sg.attributes.normal.array, vo * 3);
+    }
     partAttr.fill(p.part, vo, vo + vc);
     if (g.index) {
       const gi = g.index.array;
@@ -32,6 +40,10 @@ function mergeBodyPartsWithId(parts) {
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   out.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+  if (sitPos && sitNorm) {
+    out.setAttribute('aSitPos', new THREE.BufferAttribute(sitPos, 3));
+    out.setAttribute('aSitNormal', new THREE.BufferAttribute(sitNorm, 3));
+  }
   out.setAttribute('aPart', new THREE.BufferAttribute(partAttr, 1));
   out.setIndex(new THREE.BufferAttribute(idx, 1));
   return out;
@@ -46,13 +58,80 @@ function makeTrapezoidTorso(topR, botR, h) {
   return t;
 }
 
+function makeSittingPoseParts({ hasPoles, isAero, isSnowboarder }) {
+  // Topology matches standing pose 1-to-1 so GPU morphing requires 0 extra draw calls
+  const sit = [];
+
+  const torso = makeTrapezoidTorso(isAero ? 0.046 : 0.048, isAero ? 0.060 : 0.064, isAero ? 0.15 : isSnowboarder ? 0.155 : 0.16);
+  torso.rotateX(-0.08); // Slight relaxed lean against chair backrest
+  torso.translate(0, 0.228, -0.024);
+  sit.push({ geo: torso, part: 1 });
+
+  const armW = isAero ? 0.028 : 0.030;
+  const armH = isAero ? 0.105 : isSnowboarder ? 0.135 : 0.13;
+  const armL = new THREE.BoxGeometry(armW, armH, armW);
+  armL.rotateZ(-0.14);
+  armL.rotateX(-0.58);
+  armL.translate(-0.070, 0.205, 0.016);
+  sit.push({ geo: armL, part: 1 });
+
+  const armR = new THREE.BoxGeometry(armW, armH, armW);
+  armR.rotateZ(0.14);
+  armR.rotateX(-0.58);
+  armR.translate(0.070, 0.205, 0.016);
+  sit.push({ geo: armR, part: 1 });
+
+  // Horizontal thighs resting flat along chair seat pan (hip -0.024 -> knee +0.066)
+  const thW = isSnowboarder ? 0.038 : 0.036;
+  const thD = isSnowboarder ? 0.040 : 0.038;
+  const thighL = new THREE.BoxGeometry(thW, 0.092, thD);
+  thighL.rotateX(Math.PI * 0.5 - 0.06);
+  thighL.translate(-0.032, 0.146, 0.020);
+  sit.push({ geo: thighL, part: 0 });
+
+  const thighR = new THREE.BoxGeometry(thW, 0.092, thD);
+  thighR.rotateX(Math.PI * 0.5 - 0.06);
+  thighR.translate(0.032, 0.146, 0.020);
+  sit.push({ geo: thighR, part: 0 });
+
+  // Lower shins/boots bent down ~90 deg at knee dangling below seat front edge
+  const shinL = new THREE.BoxGeometry(thW, 0.092, thD);
+  shinL.rotateX(-0.14);
+  shinL.translate(-0.032, 0.096, 0.068);
+  sit.push({ geo: shinL, part: 0 });
+
+  const shinR = new THREE.BoxGeometry(thW, 0.092, thD);
+  shinR.rotateX(-0.14);
+  shinR.translate(0.032, 0.096, 0.068);
+  sit.push({ geo: shinR, part: 0 });
+
+  if (hasPoles) {
+    const poleLen = isAero ? 0.25 : 0.22;
+    const poleL = new THREE.CylinderGeometry(isAero ? 0.0055 : 0.006, 0.0045, poleLen, 3, 1, true);
+    poleL.rotateX(1.18);
+    poleL.translate(-0.084, 0.162, 0.035);
+    sit.push({ geo: poleL, part: 0 });
+
+    const poleR = new THREE.CylinderGeometry(isAero ? 0.0055 : 0.006, 0.0045, poleLen, 3, 1, true);
+    poleR.rotateX(1.18);
+    poleR.translate(0.084, 0.162, 0.035);
+    sit.push({ geo: poleR, part: 0 });
+  }
+
+  const head = new THREE.IcosahedronGeometry(0.044, 0);
+  head.translate(0, 0.345, -0.015);
+  sit.push({ geo: head, part: 2 });
+
+  return sit;
+}
+
 function createPersonGeometries() {
   // Ground-contact skis & snowboard kept separate from upright bodies so ONLY gear pitches with slope
   const skiL = new THREE.BoxGeometry(0.026, 0.012, 0.34);
   skiL.translate(-0.034, 0.008, 0.02);
   const skiR = new THREE.BoxGeometry(0.026, 0.012, 0.34);
   skiR.translate(0.034, 0.008, 0.02);
-  const skisGeo = mergeBodyPartsWithId([
+  const skisGeo = mergeBodyPartsWithSit([
     { geo: skiL, part: 0 },
     { geo: skiR, part: 0 },
   ]);
@@ -78,13 +157,19 @@ function createPersonGeometries() {
   stdArmR.translate(0.072, 0.213, 0.039);
   stdParts.push({ geo: stdArmR, part: 1 });
 
-  const stdLegL = new THREE.BoxGeometry(0.036, 0.13, 0.040);
-  stdLegL.translate(-0.032, 0.08, 0);
-  stdParts.push({ geo: stdLegL, part: 0 });
+  const stdThighL = new THREE.BoxGeometry(0.036, 0.076, 0.038);
+  stdThighL.translate(-0.032, 0.118, 0);
+  stdParts.push({ geo: stdThighL, part: 0 });
+  const stdThighR = new THREE.BoxGeometry(0.036, 0.076, 0.038);
+  stdThighR.translate(0.032, 0.118, 0);
+  stdParts.push({ geo: stdThighR, part: 0 });
 
-  const stdLegR = new THREE.BoxGeometry(0.036, 0.13, 0.040);
-  stdLegR.translate(0.032, 0.08, 0);
-  stdParts.push({ geo: stdLegR, part: 0 });
+  const stdShinL = new THREE.BoxGeometry(0.036, 0.076, 0.038);
+  stdShinL.translate(-0.032, 0.048, 0);
+  stdParts.push({ geo: stdShinL, part: 0 });
+  const stdShinR = new THREE.BoxGeometry(0.036, 0.076, 0.038);
+  stdShinR.translate(0.032, 0.048, 0);
+  stdParts.push({ geo: stdShinR, part: 0 });
 
   const stdPoleL = new THREE.CylinderGeometry(0.006, 0.0045, 0.22, 3, 1, true);
   stdPoleL.rotateX(0.22);
@@ -119,15 +204,23 @@ function createPersonGeometries() {
   aeroArmR.translate(0.068, 0.212, 0.045);
   aeroParts.push({ geo: aeroArmR, part: 1 });
 
-  const aeroLegL = new THREE.BoxGeometry(0.036, 0.125, 0.038);
-  aeroLegL.rotateX(-0.18);
-  aeroLegL.translate(-0.032, 0.075, -0.008);
-  aeroParts.push({ geo: aeroLegL, part: 0 });
+  const aeroThighL = new THREE.BoxGeometry(0.036, 0.072, 0.038);
+  aeroThighL.rotateX(-0.24);
+  aeroThighL.translate(-0.032, 0.106, -0.014);
+  aeroParts.push({ geo: aeroThighL, part: 0 });
+  const aeroThighR = new THREE.BoxGeometry(0.036, 0.072, 0.038);
+  aeroThighR.rotateX(-0.24);
+  aeroThighR.translate(0.032, 0.106, -0.014);
+  aeroParts.push({ geo: aeroThighR, part: 0 });
 
-  const aeroLegR = new THREE.BoxGeometry(0.036, 0.125, 0.038);
-  aeroLegR.rotateX(-0.18);
-  aeroLegR.translate(0.032, 0.075, -0.008);
-  aeroParts.push({ geo: aeroLegR, part: 0 });
+  const aeroShinL = new THREE.BoxGeometry(0.036, 0.072, 0.038);
+  aeroShinL.rotateX(-0.10);
+  aeroShinL.translate(-0.032, 0.044, -0.002);
+  aeroParts.push({ geo: aeroShinL, part: 0 });
+  const aeroShinR = new THREE.BoxGeometry(0.036, 0.072, 0.038);
+  aeroShinR.rotateX(-0.10);
+  aeroShinR.translate(0.032, 0.044, -0.002);
+  aeroParts.push({ geo: aeroShinR, part: 0 });
 
   const aeroPoleL = new THREE.CylinderGeometry(0.0055, 0.0045, 0.25, 3, 1, true);
   aeroPoleL.rotateX(Math.PI * 0.5 + 0.09);
@@ -150,7 +243,6 @@ function createPersonGeometries() {
   snbTorso.translate(0, 0.20, 0);
   snbParts.push({ geo: snbTorso, part: 1 });
 
-  // Outstretched balance arms toward nose (+Z) and tail (-Z)
   const snbArmFront = new THREE.BoxGeometry(0.028, 0.135, 0.028);
   snbArmFront.rotateX(-1.12);
   snbArmFront.translate(0.024, 0.228, 0.092);
@@ -161,16 +253,23 @@ function createPersonGeometries() {
   snbArmBack.translate(-0.024, 0.228, -0.092);
   snbParts.push({ geo: snbArmBack, part: 1 });
 
-  // Staggered bent legs planted on front & rear snowboard bindings
-  const snbLegFront = new THREE.BoxGeometry(0.038, 0.135, 0.040);
-  snbLegFront.rotateX(-0.18);
-  snbLegFront.translate(0.006, 0.074, 0.072);
-  snbParts.push({ geo: snbLegFront, part: 0 });
+  const snbThighF = new THREE.BoxGeometry(0.038, 0.076, 0.040);
+  snbThighF.rotateX(-0.24);
+  snbThighF.translate(0.006, 0.106, 0.062);
+  snbParts.push({ geo: snbThighF, part: 0 });
+  const snbThighB = new THREE.BoxGeometry(0.038, 0.076, 0.040);
+  snbThighB.rotateX(0.24);
+  snbThighB.translate(-0.006, 0.106, -0.062);
+  snbParts.push({ geo: snbThighB, part: 0 });
 
-  const snbLegBack = new THREE.BoxGeometry(0.038, 0.135, 0.040);
-  snbLegBack.rotateX(0.18);
-  snbLegBack.translate(-0.006, 0.074, -0.072);
-  snbParts.push({ geo: snbLegBack, part: 0 });
+  const snbShinF = new THREE.BoxGeometry(0.038, 0.076, 0.040);
+  snbShinF.rotateX(-0.10);
+  snbShinF.translate(0.006, 0.044, 0.076);
+  snbParts.push({ geo: snbShinF, part: 0 });
+  const snbShinB = new THREE.BoxGeometry(0.038, 0.076, 0.040);
+  snbShinB.rotateX(0.10);
+  snbShinB.translate(-0.006, 0.044, -0.076);
+  snbParts.push({ geo: snbShinB, part: 0 });
 
   const snbHead = new THREE.IcosahedronGeometry(0.044, 0);
   snbHead.translate(0, 0.322, 0.016);
@@ -179,9 +278,9 @@ function createPersonGeometries() {
   return {
     skisGeo,
     boardGeo,
-    stdBodyGeo: mergeBodyPartsWithId(stdParts),
-    aeroBodyGeo: mergeBodyPartsWithId(aeroParts),
-    snbBodyGeo: mergeBodyPartsWithId(snbParts),
+    stdBodyGeo: mergeBodyPartsWithSit(stdParts, makeSittingPoseParts({ hasPoles: true, isAero: false, isSnowboarder: false })),
+    aeroBodyGeo: mergeBodyPartsWithSit(aeroParts, makeSittingPoseParts({ hasPoles: true, isAero: true, isSnowboarder: false })),
+    snbBodyGeo: mergeBodyPartsWithSit(snbParts, makeSittingPoseParts({ hasPoles: false, isAero: false, isSnowboarder: true })),
   };
 }
 
@@ -193,6 +292,27 @@ function createPersonBodyMaterial() {
   });
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         attribute vec3 aSitPos;
+         attribute vec3 aSitNormal;
+         attribute float aSit;`
+      )
+      .replace(
+        '#include <beginnormal_vertex>',
+        `#include <beginnormal_vertex>
+         #ifdef USE_INSTANCING
+           objectNormal = normalize(mix(objectNormal, aSitNormal, aSit));
+         #endif`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+         #ifdef USE_INSTANCING
+           transformed = mix(transformed, aSitPos, aSit);
+         #endif`
+      )
       .replace(
         '#include <color_pars_vertex>',
         `#include <color_pars_vertex>
@@ -235,7 +355,8 @@ export function buildSkiersSimulation(
   sampleTerrainY,
   sampleTerrainNormal,
   trailsController = null,
-  isMobile = false
+  isMobile = false,
+  sprayController = null
 ) {
   const { liftSimData, getCarrierPoseInto, sampleCableInto } = liftsController;
   const routes = skiGraph.routes;
@@ -274,7 +395,9 @@ export function buildSkiersSimulation(
 
   for (let i = 0; i < N_PEOPLE; i++) {
     const mod = i % 12;
-    if (i >= nL0Seed + nMidRouteSeed + nMidQueueSeed && (mod === 3 || mod === 7 || mod === 11)) {
+    const isL0Boarder = i < nL0Seed && (mod === 3 || mod === 11);
+    const isMainBoarder = i >= nL0Seed + nMidRouteSeed + nMidQueueSeed && (mod === 3 || mod === 7 || mod === 11);
+    if (isL0Boarder || isMainBoarder) {
       snbIndices.push(i);
     } else if (mod === 2 || mod === 5 || mod === 9) {
       aeroIndices.push(i);
@@ -329,6 +452,18 @@ export function buildSkiersSimulation(
   const stdHelmetBuf = new Float32Array(stdIndices.length * 3);
   const aeroHelmetBuf = new Float32Array(aeroIndices.length * 3);
   const snbHelmetBuf = new Float32Array(snbIndices.length * 3);
+  const stdSitBuf = new Float32Array(stdIndices.length);
+  const aeroSitBuf = new Float32Array(aeroIndices.length);
+  const snbSitBuf = new Float32Array(snbIndices.length);
+  const stdSitAttr = new THREE.InstancedBufferAttribute(stdSitBuf, 1);
+  const aeroSitAttr = new THREE.InstancedBufferAttribute(aeroSitBuf, 1);
+  const snbSitAttr = new THREE.InstancedBufferAttribute(snbSitBuf, 1);
+  stdSitAttr.setUsage(THREE.DynamicDrawUsage);
+  aeroSitAttr.setUsage(THREE.DynamicDrawUsage);
+  snbSitAttr.setUsage(THREE.DynamicDrawUsage);
+  geos.stdBodyGeo.setAttribute('aSit', stdSitAttr);
+  geos.aeroBodyGeo.setAttribute('aSit', aeroSitAttr);
+  geos.snbBodyGeo.setAttribute('aSit', snbSitAttr);
 
   const liftQueues = liftSimData.map(() => []);
   const midQueues = liftSimData.map(() => []);
@@ -346,9 +481,9 @@ export function buildSkiersSimulation(
     const opts = routesByLift.get(liftId) || [];
     if (opts.length === 0) return routesByLift.get(5)[0];
     if (isSnowboarder) {
-      const tbarOpts = opts.filter((r) => r.to_lift >= 1 && r.to_lift <= 6 && !r.to_mid_station);
-      if (tbarOpts.length > 0) {
-        return tbarOpts[Math.floor(Math.random() * tbarOpts.length)];
+      const snbOpts = opts.filter((r) => !r.to_mid_station && r.to_lift !== 7);
+      if (snbOpts.length > 0) {
+        return snbOpts[Math.floor(Math.random() * snbOpts.length)];
       }
     } else if (liftId === 0) {
       const midOpt = opts.find((r) => r.to_mid_station);
@@ -401,7 +536,9 @@ export function buildSkiersSimulation(
 
   for (let i = 0; i < N_PEOPLE; i++) {
     const mod = i % 12;
-    const isSnowboarder = i >= nL0Seed + nMidRouteSeed + nMidQueueSeed && (mod === 3 || mod === 7 || mod === 11);
+    const isSnowboarder =
+      (i < nL0Seed && (mod === 3 || mod === 11)) ||
+      (i >= nL0Seed + nMidRouteSeed + nMidQueueSeed && (mod === 3 || mod === 7 || mod === 11));
     const isAero = !isSnowboarder && (mod === 2 || mod === 5 || mod === 9);
     const role = isSnowboarder ? 'snb' : isAero ? 'aero' : 'std';
 
@@ -497,6 +634,7 @@ export function buildSkiersSimulation(
       queueSnap: false,
       hasLastTrail: false,
       lastTrailPos: new THREE.Vector3(),
+      sprayAccum: Math.random(),
     };
     randomizeRunLine(person);
 
@@ -591,6 +729,7 @@ export function buildSkiersSimulation(
   const sRight = new THREE.Vector3();
   const sWaitPos = new THREE.Vector3();
   const sNormal = new THREE.Vector3();
+  const sChairBodyPos = new THREE.Vector3();
   const dummyQuat = new THREE.Quaternion();
   const euler = new THREE.Euler(0, 0, 0, 'YXZ');
   const dummyScale = new THREE.Vector3(1, 1, 1);
@@ -678,7 +817,52 @@ export function buildSkiersSimulation(
     }
   }
 
-  function updateSkiers(dt, elapsedSec = 0) {
+  const sprayMaxDist = sprayController ? sprayController.maxDist : 0;
+  const sprayMaxDist2 = sprayMaxDist * sprayMaxDist;
+
+  function emitSnowSpray(sk, dt, elapsedSec, camPos, speedAbs, crossSlopeAmt, extraBrake = 0) {
+    if (!sprayController || !camPos) return;
+    const dxC = sk.pos.x - camPos.x;
+    const dyC = sk.pos.y - camPos.y;
+    const dzC = sk.pos.z - camPos.z;
+    if (dxC * dxC + dyC * dyC + dzC * dzC > sprayMaxDist2) return;
+
+    const speedNorm = Math.min(1.6, speedAbs / 1.35);
+    const angleAmt = Math.min(1.5, crossSlopeAmt * 1.25 + Math.abs(sk.roll) * 1.35);
+    const intensity = speedNorm * (0.10 + 0.92 * angleAmt + extraBrake);
+    if (intensity < 0.06) return;
+
+    sk.sprayAccum += dt * (2.5 + 34.0 * intensity);
+    if (sk.sprayAccum > 4.0) sk.sprayAccum = 4.0;
+
+    const fwdX = Math.sin(sk.yaw);
+    const fwdZ = Math.cos(sk.yaw);
+    const rightX = fwdZ;
+    const rightZ = -fwdX;
+    const rollSign = Math.abs(sk.roll) > 0.04 ? Math.sign(sk.roll) : (Math.random() < 0.5 ? 1 : -1);
+
+    while (sk.sprayAccum >= 1.0) {
+      sk.sprayAccum -= 1.0;
+      const tailDist = 0.14 + Math.random() * 0.09;
+      const latJitter = (Math.random() - 0.5) * (sk.isSnowboarder ? 0.09 : 0.11);
+      const px = sk.pos.x - fwdX * tailDist + rightX * latJitter;
+      const py = sk.pos.y + 0.018 + Math.random() * 0.025;
+      const pz = sk.pos.z - fwdZ * tailDist + rightZ * latJitter;
+
+      const backSpd = (0.18 + Math.random() * 0.30) * speedNorm;
+      const outSpd = rollSign * (0.16 + 0.42 * intensity) * (0.65 + Math.random() * 0.7);
+      const vx = -fwdX * backSpd + rightX * outSpd;
+      const vz = -fwdZ * backSpd + rightZ * outSpd;
+      const vy = 0.16 + (0.22 + Math.random() * 0.24) * intensity;
+
+      const size = 0.018 + 0.024 * Math.min(1.2, intensity);
+      const life = 0.26 + 0.26 * Math.min(1.2, intensity);
+      const alpha = Math.min(0.62, 0.20 + 0.36 * intensity);
+      sprayController.emit(px, py, pz, vx, vy, vz, size, life, alpha, elapsedSec);
+    }
+  }
+
+  function updateSkiers(dt, elapsedSec = 0, camPos = null) {
     for (const ls of liftSimData) {
       for (const car of ls.carriers) car.isOccupied = false;
     }
@@ -737,6 +921,8 @@ export function buildSkiersSimulation(
     for (let i = 0; i < skiers.length; i++) {
       const sk = skiers[i];
       let bodyYOff = 0;
+      let gearYaw = sk.yaw;
+      let isSitting = 0;
 
       if (sk.state === 'QUEUE') {
         const ls = liftSimData[sk.liftId];
@@ -801,12 +987,20 @@ export function buildSkiersSimulation(
           sk.hasLastTrail = false;
           randomizeRunLine(sk);
         } else if (ls.isChair) {
-          sk.pos.set(sCarPos.x, sCarPos.y - 0.57, sCarPos.z);
-          sk.yaw = Math.atan2(sCarDir.x, sCarDir.z);
-          sk.bodyYaw = sk.yaw;
-          sk.skiPitch = 0.06;
-          sk.terrainRoll = 0;
+          isSitting = 1;
+          const chairYaw = Math.atan2(sCarDir.x, sCarDir.z);
+          const dirHx = Math.sin(chairYaw);
+          const dirHz = Math.cos(chairYaw);
+          sk.yaw = chairYaw;
+          sk.bodyYaw = chairYaw;
+          gearYaw = sk.isSnowboarder ? chairYaw + 0.34 : chairYaw;
+          sk.skiPitch = 0.18; // Relaxed downward dangle from bent knees
+          sk.terrainRoll = sk.isSnowboarder ? 0.12 : 0;
           sk.roll = 0;
+          // Dangling skis/snowboard at boots below chair seat front edge
+          sk.pos.set(sCarPos.x + dirHx * 0.072, sCarPos.y - 0.635, sCarPos.z + dirHz * 0.072);
+          sChairBodyPos.set(sCarPos.x, sCarPos.y - 0.688, sCarPos.z);
+          sk.hasLastTrail = false;
         } else {
           const lagFrac = smoothstep(ls.boardU, ls.boardU + 0.035, uCable) * (1.0 - smoothstep(0.93, 0.968, uCable));
           const uLag = (TBAR_UNROLL_LAG_U * lagFrac) / ls.upCable.totalLen;
@@ -867,6 +1061,15 @@ export function buildSkiersSimulation(
         sk.roll = -turnSign * 0.34 * Math.sin(t * Math.PI);
 
         emitTrailIfMoved(sk, sk.isSnowboarder ? 0.18 : 0.14, 0.78, elapsedSec);
+        sampleTerrainNormal(px, pz, sNormal);
+        const slopeMagB = Math.hypot(sNormal.x, sNormal.z);
+        let brakeCross = 0.85;
+        if (slopeMagB > 0.04) {
+          const fx = sNormal.x / slopeMagB;
+          const fz = sNormal.z / slopeMagB;
+          brakeCross = Math.abs(Math.sin(sk.yaw) * fz - Math.cos(sk.yaw) * fx);
+        }
+        emitSnowSpray(sk, dt, elapsedSec, camPos, sk.speed * Math.max(0.25, 1.0 - ease), brakeCross, 0.55);
 
         if (sk.stateTimer <= 0) {
           sk.state = 'RESTING';
@@ -917,7 +1120,7 @@ export function buildSkiersSimulation(
             continue;
           }
           let nextLift = rt.to_lift;
-          if (sk.isSnowboarder && (nextLift === 0 || nextLift === 7)) {
+          if (sk.isSnowboarder && nextLift === 7) {
             nextLift = [1, 5, 6][i % 3];
           } else if (nextLift === 2 && Math.random() < 0.38) {
             nextLift = Math.random() < 0.5 ? 3 : 6;
@@ -1000,6 +1203,17 @@ export function buildSkiersSimulation(
         const carveIntensity = Math.abs(cWave) * (sk.isAero ? 0.35 : 0.45 + sk.swivelTrait * 0.45);
         emitTrailIfMoved(sk, sk.isSnowboarder ? 0.15 : 0.11, 0.34 + carveIntensity * 0.35, elapsedSec);
 
+        sampleTerrainNormal(px, pz, sNormal);
+        const slopeMagS = Math.hypot(sNormal.x, sNormal.z);
+        let crossSlope = Math.abs(cWave) * 0.55;
+        if (slopeMagS > 0.04) {
+          const fx = sNormal.x / slopeMagS;
+          const fz = sNormal.z / slopeMagS;
+          crossSlope = Math.abs(Math.sin(sk.yaw) * fz - Math.cos(sk.yaw) * fx);
+        }
+        const curDownhillSpd = sk.speed * slopeBoost * turnDrag;
+        emitSnowSpray(sk, dt, elapsedSec, camPos, curDownhillSpd, crossSlope, 0.0);
+
         sk.pauseCooldown -= dt;
         if (
           sk.pauseCooldown <= 0 &&
@@ -1027,7 +1241,7 @@ export function buildSkiersSimulation(
       }
 
       // 1) Skis or Snowboard matrix: rotated by skiPitch + terrainRoll so both tips and edges stay above snow
-      euler.set(sk.skiPitch, sk.yaw, sk.terrainRoll + sk.roll * 0.25, 'YXZ');
+      euler.set(sk.skiPitch, isSitting ? gearYaw : sk.yaw, sk.terrainRoll + sk.roll * 0.25, 'YXZ');
       dummyQuat.setFromEuler(euler);
       dummyMat.compose(sk.pos, dummyQuat, dummyScale);
       if (sk.isSnowboarder) {
@@ -1036,23 +1250,33 @@ export function buildSkiersSimulation(
         skisInst.setMatrixAt(sk.gearSlot, dummyMat);
       }
 
-      // 2) Body matrix: kept upright (pitch = 0)
+      // 2) Body matrix: kept upright (pitch = 0), morphing to seated pose when on chairlift
       euler.set(0, sk.bodyYaw, sk.roll * 0.65, 'YXZ');
       dummyQuat.setFromEuler(euler);
-      sWaitPos.set(sk.pos.x, sk.pos.y + bodyYOff, sk.pos.z);
-      dummyMat.compose(sWaitPos, dummyQuat, dummyScale);
+      if (isSitting) {
+        dummyMat.compose(sChairBodyPos, dummyQuat, dummyScale);
+      } else {
+        sWaitPos.set(sk.pos.x, sk.pos.y + bodyYOff, sk.pos.z);
+        dummyMat.compose(sWaitPos, dummyQuat, dummyScale);
+      }
       if (sk.role === 'snb') {
         snbBodyInst.setMatrixAt(sk.modelSlot, dummyMat);
+        snbSitBuf[sk.modelSlot] = isSitting;
       } else if (sk.role === 'aero') {
         aeroBodyInst.setMatrixAt(sk.modelSlot, dummyMat);
+        aeroSitBuf[sk.modelSlot] = isSitting;
       } else {
         stdBodyInst.setMatrixAt(sk.modelSlot, dummyMat);
+        stdSitBuf[sk.modelSlot] = isSitting;
       }
     }
 
     for (const inst of [skisInst, boardInst, stdBodyInst, aeroBodyInst, snbBodyInst]) {
       inst.instanceMatrix.needsUpdate = true;
     }
+    stdSitAttr.needsUpdate = true;
+    aeroSitAttr.needsUpdate = true;
+    snbSitAttr.needsUpdate = true;
   }
 
   const worldBounds = new THREE.Sphere(new THREE.Vector3(0, 35, 0), 320);
