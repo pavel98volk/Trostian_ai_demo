@@ -51,6 +51,19 @@ cd web && npm run build
 
 ---
 
+## Deploy to GitHub Pages
+
+Built with `base: './'` so the minified production bundle works both at root (`/`) and on any repository subpath (such as `https://pavel98volk.github.io/Trostian_ai_demo/`):
+
+1. **Automatic (GitHub Actions):** Pushing to `main` triggers [deploy-gh-pages.yml](.github/workflows/deploy-gh-pages.yml), which builds `web/dist` and publishes it to the `gh-pages` branch. In repository **Settings → Pages**, set **Source** to *Deploy from a branch* → `gh-pages` / `(root)`.
+2. **Manual (`gh-pages` CLI):**
+   ```bash
+   cd web
+   npm run deploy
+   ```
+
+---
+
 ## Regenerating Terrain & Web Assets
 
 Python environment setup:

@@ -110,18 +110,19 @@ async function init() {
   scene.add(fillLight);
 
   const texLoader = new THREE.TextureLoader();
+  const assetUrl = (name) => `${import.meta.env.BASE_URL}assets/${name}`;
   const [meta, terrainU16, horVerts, horIdx, treesU16, liftsData, skiGraph, landmarksData, normalTex, surfaceTex, roadTex] = await Promise.all([
-    fetch('/assets/sim_meta.json').then((r) => r.json()),
-    fetchBin('/assets/terrain_hi_u16.bin', Uint16Array),
-    fetchBin('/assets/horizon_lo.bin', Float32Array),
-    fetchBin('/assets/horizon_lo_idx.bin', Uint32Array),
-    fetchBin('/assets/trees_sim_u16.bin', Uint16Array),
-    fetch('/assets/lifts_sim.json').then((r) => r.json()),
-    fetch('/assets/ski_graph.json').then((r) => r.json()),
-    fetch('/assets/landmarks.json').then((r) => r.json()),
-    texLoader.loadAsync('/assets/terrain_normal_3m.png'),
-    texLoader.loadAsync('/assets/terrain_surface_3m.png'),
-    texLoader.loadAsync('/assets/terrain_road_3m.png'),
+    fetch(assetUrl('sim_meta.json')).then((r) => r.json()),
+    fetchBin(assetUrl('terrain_hi_u16.bin'), Uint16Array),
+    fetchBin(assetUrl('horizon_lo.bin'), Float32Array),
+    fetchBin(assetUrl('horizon_lo_idx.bin'), Uint32Array),
+    fetchBin(assetUrl('trees_sim_u16.bin'), Uint16Array),
+    fetch(assetUrl('lifts_sim.json')).then((r) => r.json()),
+    fetch(assetUrl('ski_graph.json')).then((r) => r.json()),
+    fetch(assetUrl('landmarks.json')).then((r) => r.json()),
+    texLoader.loadAsync(assetUrl('terrain_normal_3m.png')),
+    texLoader.loadAsync(assetUrl('terrain_surface_3m.png')),
+    texLoader.loadAsync(assetUrl('terrain_road_3m.png')),
   ]);
 
   const { width_u: widthU, height_u: heightU, rows, cols, z_min_u: zMinU, z_max_u: zMaxU } = meta.terrain;
