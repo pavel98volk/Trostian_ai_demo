@@ -13,6 +13,7 @@ import { buildWinterAtmosphere } from './atmosphere.js';
 import { buildSkiTrails } from './trails.js';
 import { buildSnowSpray } from './snowSpray.js';
 import { buildLandmarks } from './landmarks.js';
+import { buildMountainDog } from './dog.js';
 
 function createSpruceGeometry(isMobile) {
   if (isMobile) {
@@ -270,6 +271,7 @@ async function init() {
 
   const dummy = new THREE.Object3D();
   const cTree = new THREE.Color();
+  const treeObstacles = new Float32Array(nTrees * 3);
   for (let i = 0; i < nTrees; i++) {
     const b = i * 6;
     const x = dec(treesU16[b + 0], 0);
@@ -278,6 +280,10 @@ async function init() {
     const h = dec(treesU16[b + 3], 3);
     const r = dec(treesU16[b + 4], 4);
     const seed = dec(treesU16[b + 5], 5);
+
+    treeObstacles[i * 3 + 0] = x;
+    treeObstacles[i * 3 + 1] = z;
+    treeObstacles[i * 3 + 2] = r;
 
     dummy.position.set(x, y - 0.08, z);
     dummy.rotation.set(0, seed * Math.PI * 2, 0);
@@ -317,6 +323,18 @@ async function init() {
   );
   scene.add(skiersCtrl.group);
 
+  // 5b. Mountain Dog Patrol / Chasing / Force-Return Simulation
+  const dogCtrl = buildMountainDog({
+    skiGraph,
+    liftsData,
+    landmarksData,
+    treeObstacles,
+    sampleTerrainY,
+    sampleTerrainNormal,
+    sprayController: sprayCtrl,
+  });
+  scene.add(dogCtrl.group);
+
   // 6. Subtle Valley Mist & Falling Snow
   const atmoCtrl = buildWinterAtmosphere(widthU, heightU, isMobile);
   scene.add(atmoCtrl.group);
@@ -330,6 +348,7 @@ async function init() {
 
   let activeMode = 'mount';
   let followedSkierId = null;
+  let followingDog = false;
   let inspectTarget = null;
   const prevSkierPos = new THREE.Vector3();
   const savedMountCamPos = defaultCamPos.clone();
@@ -398,12 +417,13 @@ async function init() {
     const sk = skiersCtrl.skiers[skierId];
     if (!sk) return;
 
-    if (followedSkierId === null && inspectTarget === null && transMode !== 'to_mount') {
+    if (followedSkierId === null && !followingDog && inspectTarget === null && transMode !== 'to_mount') {
       savedMountCamPos.copy(camera.position);
       savedMountTarget.copy(mountPivot);
     }
 
     inspectTarget = null;
+    followingDog = false;
     followedSkierId = skierId;
     prevSkierPos.copy(sk.pos);
 
@@ -442,12 +462,58 @@ async function init() {
     updateModeSliderUI('follow');
   }
 
+  function enterFollowDogMode() {
+    if (followedSkierId === null && !followingDog && inspectTarget === null && transMode !== 'to_mount') {
+      savedMountCamPos.copy(camera.position);
+      savedMountTarget.copy(mountPivot);
+    }
+
+    inspectTarget = null;
+    followedSkierId = null;
+    followingDog = true;
+    prevSkierPos.copy(dogCtrl.pos);
+
+    controls.enablePan = false;
+    controls.zoomToCursor = false;
+    controls.minDistance = 1.6;
+    controls.maxDistance = 42;
+    controls.minPolarAngle = THREE.MathUtils.degToRad(15);
+    controls.maxPolarAngle = THREE.MathUtils.degToRad(82);
+
+    transMode = 'to_follow_dog';
+    transElapsed = 0;
+    transDuration = 0.72;
+    transStartCam.copy(camera.position);
+    transStartTgt.copy(controls.target);
+    transStartQuat.copy(camera.quaternion);
+    transEndTgt.set(dogCtrl.pos.x, dogCtrl.pos.y + 0.16, dogCtrl.pos.z);
+
+    const backX = -Math.sin(dogCtrl.yaw);
+    const backZ = -Math.cos(dogCtrl.yaw);
+    const dist = 6.2;
+    const polar = THREE.MathUtils.degToRad(62);
+    const hDist = dist * Math.sin(polar);
+    const vDist = dist * Math.cos(polar);
+    transEndCam.set(
+      transEndTgt.x + (backX * 0.85 - backZ * 0.52) * hDist,
+      Math.max(sampleTerrainY(transEndTgt.x, transEndTgt.z) + 1.8, transEndTgt.y + vDist),
+      transEndTgt.z + (backZ * 0.85 + backX * 0.52) * hDist
+    );
+
+    if (followStatusEl) {
+      followStatusEl.textContent = `Following Dog - ${dogCtrl.getStatusText()}`;
+    }
+    setFollowPillVisible(true);
+    updateModeSliderUI('follow');
+  }
+
   function enterInspectLandmark(modeKey, label, tx, ty, tz, offX, offY, offZ) {
-    if (followedSkierId === null && inspectTarget === null && transMode !== 'to_mount') {
+    if (followedSkierId === null && !followingDog && inspectTarget === null && transMode !== 'to_mount') {
       savedMountCamPos.copy(camera.position);
       savedMountTarget.copy(mountPivot);
     }
     followedSkierId = null;
+    followingDog = false;
     inspectTarget = new THREE.Vector3(tx, ty, tz);
 
     controls.enablePan = false;
@@ -472,8 +538,9 @@ async function init() {
   function returnToMountView() {
     setFollowPillVisible(false);
     updateModeSliderUI('mount');
-    if (followedSkierId === null && inspectTarget === null && transMode === 'none') return;
+    if (followedSkierId === null && !followingDog && inspectTarget === null && transMode === 'none') return;
     followedSkierId = null;
+    followingDog = false;
     inspectTarget = null;
 
     controls.enablePan = false;
@@ -559,23 +626,40 @@ async function init() {
   const pointerNdc = new THREE.Vector2();
   const projVec = new THREE.Vector3();
   const skierMeshes = skiersCtrl.pickableMeshes;
+  const dogMeshes = dogCtrl.pickableMeshes;
 
-  function pickSkierAtClientXY(clientX, clientY, maxScreenPx = 28) {
+  function pickTargetAtClientXY(clientX, clientY, maxScreenPx = 28) {
     const rect = renderer.domElement.getBoundingClientRect();
     const xPx = clientX - rect.left;
     const yPx = clientY - rect.top;
     pointerNdc.set((xPx / rect.width) * 2 - 1, -(yPx / rect.height) * 2 + 1);
 
     raycaster.setFromCamera(pointerNdc, camera);
+    const dogHits = raycaster.intersectObjects(dogMeshes, false);
+    if (dogHits.length > 0) {
+      return { type: 'dog' };
+    }
     const hits = raycaster.intersectObjects(skierMeshes, false);
     if (hits.length > 0 && hits[0].instanceId !== undefined) {
       const id = skiersCtrl.resolveSkierId(hits[0].object, hits[0].instanceId);
-      if (id >= 0) return id;
+      if (id >= 0) return { type: 'skier', id };
     }
 
-    // Screen-space proximity fallback for tiny distant skiers
-    let bestId = -1;
+    // Screen-space proximity fallback for tiny distant skiers or dog
+    let bestTarget = null;
     let bestScore = Infinity;
+
+    projVec.set(dogCtrl.pos.x, dogCtrl.pos.y + 0.14, dogCtrl.pos.z).project(camera);
+    if (projVec.z >= -1 && projVec.z <= 1) {
+      const dsx = (projVec.x * 0.5 + 0.5) * rect.width;
+      const dsy = (-projVec.y * 0.5 + 0.5) * rect.height;
+      const ddPx = Math.hypot(dsx - xPx, dsy - yPx);
+      if (ddPx <= maxScreenPx) {
+        bestScore = ddPx + projVec.z * 2.0;
+        bestTarget = { type: 'dog' };
+      }
+    }
+
     const skiers = skiersCtrl.skiers;
     for (let i = 0; i < skiers.length; i++) {
       const p = skiers[i].pos;
@@ -588,11 +672,11 @@ async function init() {
         const score = dPx + projVec.z * 2.0;
         if (score < bestScore) {
           bestScore = score;
-          bestId = i;
+          bestTarget = { type: 'skier', id: i };
         }
       }
     }
-    return bestId;
+    return bestTarget;
   }
 
   let downX = 0;
@@ -606,17 +690,19 @@ async function init() {
 
   renderer.domElement.addEventListener('pointermove', (e) => {
     if (isMobile || isPointerDown) return;
-    const hitId = pickSkierAtClientXY(e.clientX, e.clientY, 20);
-    renderer.domElement.style.cursor = hitId >= 0 ? 'pointer' : 'grab';
+    const target = pickTargetAtClientXY(e.clientX, e.clientY, 20);
+    renderer.domElement.style.cursor = target ? 'pointer' : 'grab';
   });
 
   renderer.domElement.addEventListener('pointerup', (e) => {
     isPointerDown = false;
     const moveDist = Math.hypot(e.clientX - downX, e.clientY - downY);
     if (moveDist > 6 || e.button === 2) return;
-    const hitId = pickSkierAtClientXY(e.clientX, e.clientY, 28);
-    if (hitId >= 0) {
-      enterFollowMode(hitId);
+    const target = pickTargetAtClientXY(e.clientX, e.clientY, 28);
+    if (target?.type === 'dog') {
+      enterFollowDogMode();
+    } else if (target?.type === 'skier') {
+      enterFollowMode(target.id);
     }
   });
 
@@ -630,6 +716,7 @@ async function init() {
   function focusPoint(x, y, z, dist, polarDeg, azimDeg) {
     transMode = 'none';
     followedSkierId = null;
+    followingDog = false;
     setFollowPillVisible(false);
     controls.target.set(x, y, z);
     const sph = new THREE.Spherical(dist, THREE.MathUtils.degToRad(polarDeg), THREE.MathUtils.degToRad(azimDeg));
@@ -648,6 +735,17 @@ async function init() {
     nSkiers: skiersCtrl.skiers.length,
     landmarks: landmarksData,
     enterFollowMode,
+    enterFollowDogMode,
+    getDogState: () => dogCtrl.getStateSummary(),
+    getDogScreenPos: () => {
+      const v = new THREE.Vector3(dogCtrl.pos.x, dogCtrl.pos.y + 0.14, dogCtrl.pos.z).project(camera);
+      const r = renderer.domElement.getBoundingClientRect();
+      return {
+        x: r.left + (v.x * 0.5 + 0.5) * r.width,
+        y: r.top + (-v.y * 0.5 + 0.5) * r.height,
+        ndcZ: v.z,
+      };
+    },
     enterInspectLandmark,
     returnToMountView,
     selectViewMode,
@@ -716,6 +814,7 @@ async function init() {
 
     liftsCtrl.advanceLifts(dt);
     skiersCtrl.updateSkiers(dt, now * 0.001, camera.position);
+    dogCtrl.update(dt, now * 0.001, skiersCtrl.skiers, camera.position);
     trailsCtrl.update(now * 0.001);
     sprayCtrl.update(now * 0.001, renderer.domElement.height);
     landmarksCtrl.updateLandmarks(now * 0.001);
@@ -733,6 +832,11 @@ async function init() {
         transEndTgt.add(sSkierDelta);
         transEndCam.add(sSkierDelta);
         prevSkierPos.copy(sk.pos);
+      } else if (transMode === 'to_follow_dog' && followingDog) {
+        sSkierDelta.subVectors(dogCtrl.pos, prevSkierPos);
+        transEndTgt.add(sSkierDelta);
+        transEndCam.add(sSkierDelta);
+        prevSkierPos.copy(dogCtrl.pos);
       }
 
       controls.target.lerpVectors(transStartTgt, transEndTgt, ease);
@@ -769,6 +873,24 @@ async function init() {
       if (now - lastStatusUpdate > 180 && followStatusEl) {
         lastStatusUpdate = now;
         followStatusEl.textContent = `Following #${followedSkierId + 1} - ${skiersCtrl.getSkierStatus(followedSkierId)}`;
+      }
+    } else if (followingDog) {
+      sFollowGoal.set(dogCtrl.pos.x, dogCtrl.pos.y + 0.16, dogCtrl.pos.z);
+      sSkierDelta.subVectors(sFollowGoal, controls.target);
+      controls.target.addScaledVector(sSkierDelta, Math.min(1, dt * 12));
+      camera.position.addScaledVector(sSkierDelta, Math.min(1, dt * 12));
+      prevSkierPos.copy(dogCtrl.pos);
+      controls.update();
+
+      const camGroundY = sampleTerrainY(camera.position.x, camera.position.z);
+      if (camera.position.y < camGroundY + 1.0) {
+        camera.position.y = camGroundY + 1.0;
+        camera.lookAt(controls.target);
+      }
+
+      if (now - lastStatusUpdate > 180 && followStatusEl) {
+        lastStatusUpdate = now;
+        followStatusEl.textContent = `Following Dog - ${dogCtrl.getStatusText()}`;
       }
     } else if (inspectTarget !== null) {
       controls.target.copy(inspectTarget);

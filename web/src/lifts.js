@@ -329,7 +329,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
       upCable,
       downCable,
       nCarriers,
-      speedU: isChair ? 0.62 : 0.72,
+      speedU: isRopeTow ? 0 : isChair ? 0.62 : 0.72,
       phase: 0,
       carriers: [],
       midStation: lift.mid_station || null,

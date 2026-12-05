@@ -28,8 +28,9 @@ const SPRAY_VERTEX_SHADER = /* glsl */ `
     }
 
     float t = clamp(age / max(aLife, 0.01), 0.0, 1.0);
-    // Air-dragged snow powder puff arc
-    vec3 worldPos = position + aVel * (age * (1.0 - 0.35 * t)) + vec3(0.0, -0.18 * age * age, 0.0);
+    // Air-dragged wake strictly along rear-face normal so terrain clips lower half
+    float dragAge = age / (1.0 + 1.8 * age);
+    vec3 worldPos = position + aVel * dragAge;
     vec4 mvPos = modelViewMatrix * vec4(worldPos, 1.0);
     float dist = -mvPos.z;
     vViewDist = dist;
@@ -47,7 +48,10 @@ const SPRAY_VERTEX_SHADER = /* glsl */ `
     vAlpha = aAlpha * distFade;
     gl_Position = projectionMatrix * mvPos;
     // Perspective screen-space point size scaled by drawing-buffer height
-    gl_PointSize = clamp((aSize * mix(0.65, 1.85, t) * uViewportH) / max(dist, 1.5), 1.5, 42.0);
+    float growT = pow(t, 0.68);
+    float sizeScale = mix(0.50, 12.5, growT);
+    float maxPx = clamp(uViewportH * 0.16, 48.0, 140.0);
+    gl_PointSize = clamp((aSize * sizeScale * uViewportH) / max(dist, 1.5), 1.6, maxPx);
   }
 `;
 
@@ -65,12 +69,18 @@ const SPRAY_FRAGMENT_SHADER = /* glsl */ `
     float r = length(c);
     if (r > 1.0) discard;
 
-    float soft = smoothstep(1.0, 0.14, r);
-    float env = smoothstep(0.0, 0.14, vLifeT) * (1.0 - smoothstep(0.28, 1.0, vLifeT));
+    float edgeInner = mix(0.45, 0.04, pow(vLifeT, 0.65));
+    float soft = smoothstep(1.0, edgeInner, r);
+    float env = smoothstep(0.0, 0.05, vLifeT) * pow(1.0 - vLifeT, 2.75);
     float alpha = soft * env * vAlpha;
-    if (alpha < 0.01) discard;
+    if (alpha < 0.008) discard;
 
-    vec3 dustCol = mix(vec3(0.97, 0.99, 1.0), vec3(0.86, 0.92, 0.98), vLifeT * 0.65);
+    // Stylized two-tone snow powder shading: bright sunlit top, cool glacial-blue underside/rim
+    float topLight = clamp(0.56 - c.y * 0.52 - r * 0.16, 0.0, 1.0);
+    vec3 highlightCol = vec3(1.0, 1.0, 1.0);
+    vec3 shadowCol = vec3(0.68, 0.82, 0.95);
+    vec3 dustCol = mix(shadowCol, highlightCol, smoothstep(0.15, 0.76, topLight));
+    dustCol = mix(dustCol, vec3(0.84, 0.92, 0.98), pow(vLifeT, 0.7) * 0.55);
     float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vViewDist * vViewDist);
     vec3 finalCol = mix(dustCol, uFogColor, clamp(fogFactor, 0.0, 1.0));
     gl_FragColor = vec4(finalCol, alpha * (1.0 - 0.85 * fogFactor));
@@ -78,9 +88,9 @@ const SPRAY_FRAGMENT_SHADER = /* glsl */ `
 `;
 
 export function buildSnowSpray(isMobile = false) {
-  const maxParticles = isMobile ? 900 : 2200;
-  const maxDist = isMobile ? 68.0 : 98.0;
-  const fadeStart = 55.0;
+  const maxParticles = isMobile ? 1600 : 4000;
+  const maxDist = isMobile ? 8.2 : 11.8;
+  const fadeStart = isMobile ? 5.8 : 8.6;
 
   const positions = new Float32Array(maxParticles * 3);
   const vels = new Float32Array(maxParticles * 3);

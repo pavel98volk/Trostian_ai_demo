@@ -5,11 +5,13 @@ const TRAIL_VERTEX_SHADER = /* glsl */ `
   attribute float aBirth;
   attribute float aAlpha;
   attribute float aMode;
+  attribute float aSlip;
 
   varying vec2 vUv;
   varying float vBirth;
   varying float vAlpha;
   varying float vMode;
+  varying float vSlip;
   varying float vViewDist;
 
   void main() {
@@ -17,6 +19,7 @@ const TRAIL_VERTEX_SHADER = /* glsl */ `
     vBirth = aBirth;
     vAlpha = aAlpha;
     vMode = aMode;
+    vSlip = aSlip;
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
     vViewDist = -mvPos.z;
     gl_Position = projectionMatrix * mvPos;
@@ -33,6 +36,7 @@ const TRAIL_FRAGMENT_SHADER = /* glsl */ `
   varying float vBirth;
   varying float vAlpha;
   varying float vMode;
+  varying float vSlip;
   varying float vViewDist;
 
   void main() {
@@ -42,12 +46,21 @@ const TRAIL_FRAGMENT_SHADER = /* glsl */ `
     }
 
     float fade = 1.0 - smoothstep(0.8, uLife, age);
+    float s = clamp(vSlip, 0.0, 1.0);
 
-    // Ski mode (vMode < 0.5): twin parallel grooves; Snowboard mode (vMode >= 0.5): single wide carve track
-    float dL = (vUv.x - 0.24) / 0.105;
-    float dR = (vUv.x - 0.76) / 0.105;
-    float skiTracks = max(exp(-dL * dL), exp(-dR * dR));
-    float dSingle = (vUv.x - 0.50) / 0.22;
+    // Ski mode (vMode < 0.5): crisp twin grooves when straight -> widened skidded swath when canted
+    float skiSep = mix(0.26, 0.17, s);
+    float skiSigma = mix(0.105, 0.25, s);
+    float dL = (vUv.x - (0.5 - skiSep)) / skiSigma;
+    float dR = (vUv.x - (0.5 + skiSep)) / skiSigma;
+    float skiEdges = max(exp(-dL * dL), exp(-dR * dR));
+    float dSwath = (vUv.x - 0.5) / mix(0.18, 0.38, s);
+    float skiSwath = exp(-dSwath * dSwath) * smoothstep(0.12, 0.68, s) * 0.78;
+    float skiTracks = max(skiEdges, skiSwath);
+
+    // Snowboard mode (vMode >= 0.5): single crisp carve straight -> wide canted/skidded swath
+    float snbSigma = mix(0.22, 0.39, s);
+    float dSingle = (vUv.x - 0.50) / snbSigma;
     float snbTrack = exp(-dSingle * dSingle);
     float tracks = mix(skiTracks, snbTrack, step(0.5, vMode));
 
@@ -77,6 +90,7 @@ export function buildSkiTrails(isMobile = false) {
   const births = new Float32Array(maxVerts);
   const alphas = new Float32Array(maxVerts);
   const modes = new Float32Array(maxVerts);
+  const slips = new Float32Array(maxVerts);
   births.fill(-1000.0);
 
   const indices = new Uint16Array(maxIndices);
@@ -102,12 +116,15 @@ export function buildSkiTrails(isMobile = false) {
   alphaAttr.setUsage(THREE.DynamicDrawUsage);
   const modeAttr = new THREE.BufferAttribute(modes, 1);
   modeAttr.setUsage(THREE.DynamicDrawUsage);
+  const slipAttr = new THREE.BufferAttribute(slips, 1);
+  slipAttr.setUsage(THREE.DynamicDrawUsage);
 
   geo.setAttribute('position', posAttr);
   geo.setAttribute('aUv', uvAttr);
   geo.setAttribute('aBirth', birthAttr);
   geo.setAttribute('aAlpha', alphaAttr);
   geo.setAttribute('aMode', modeAttr);
+  geo.setAttribute('aSlip', slipAttr);
   geo.setIndex(new THREE.BufferAttribute(indices, 1));
   geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 30, 0), 340);
 
@@ -136,7 +153,7 @@ export function buildSkiTrails(isMobile = false) {
   let cursor = 0;
   let dirty = false;
 
-  function addTrailSegment(x0, y0, z0, x1, y1, z1, width, alpha, nowSec, isSnowboard = false) {
+  function addTrailSegment(x0, y0, z0, x1, y1, z1, width0, width1, alpha, nowSec, isSnowboard = false, slip0 = 0, slip1 = 0) {
     const dx = x1 - x0;
     const dz = z1 - z0;
     const len = Math.hypot(dx, dz);
@@ -145,7 +162,8 @@ export function buildSkiTrails(isMobile = false) {
     const invLen = 1 / len;
     const rx = -dz * invLen;
     const rz = dx * invLen;
-    const hw = width * 0.5;
+    const hw0 = width0 * 0.5;
+    const hw1 = width1 * 0.5;
     const yOff0 = y0 + 0.028;
     const yOff1 = y1 + 0.028;
 
@@ -153,22 +171,22 @@ export function buildSkiTrails(isMobile = false) {
     const pBase = vBase * 3;
     const uBase = vBase * 2;
 
-    // v0: start-left, v1: start-right, v2: end-right, v3: end-left
-    positions[pBase] = x0 - rx * hw;
+    // v0: start-left, v1: start-right, v2: end-right, v3: end-left (smoothly tapered widths)
+    positions[pBase] = x0 - rx * hw0;
     positions[pBase + 1] = yOff0;
-    positions[pBase + 2] = z0 - rz * hw;
+    positions[pBase + 2] = z0 - rz * hw0;
 
-    positions[pBase + 3] = x0 + rx * hw;
+    positions[pBase + 3] = x0 + rx * hw0;
     positions[pBase + 4] = yOff0;
-    positions[pBase + 5] = z0 + rz * hw;
+    positions[pBase + 5] = z0 + rz * hw0;
 
-    positions[pBase + 6] = x1 + rx * hw;
+    positions[pBase + 6] = x1 + rx * hw1;
     positions[pBase + 7] = yOff1;
-    positions[pBase + 8] = z1 + rz * hw;
+    positions[pBase + 8] = z1 + rz * hw1;
 
-    positions[pBase + 9] = x1 - rx * hw;
+    positions[pBase + 9] = x1 - rx * hw1;
     positions[pBase + 10] = yOff1;
-    positions[pBase + 11] = z1 - rz * hw;
+    positions[pBase + 11] = z1 - rz * hw1;
 
     uvs[uBase] = 0;
     uvs[uBase + 1] = 0;
@@ -195,6 +213,11 @@ export function buildSkiTrails(isMobile = false) {
     modes[vBase + 2] = modeVal;
     modes[vBase + 3] = modeVal;
 
+    slips[vBase] = slip0;
+    slips[vBase + 1] = slip0;
+    slips[vBase + 2] = slip1;
+    slips[vBase + 3] = slip1;
+
     cursor = (cursor + 1) % maxQuads;
     dirty = true;
   }
@@ -207,6 +230,7 @@ export function buildSkiTrails(isMobile = false) {
       birthAttr.needsUpdate = true;
       alphaAttr.needsUpdate = true;
       modeAttr.needsUpdate = true;
+      slipAttr.needsUpdate = true;
       dirty = false;
     }
   }
