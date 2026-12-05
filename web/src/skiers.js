@@ -526,7 +526,7 @@ export function buildSkiersSimulation(
       person.state = 'RIDING';
       person.liftId = slot.lid;
       person.carrier = slot.car;
-      person.slotOffset = 0;
+      person.slotOffset = Math.random() < 0.5 ? -0.085 : 0.085;
       slot.car.riders.push(person);
     } else if (i < nSlopeEnd) {
       // Spread evenly across all slopes & lifts
@@ -698,7 +698,15 @@ export function buildSkiersSimulation(
             sk.state = 'RIDING';
             sk.liftId = ls.id;
             sk.carrier = car;
-            sk.slotOffset = count === 2 ? (k === 0 ? -0.085 : 0.085) : 0.0;
+            sk.slotOffset = ls.isChair
+              ? 0.0
+              : count === 2
+              ? k === 0
+                ? -0.085
+                : 0.085
+              : Math.random() < 0.5
+              ? -0.085
+              : 0.085;
             sk.hasLastTrail = false;
             car.riders.push(sk);
           }

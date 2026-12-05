@@ -125,15 +125,15 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
     roughness: 0.65,
     metalness: 0.45,
   });
-  const hangerMetalMat = new THREE.MeshStandardMaterial({
-    color: 0xc4cad0,
-    roughness: 0.46,
-    metalness: 0.52,
+  const tbarStemMat = new THREE.MeshStandardMaterial({
+    color: 0xe86a17,
+    roughness: 0.48,
+    metalness: 0.12,
   });
-  const chairSeatMat = new THREE.MeshStandardMaterial({
+  const chairMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.46,
-    metalness: 0.14,
+    metalness: 0.24,
   });
 
   const stationWoodMat = new THREE.MeshStandardMaterial({
@@ -387,13 +387,18 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
     else totalTbars += ls.nCarriers * 2;
   }
 
-  // Two-part dynamic T-bar meshes:
-  // 1) Retractable cord/stem: unit cylinder Y in [0, 1] scaled dynamically from cable to rider hips
-  const cordGeo = new THREE.CylinderGeometry(0.010, 0.010, 1.0, 4);
+  // Three-part dynamic T-bar meshes:
+  // 1) Retractable dark rope: unit cylinder Y in [0, 1] from orange stem top up to cable
+  const cordGeo = new THREE.CylinderGeometry(0.0085, 0.0085, 1.0, 4);
   cordGeo.translate(0, 0.5, 0);
   const tbarCordInst = new THREE.InstancedMesh(cordGeo, darkWheelMat, totalTbars);
 
-  // 2) Horizontal T-bar stick: 0.30 units wide along X, pinned behind 1-2 riders at half their height
+  // 2) Orange central handle stem: unit cylinder Y in [0, 1] rising from sitting bar
+  const stemGeo = new THREE.CylinderGeometry(0.0145, 0.0145, 1.0, 5);
+  stemGeo.translate(0, 0.5, 0);
+  const tbarStemInst = new THREE.InstancedMesh(stemGeo, tbarStemMat, totalTbars);
+
+  // 3) Dark horizontal T-bar sitting stick: 0.30 units wide along X
   const stickGeo = new THREE.CylinderGeometry(0.015, 0.015, 0.30, 5);
   stickGeo.rotateZ(Math.PI * 0.5);
   const tbarStickInst = new THREE.InstancedMesh(stickGeo, darkWheelMat, totalTbars);
@@ -422,19 +427,16 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
   addCylinderBetween(hangerParts, new THREE.Vector3(0.088, -0.575, -0.064), new THREE.Vector3(0.088, -0.415, -0.064), 0.008, 0.008, 4);
   addCylinderBetween(hangerParts, new THREE.Vector3(-0.088, -0.415, -0.064), new THREE.Vector3(0.088, -0.415, -0.064), 0.008, 0.008, 4);
 
-  const chairHangerInst = new THREE.InstancedMesh(mergeGeometriesSimple(hangerParts), hangerMetalMat, totalChairs);
-
-  // Part B: Yellow, blue, or red slatted seat pan & horizontal backrest slats
-  const seatParts = [];
+  // Slatted seat pan & backrest merged into one monochrome chair prototype (grip + S-bar + frame + slats)
   const seatPan = new THREE.BoxGeometry(0.165, 0.026, 0.132);
   seatPan.translate(0, -0.574, 0.0);
-  seatParts.push(seatPan);
+  hangerParts.push(seatPan);
   for (const slatY of [-0.528, -0.492, -0.456, -0.424]) {
     const slat = new THREE.BoxGeometry(0.160, 0.022, 0.018);
     slat.translate(0, slatY, -0.062);
-    seatParts.push(slat);
+    hangerParts.push(slat);
   }
-  const chairSeatInst = new THREE.InstancedMesh(mergeGeometriesSimple(seatParts), chairSeatMat, totalChairs);
+  const chairInst = new THREE.InstancedMesh(mergeGeometriesSimple(hangerParts), chairMat, totalChairs);
 
   const seatPalette = [
     new THREE.Color('#e6b822'), // Yellow
@@ -442,11 +444,11 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
     new THREE.Color('#c92c28'), // Red
   ];
   for (let i = 0; i < totalChairs; i++) {
-    chairSeatInst.setColorAt(i, seatPalette[i % 3]);
+    chairInst.setColorAt(i, seatPalette[i % 3]);
   }
-  if (chairSeatInst.instanceColor) chairSeatInst.instanceColor.needsUpdate = true;
+  if (chairInst.instanceColor) chairInst.instanceColor.needsUpdate = true;
 
-  group.add(tbarCordInst, tbarStickInst, chairHangerInst, chairSeatInst);
+  group.add(tbarCordInst, tbarStemInst, tbarStickInst, chairInst);
 
   let tIdx = 0;
   let cIdx = 0;
@@ -493,6 +495,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
   const sPos = new THREE.Vector3();
   const sDir = new THREE.Vector3();
   const sBar = new THREE.Vector3();
+  const sStemTop = new THREE.Vector3();
   const sDiff = new THREE.Vector3();
   const sQuat = new THREE.Quaternion();
   const sScale = new THREE.Vector3(1, 1, 1);
@@ -517,8 +520,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
           sQuat.setFromAxisAngle(yAxis, yaw);
           sScale.set(1, 1, 1);
           sMat.compose(sPos, sQuat, sScale);
-          chairHangerInst.setMatrixAt(car.instIdx, sMat);
-          chairSeatInst.setMatrixAt(car.instIdx, sMat);
+          chairInst.setMatrixAt(car.instIdx, sMat);
         } else {
           let yaw;
           if (car.isOccupied) {
@@ -530,12 +532,20 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
             yaw = Math.atan2(sDir.x, sDir.z);
           }
 
-          sDiff.subVectors(sBar, sPos);
-          const cordLen = Math.max(0.05, sDiff.length());
-          sDiff.multiplyScalar(1.0 / cordLen);
+          sDiff.subVectors(sPos, sBar);
+          const totalLen = Math.max(0.05, sDiff.length());
+          sDiff.multiplyScalar(1.0 / totalLen);
+          const stemLen = car.isOccupied ? Math.min(0.28, totalLen * 0.40) : Math.min(0.18, totalLen * 0.55);
+          const ropeLen = Math.max(0.02, totalLen - stemLen);
           sQuat.setFromUnitVectors(yAxis, sDiff);
-          sScale.set(1, cordLen, 1);
-          sMat.compose(sPos, sQuat, sScale);
+
+          sScale.set(1, stemLen, 1);
+          sMat.compose(sBar, sQuat, sScale);
+          tbarStemInst.setMatrixAt(car.instIdx, sMat);
+
+          sStemTop.copy(sBar).addScaledVector(sDiff, stemLen);
+          sScale.set(1, ropeLen, 1);
+          sMat.compose(sStemTop, sQuat, sScale);
           tbarCordInst.setMatrixAt(car.instIdx, sMat);
 
           sQuat.setFromAxisAngle(yAxis, yaw);
@@ -556,9 +566,9 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
     }
     stationWheelInst.instanceMatrix.needsUpdate = true;
     tbarCordInst.instanceMatrix.needsUpdate = true;
+    tbarStemInst.instanceMatrix.needsUpdate = true;
     tbarStickInst.instanceMatrix.needsUpdate = true;
-    chairHangerInst.instanceMatrix.needsUpdate = true;
-    chairSeatInst.instanceMatrix.needsUpdate = true;
+    chairInst.instanceMatrix.needsUpdate = true;
   }
 
   function getCarrierPoseInto(liftState, car, outPos, outDir) {
