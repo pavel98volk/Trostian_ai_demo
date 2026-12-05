@@ -1,0 +1,14 @@
+{
+"type": "FeatureCollection",
+"name": "peaks",
+"crs": { "type": "name", "properties": { "name": "urn:ogc:def:crs:EPSG::32634" } },
+"features": [
+{ "type": "Feature", "properties": { "osm_id": 2015090192, "name": "Тростян", "ele": "1232" }, "geometry": { "type": "Point", "coordinates": [ 675371.965502765146084, 5414271.163595108315349 ] } },
+{ "type": "Feature", "properties": { "osm_id": 4927410046, "name": "Пшанець", "ele": "1096" }, "geometry": { "type": "Point", "coordinates": [ 673616.598424905212596, 5415468.673218526877463 ] } },
+{ "type": "Feature", "properties": { "osm_id": 4928311356, "name": "Жлуб", "ele": "836" }, "geometry": { "type": "Point", "coordinates": [ 676924.398645829991437, 5412849.411607092246413 ] } },
+{ "type": "Feature", "properties": { "osm_id": 4928314927, "name": "Оршовець", "ele": "1131" }, "geometry": { "type": "Point", "coordinates": [ 675630.282691919710487, 5413061.655570472590625 ] } },
+{ "type": "Feature", "properties": { "osm_id": 5290272419, "name": "Сідлище", "ele": "1054" }, "geometry": { "type": "Point", "coordinates": [ 674620.211154536693357, 5413505.115114652551711 ] } },
+{ "type": "Feature", "properties": { "osm_id": 5290272498, "name": "Погар", "ele": "889" }, "geometry": { "type": "Point", "coordinates": [ 674845.269111479516141, 5412114.389366979710758 ] } },
+{ "type": "Feature", "properties": { "osm_id": 5290309937, "name": "Присліп", "ele": "990" }, "geometry": { "type": "Point", "coordinates": [ 676580.673184233019128, 5415479.665081853978336 ] } }
+]
+}

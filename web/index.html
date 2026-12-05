@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Mount Trostian — 3D Ski Diorama</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      html,
+      body,
+      #app,
+      canvas {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        touch-action: none;
+        background: #cfe0f0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      canvas {
+        display: block;
+      }
+      #mode-slider {
+        position: fixed;
+        top: 14px;
+        left: 50%;
+        transform: translateX(-50%);
+        display: inline-flex;
+        align-items: center;
+        padding: 4px;
+        border-radius: 999px;
+        background: rgba(15, 25, 42, 0.72);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        box-shadow: 0 8px 24px rgba(8, 16, 30, 0.28);
+        z-index: 20;
+        max-width: calc(100vw - 16px);
+        user-select: none;
+        -webkit-user-select: none;
+        touch-action: manipulation;
+      }
+      #mode-thumb {
+        position: absolute;
+        top: 4px;
+        left: 0;
+        height: calc(100% - 8px);
+        width: 36px;
+        border-radius: 999px;
+        background: #ffffff;
+        box-shadow: 0 2px 8px rgba(8, 16, 30, 0.25);
+        transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), width 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+        pointer-events: none;
+        z-index: 0;
+      }
+      .mode-btn {
+        position: relative;
+        z-index: 1;
+        appearance: none;
+        border: none;
+        background: transparent;
+        color: rgba(244, 248, 255, 0.86);
+        font-family: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        line-height: 1;
+        padding: 8px 12px;
+        border-radius: 999px;
+        cursor: pointer;
+        white-space: nowrap;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+        transition: color 0.18s ease, transform 0.1s ease;
+        -webkit-tap-highlight-color: transparent;
+      }
+      .mode-btn.icon-btn {
+        padding: 6px 11px;
+      }
+      .mode-btn:hover {
+        color: #ffffff;
+      }
+      .mode-btn.is-active {
+        color: #0f192a;
+      }
+      .mode-btn:active {
+        transform: scale(0.95);
+      }
+      .mode-btn svg {
+        width: 16px;
+        height: 16px;
+        display: block;
+      }
+      #follow-pill {
+        display: none;
+        position: fixed;
+        top: 58px;
+        left: 50%;
+        transform: translateX(-50%);
+        align-items: center;
+        padding: 5px 12px;
+        border-radius: 999px;
+        background: rgba(15, 25, 42, 0.68);
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        box-shadow: 0 6px 18px rgba(8, 16, 30, 0.22);
+        color: #f4f8ff;
+        font-size: 12px;
+        font-weight: 500;
+        z-index: 19;
+        max-width: calc(100vw - 24px);
+        pointer-events: none;
+      }
+      #follow-status {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 80vw;
+      }
+      #hud-hint {
+        position: fixed;
+        left: 14px;
+        bottom: 12px;
+        padding: 6px 12px;
+        border-radius: 999px;
+        background: rgba(15, 25, 42, 0.52);
+        backdrop-filter: blur(8px);
+        color: rgba(244, 248, 255, 0.92);
+        font-size: 12px;
+        letter-spacing: 0.02em;
+        pointer-events: none;
+        user-select: none;
+        max-width: calc(100vw - 28px);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      @media (max-width: 520px) {
+        #mode-slider {
+          top: 10px;
+          padding: 3px;
+        }
+        #mode-thumb {
+          top: 3px;
+          height: calc(100% - 6px);
+        }
+        .mode-btn {
+          font-size: 11.5px;
+          padding: 7px 8px;
+        }
+        .mode-btn.icon-btn {
+          padding: 6px 9px;
+        }
+        .mode-btn svg {
+          width: 15px;
+          height: 15px;
+        }
+        #follow-pill {
+          top: 48px;
+          font-size: 11.5px;
+          padding: 4px 10px;
+        }
+        #hud-hint {
+          font-size: 11px;
+          left: 10px;
+          bottom: 10px;
+          max-width: calc(100vw - 20px);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <nav id="mode-slider" role="group" aria-label="Camera View Modes">
+      <div id="mode-thumb" aria-hidden="true"></div>
+      <button class="mode-btn icon-btn is-active" type="button" data-mode="mount" aria-label="Mountain View" aria-pressed="true" title="Mountain View (1)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 19L9.5 7l4 6.5 2.5-3.5L21 19H3z" />
+          <path d="M7.5 11l2-1 2 1.2" />
+        </svg>
+      </button>
+      <button class="mode-btn" type="button" data-mode="top" aria-pressed="false" title="Summit Huts &amp; Radio Tower (2)">top</button>
+      <button class="mode-btn" type="button" data-mode="seat" aria-pressed="false" title="Chairlift Bridge &amp; 12-та станція (3)">seat</button>
+      <button class="mode-btn" type="button" data-mode="center" aria-pressed="false" title="Center Бугель (4)">center</button>
+      <button class="mode-btn" type="button" data-mode="north" aria-pressed="false" title="North Бугель (5)">north</button>
+      <button class="mode-btn" type="button" data-mode="west" aria-pressed="false" title="West Бугель (6)">west</button>
+      <button class="mode-btn icon-btn" type="button" data-mode="follow" aria-label="Follow Random Skier" aria-pressed="false" title="Follow Random Skier — press again for another (7)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="15" cy="4.5" r="1.8" fill="currentColor" stroke="none" />
+          <path d="M13 8.5l-3.5 3 2.5 2.5-1.5 3.5" />
+          <path d="M13 8.5l3 2.5 2.5-.5" />
+          <path d="M8.5 9.5l4.5-1" />
+          <path d="M3 18.5L19 22" />
+        </svg>
+      </button>
+    </nav>
+    <div id="follow-pill">
+      <span id="follow-status">Following #1</span>
+    </div>
+    <div id="hud-hint">Mount Trostian (1,232 m) · Drag to orbit · Scroll to zoom · Click a skier to follow</div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

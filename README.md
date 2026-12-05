@@ -1,0 +1,67 @@
+# Mount Trostian — Interactive 3D Ski Diorama
+
+Real-time Three.js WebGL simulation of **Mount Trostian (1,232 m)** near Slavsko, Ukraine, built from 3 m upscaled elevation data, satellite-derived spruce forests, and OpenStreetMap lift/piste geometry.
+
+---
+
+## Features
+
+- **3 m Alpine Terrain & 26 × 26 km Horizon:** GEM-15 terrain upscaled to 3 m (`terrain_hi_u16.bin`, world-space normals, compacted T-bar uptracks, and the Slavsko gravel road `вулиця Августина Волошина` with waiting cars).
+- **Lifts & Landmarks:** Single-chair lift (*Динамо-Тростян*, S-bar yellow/blue/red chairs, blue/red towers, `12-та станція` mid-station, mountain spring & snow bridge), 4-leg snow-roofed T-bar stations with spinning bullwheels and trapezoidal blue П-pillars, summit huts with chimney smoke, and 50 m radio tower.
+- **34,000+ Snow-Dotted Spruces:** Procedural branch snow shader across darker instanced fir trees.
+- **Live Skier & Snowboarder Simulation:** Carving trails, dynamic chair/T-bar boarding & queues, wide-slope line selection, braking/resting behavior, and click-to-follow / segmented camera mode slider (`mount`, `top`, `seat`, `center`, `north`, `west`, `follow`).
+
+---
+
+## Repository Structure
+
+```text
+Trostian/
+├── README.md
+├── GET_HEIGHTMAPS.md          # Heightmap & forest raster pipeline documentation
+├── config.yaml                # Shared ROI bounds, CRS (EPSG:32634), & dataset URLs
+├── requirements.txt           # Python dependencies for terrain & asset scripts
+├── get_heightmaps.py          # Consolidated GIS fetch, 3 m DTM upscaling & forest mask script
+├── prepare_web_sim.py         # Exports Three.js binary/JSON/PNG assets to web/public/assets/
+├── data/
+│   ├── raw/osm/               # OpenStreetMap GeoJSON layers & Overpass cache
+│   └── processed/             # Required 3 m inputs (dtm_3m, tree_mask, canopy_height/density)
+└── web/
+    ├── index.html             # HUD & 7-mode segmented camera slider
+    ├── package.json
+    ├── public/assets/         # Exported runtime terrain, tree, lift, trail, & landmark assets (4.6 MB)
+    └── src/                   # Three.js scene, shaders, lifts, skiers, trails, & landmarks
+```
+
+---
+
+## Quick Start (Web App)
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
+Production build:
+
+```bash
+cd web && npm run build
+```
+
+---
+
+## Regenerating Terrain & Web Assets
+
+Python environment setup:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+- **Rebuild web simulation assets** (`web/public/assets/`) from `data/`:
+  ```bash
+  .venv/bin/python prepare_web_sim.py
+  ```
+- **Regenerate heightmap & forest GeoTIFFs** (`data/processed/*.tif`) from GEM-15, Sentinel-2, Esri imagery, and OSM: see [GET_HEIGHTMAPS.md](GET_HEIGHTMAPS.md).

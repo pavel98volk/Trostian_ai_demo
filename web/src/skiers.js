@@ -1,0 +1,1083 @@
+import * as THREE from 'three';
+
+function mergeBodyPartsWithId(parts) {
+  let totalV = 0;
+  let totalI = 0;
+  for (const p of parts) {
+    totalV += p.geo.attributes.position.count;
+    totalI += p.geo.index ? p.geo.index.count : p.geo.attributes.position.count;
+  }
+  const pos = new Float32Array(totalV * 3);
+  const norm = new Float32Array(totalV * 3);
+  const partAttr = new Float32Array(totalV);
+  const idx = new Uint32Array(totalI);
+  let vo = 0;
+  let io = 0;
+  for (const p of parts) {
+    const g = p.geo;
+    const vc = g.attributes.position.count;
+    pos.set(g.attributes.position.array, vo * 3);
+    norm.set(g.attributes.normal.array, vo * 3);
+    partAttr.fill(p.part, vo, vo + vc);
+    if (g.index) {
+      const gi = g.index.array;
+      for (let k = 0; k < gi.length; k++) idx[io + k] = gi[k] + vo;
+      io += gi.length;
+    } else {
+      for (let k = 0; k < vc; k++) idx[io + k] = vo + k;
+      io += vc;
+    }
+    vo += vc;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+  out.setAttribute('aPart', new THREE.BufferAttribute(partAttr, 1));
+  out.setIndex(new THREE.BufferAttribute(idx, 1));
+  return out;
+}
+
+function makeTrapezoidTorso(topR, botR, h) {
+  // 6-face tapered trapezoidal prism (12 tris vs 28 tris for 7-seg cylinder)
+  const t = new THREE.CylinderGeometry(topR, botR, h, 4, 1);
+  t.rotateY(Math.PI * 0.25);
+  t.scale(1.18, 1.0, 0.76);
+  t.computeVertexNormals();
+  return t;
+}
+
+function createPersonGeometries() {
+  // Ground-contact skis & snowboard kept separate from upright bodies so ONLY gear pitches with slope
+  const skiL = new THREE.BoxGeometry(0.026, 0.012, 0.34);
+  skiL.translate(-0.034, 0.008, 0.02);
+  const skiR = new THREE.BoxGeometry(0.026, 0.012, 0.34);
+  skiR.translate(0.034, 0.008, 0.02);
+  const skisGeo = mergeBodyPartsWithId([
+    { geo: skiL, part: 0 },
+    { geo: skiR, part: 0 },
+  ]);
+
+  const boardGeo = new THREE.BoxGeometry(0.095, 0.014, 0.35);
+  boardGeo.translate(0, 0.009, 0);
+
+  // --- 1. Optimized Standard Upright Skier (part: 0=dark gear, 1=jacket, 2=helmet) ---
+  const stdParts = [];
+  const stdTorso = makeTrapezoidTorso(0.048, 0.064, 0.16);
+  stdTorso.translate(0, 0.21, 0);
+  stdParts.push({ geo: stdTorso, part: 1 });
+
+  const stdArmL = new THREE.BoxGeometry(0.030, 0.13, 0.030);
+  stdArmL.rotateZ(-0.26);
+  stdArmL.rotateX(-0.65);
+  stdArmL.translate(-0.072, 0.213, 0.039);
+  stdParts.push({ geo: stdArmL, part: 1 });
+
+  const stdArmR = new THREE.BoxGeometry(0.030, 0.13, 0.030);
+  stdArmR.rotateZ(0.26);
+  stdArmR.rotateX(-0.65);
+  stdArmR.translate(0.072, 0.213, 0.039);
+  stdParts.push({ geo: stdArmR, part: 1 });
+
+  const stdLegL = new THREE.BoxGeometry(0.036, 0.13, 0.040);
+  stdLegL.translate(-0.032, 0.08, 0);
+  stdParts.push({ geo: stdLegL, part: 0 });
+
+  const stdLegR = new THREE.BoxGeometry(0.036, 0.13, 0.040);
+  stdLegR.translate(0.032, 0.08, 0);
+  stdParts.push({ geo: stdLegR, part: 0 });
+
+  const stdPoleL = new THREE.CylinderGeometry(0.006, 0.0045, 0.22, 3, 1, true);
+  stdPoleL.rotateX(0.22);
+  stdPoleL.translate(-0.088, 0.115, 0.068);
+  stdParts.push({ geo: stdPoleL, part: 0 });
+
+  const stdPoleR = new THREE.CylinderGeometry(0.006, 0.0045, 0.22, 3, 1, true);
+  stdPoleR.rotateX(0.22);
+  stdPoleR.translate(0.088, 0.115, 0.068);
+  stdParts.push({ geo: stdPoleR, part: 0 });
+
+  const stdHead = new THREE.IcosahedronGeometry(0.044, 0);
+  stdHead.translate(0, 0.335, 0);
+  stdParts.push({ geo: stdHead, part: 2 });
+
+  // --- 2. Optimized Aerodynamic Racer ---
+  const aeroParts = [];
+  const aeroTorso = makeTrapezoidTorso(0.046, 0.060, 0.15);
+  aeroTorso.rotateX(0.58);
+  aeroTorso.translate(0, 0.185, 0.030);
+  aeroParts.push({ geo: aeroTorso, part: 1 });
+
+  const aeroArmL = new THREE.BoxGeometry(0.028, 0.105, 0.028);
+  aeroArmL.rotateZ(-0.20);
+  aeroArmL.rotateX(0.60);
+  aeroArmL.translate(-0.068, 0.212, 0.045);
+  aeroParts.push({ geo: aeroArmL, part: 1 });
+
+  const aeroArmR = new THREE.BoxGeometry(0.028, 0.105, 0.028);
+  aeroArmR.rotateZ(0.20);
+  aeroArmR.rotateX(0.60);
+  aeroArmR.translate(0.068, 0.212, 0.045);
+  aeroParts.push({ geo: aeroArmR, part: 1 });
+
+  const aeroLegL = new THREE.BoxGeometry(0.036, 0.125, 0.038);
+  aeroLegL.rotateX(-0.18);
+  aeroLegL.translate(-0.032, 0.075, -0.008);
+  aeroParts.push({ geo: aeroLegL, part: 0 });
+
+  const aeroLegR = new THREE.BoxGeometry(0.036, 0.125, 0.038);
+  aeroLegR.rotateX(-0.18);
+  aeroLegR.translate(0.032, 0.075, -0.008);
+  aeroParts.push({ geo: aeroLegR, part: 0 });
+
+  const aeroPoleL = new THREE.CylinderGeometry(0.0055, 0.0045, 0.25, 3, 1, true);
+  aeroPoleL.rotateX(Math.PI * 0.5 + 0.09);
+  aeroPoleL.translate(-0.082, 0.195, -0.090);
+  aeroParts.push({ geo: aeroPoleL, part: 0 });
+
+  const aeroPoleR = new THREE.CylinderGeometry(0.0055, 0.0045, 0.25, 3, 1, true);
+  aeroPoleR.rotateX(Math.PI * 0.5 + 0.09);
+  aeroPoleR.translate(0.082, 0.195, -0.090);
+  aeroParts.push({ geo: aeroPoleR, part: 0 });
+
+  const aeroHead = new THREE.IcosahedronGeometry(0.044, 0);
+  aeroHead.translate(0, 0.292, 0.095);
+  aeroParts.push({ geo: aeroHead, part: 2 });
+
+  // --- 3. Optimized Snowboarder (sideways stance along +Z board, outstretched arms, no poles) ---
+  const snbParts = [];
+  const snbTorso = makeTrapezoidTorso(0.048, 0.062, 0.155);
+  snbTorso.rotateY(1.32); // rotated ~75° sideways to board direction
+  snbTorso.translate(0, 0.20, 0);
+  snbParts.push({ geo: snbTorso, part: 1 });
+
+  // Outstretched balance arms toward nose (+Z) and tail (-Z)
+  const snbArmFront = new THREE.BoxGeometry(0.028, 0.135, 0.028);
+  snbArmFront.rotateX(-1.12);
+  snbArmFront.translate(0.024, 0.228, 0.092);
+  snbParts.push({ geo: snbArmFront, part: 1 });
+
+  const snbArmBack = new THREE.BoxGeometry(0.028, 0.135, 0.028);
+  snbArmBack.rotateX(1.12);
+  snbArmBack.translate(-0.024, 0.228, -0.092);
+  snbParts.push({ geo: snbArmBack, part: 1 });
+
+  // Staggered bent legs planted on front & rear snowboard bindings
+  const snbLegFront = new THREE.BoxGeometry(0.038, 0.135, 0.040);
+  snbLegFront.rotateX(-0.18);
+  snbLegFront.translate(0.006, 0.074, 0.072);
+  snbParts.push({ geo: snbLegFront, part: 0 });
+
+  const snbLegBack = new THREE.BoxGeometry(0.038, 0.135, 0.040);
+  snbLegBack.rotateX(0.18);
+  snbLegBack.translate(-0.006, 0.074, -0.072);
+  snbParts.push({ geo: snbLegBack, part: 0 });
+
+  const snbHead = new THREE.IcosahedronGeometry(0.044, 0);
+  snbHead.translate(0, 0.322, 0.016);
+  snbParts.push({ geo: snbHead, part: 2 });
+
+  return {
+    skisGeo,
+    boardGeo,
+    stdBodyGeo: mergeBodyPartsWithId(stdParts),
+    aeroBodyGeo: mergeBodyPartsWithId(aeroParts),
+    snbBodyGeo: mergeBodyPartsWithId(snbParts),
+  };
+}
+
+function createPersonBodyMaterial() {
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.28,
+    metalness: 0.04,
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <color_pars_vertex>',
+        `#include <color_pars_vertex>
+         attribute float aPart;
+         attribute vec3 aHelmetColor;`
+      )
+      .replace(
+        '#include <color_vertex>',
+        `#include <color_vertex>
+         #ifdef USE_INSTANCING
+           if (aPart < 0.5) {
+             vColor.xyz = vec3(0.012, 0.015, 0.022);
+           } else if (aPart > 1.5) {
+             vColor.xyz = aHelmetColor;
+           }
+         #endif`
+      );
+  };
+  return mat;
+}
+
+function smoothstep(edge0, edge1, x) {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
+function wrapAngle(a) {
+  let r = (a + Math.PI) % (Math.PI * 2);
+  if (r < 0) r += Math.PI * 2;
+  return r - Math.PI;
+}
+
+function lerpAngle(a, b, t) {
+  return a + wrapAngle(b - a) * t;
+}
+
+export function buildSkiersSimulation(
+  liftsController,
+  skiGraph,
+  sampleTerrainY,
+  sampleTerrainNormal,
+  trailsController = null,
+  isMobile = false
+) {
+  const { liftSimData, getCarrierPoseInto, sampleCableInto } = liftsController;
+  const routes = skiGraph.routes;
+
+  const routesByLift = new Map();
+  for (const lf of liftSimData) routesByLift.set(lf.id, []);
+  for (const r of routes) {
+    const pts = r.points.map((p) => new THREE.Vector3(p[0], p[1], p[2]));
+    const leftWidths = r.points.map((p) => p[3]);
+    const rightWidths = r.points.map((p) => (p.length > 4 ? p[4] : p[3]));
+    const cumLens = [0];
+    let tot = 0;
+    for (let i = 1; i < pts.length; i++) {
+      tot += pts[i - 1].distanceTo(pts[i]);
+      cumLens.push(tot);
+    }
+    routesByLift.get(r.from_lift)?.push({ ...r, pts, leftWidths, rightWidths, cumLens, totalLen: tot });
+  }
+
+  const geos = createPersonGeometries();
+  const bodyMat = createPersonBodyMaterial();
+  const gearMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.40,
+    metalness: 0.14,
+  });
+
+  // 0.5x balanced crowd: 288 desktop (144 mobile) across ~50% standard skiers, ~25% aero skiers, ~25% snowboarders
+  const N_PEOPLE = isMobile ? 144 : 288;
+  const nL0Seed = isMobile ? 9 : 18;
+  const nMidRouteSeed = isMobile ? 4 : 6;
+  const nMidQueueSeed = 3;
+  const stdIndices = [];
+  const aeroIndices = [];
+  const snbIndices = [];
+
+  for (let i = 0; i < N_PEOPLE; i++) {
+    const mod = i % 12;
+    if (i >= nL0Seed + nMidRouteSeed + nMidQueueSeed && (mod === 3 || mod === 7 || mod === 11)) {
+      snbIndices.push(i);
+    } else if (mod === 2 || mod === 5 || mod === 9) {
+      aeroIndices.push(i);
+    } else {
+      stdIndices.push(i);
+    }
+  }
+  const nSkiers = stdIndices.length + aeroIndices.length;
+  const nBoarders = snbIndices.length;
+
+  const skisInst = new THREE.InstancedMesh(geos.skisGeo, gearMat, nSkiers);
+  const boardInst = new THREE.InstancedMesh(geos.boardGeo, gearMat, nBoarders);
+  skisInst.castShadow = false;
+  boardInst.castShadow = false;
+
+  const stdBodyInst = new THREE.InstancedMesh(geos.stdBodyGeo, bodyMat, stdIndices.length);
+  const aeroBodyInst = new THREE.InstancedMesh(geos.aeroBodyGeo, bodyMat, aeroIndices.length);
+  const snbBodyInst = new THREE.InstancedMesh(geos.snbBodyGeo, bodyMat, snbIndices.length);
+
+  for (const inst of [stdBodyInst, aeroBodyInst, snbBodyInst]) {
+    inst.castShadow = true;
+  }
+
+  const group = new THREE.Group();
+  group.add(skisInst, boardInst, stdBodyInst, aeroBodyInst, snbBodyInst);
+
+  const jacketPalette = [
+    new THREE.Color('#e21d24'),
+    new THREE.Color('#e21d24'),
+    new THREE.Color('#c81922'),
+    new THREE.Color('#f03a2f'),
+    new THREE.Color('#ff5a1f'),
+    new THREE.Color('#1d63dc'),
+    new THREE.Color('#f2b705'),
+    new THREE.Color('#239c88'),
+  ];
+  const helmetPalette = [
+    new THREE.Color('#aeb7c2'),
+    new THREE.Color('#bac2cc'),
+    new THREE.Color('#a3acb8'),
+    new THREE.Color('#202630'),
+    new THREE.Color('#d9232a'),
+  ];
+  const boardPalette = [
+    new THREE.Color('#ff5a1f'),
+    new THREE.Color('#1e88e5'),
+    new THREE.Color('#fdd835'),
+    new THREE.Color('#8e24aa'),
+    new THREE.Color('#00acc1'),
+  ];
+
+  const stdHelmetBuf = new Float32Array(stdIndices.length * 3);
+  const aeroHelmetBuf = new Float32Array(aeroIndices.length * 3);
+  const snbHelmetBuf = new Float32Array(snbIndices.length * 3);
+
+  const liftQueues = liftSimData.map(() => []);
+  const midQueues = liftSimData.map(() => []);
+  const skiers = [];
+
+  const bodySlotToId = {
+    std: new Int32Array(stdIndices.length),
+    aero: new Int32Array(aeroIndices.length),
+    snb: new Int32Array(snbIndices.length),
+  };
+  const skiSlotToId = new Int32Array(nSkiers);
+  const boardSlotToId = new Int32Array(nBoarders);
+
+  const pickRoute = (liftId, isSnowboarder = false) => {
+    const opts = routesByLift.get(liftId) || [];
+    if (opts.length === 0) return routesByLift.get(5)[0];
+    if (isSnowboarder) {
+      const tbarOpts = opts.filter((r) => r.to_lift >= 1 && r.to_lift <= 6 && !r.to_mid_station);
+      if (tbarOpts.length > 0) {
+        return tbarOpts[Math.floor(Math.random() * tbarOpts.length)];
+      }
+    } else if (liftId === 0) {
+      const midOpt = opts.find((r) => r.to_mid_station);
+      if (midOpt && Math.random() < 0.30) return midOpt;
+    }
+    return opts[Math.floor(Math.random() * opts.length)];
+  };
+
+  let stdSlot = 0;
+  let aeroSlot = 0;
+  let snbSlot = 0;
+  let skiGearSlot = 0;
+  let boardGearSlot = 0;
+
+  // Round-robin even carrier pool across all 6 T-bars (L1..L6)
+  const tbarInitialCarriers = [];
+  const perTbarCars = [1, 2, 3, 4, 5, 6].map((lid) => {
+    const ls = liftSimData[lid];
+    if (!ls) return [];
+    const up = ls.carriers.filter((c) => c.side === 'up');
+    const step = Math.max(2, Math.floor(up.length / (isMobile ? 7 : 14)));
+    return up.filter((_, idx) => idx % step === 0).map((car) => ({ lid, car }));
+  });
+  let added = true;
+  let roundIdx = 0;
+  while (added) {
+    added = false;
+    for (const arr of perTbarCars) {
+      if (roundIdx < arr.length) {
+        tbarInitialCarriers.push(arr[roundIdx]);
+        added = true;
+      }
+    }
+    roundIdx++;
+  }
+  let tbarSeedCursor = 0;
+
+  function randomizeRunLine(person) {
+    person.laneBias = (Math.random() * 2 - 1) * 0.82;
+    person.driftAmp = 0.18 + Math.random() * 0.24;
+    person.driftFreq = 0.045 + Math.random() * 0.065;
+    person.driftPhase = Math.random() * Math.PI * 2;
+  }
+
+  for (let i = 0; i < N_PEOPLE; i++) {
+    const mod = i % 12;
+    const isSnowboarder = i >= nL0Seed + nMidRouteSeed + nMidQueueSeed && (mod === 3 || mod === 7 || mod === 11);
+    const isAero = !isSnowboarder && (mod === 2 || mod === 5 || mod === 9);
+    const role = isSnowboarder ? 'snb' : isAero ? 'aero' : 'std';
+
+    const swivelTrait = isSnowboarder
+      ? 0.45 + Math.random() * 0.48
+      : isAero
+      ? 0.05 + Math.random() * 0.14
+      : 0.10 + Math.random() * 0.88;
+
+    const jCol = jacketPalette[i % jacketPalette.length];
+    const hCol = helmetPalette[i % helmetPalette.length];
+
+    let modelSlot = 0;
+    let gearSlot = 0;
+    if (role === 'snb') {
+      modelSlot = snbSlot++;
+      gearSlot = boardGearSlot++;
+      bodySlotToId.snb[modelSlot] = i;
+      boardSlotToId[gearSlot] = i;
+      snbBodyInst.setColorAt(modelSlot, jCol);
+      snbHelmetBuf[modelSlot * 3] = hCol.r;
+      snbHelmetBuf[modelSlot * 3 + 1] = hCol.g;
+      snbHelmetBuf[modelSlot * 3 + 2] = hCol.b;
+      boardInst.setColorAt(gearSlot, boardPalette[i % boardPalette.length]);
+    } else {
+      gearSlot = skiGearSlot++;
+      skiSlotToId[gearSlot] = i;
+      skisInst.setColorAt(gearSlot, isAero ? new THREE.Color('#d4242b') : new THREE.Color('#1a2029'));
+      if (role === 'aero') {
+        modelSlot = aeroSlot++;
+        bodySlotToId.aero[modelSlot] = i;
+        aeroBodyInst.setColorAt(modelSlot, jCol);
+        aeroHelmetBuf[modelSlot * 3] = hCol.r;
+        aeroHelmetBuf[modelSlot * 3 + 1] = hCol.g;
+        aeroHelmetBuf[modelSlot * 3 + 2] = hCol.b;
+      } else {
+        modelSlot = stdSlot++;
+        bodySlotToId.std[modelSlot] = i;
+        stdBodyInst.setColorAt(modelSlot, jCol);
+        stdHelmetBuf[modelSlot * 3] = hCol.r;
+        stdHelmetBuf[modelSlot * 3 + 1] = hCol.g;
+        stdHelmetBuf[modelSlot * 3 + 2] = hCol.b;
+      }
+    }
+
+    const person = {
+      id: i,
+      role,
+      isAero,
+      isSnowboarder,
+      swivelTrait,
+      modelSlot,
+      gearSlot,
+      state: 'SKIING',
+      liftId: 1,
+      carrier: null,
+      slotOffset: 0,
+      route: null,
+      dist: 0,
+      speed: isSnowboarder
+        ? 1.08 - swivelTrait * 0.30 + Math.random() * 0.14
+        : isAero
+        ? 1.38 + Math.random() * 0.30
+        : 1.24 - swivelTrait * 0.50 + Math.random() * 0.14,
+      slalomAmp: isSnowboarder
+        ? 0.55 + swivelTrait * 0.65
+        : isAero
+        ? 0.10 + swivelTrait * 0.45
+        : 0.20 + swivelTrait * 1.05,
+      slalomPhase: Math.random() * Math.PI * 2,
+      slalomFreq: isSnowboarder
+        ? 0.52 + swivelTrait * 0.48
+        : isAero
+        ? 0.50 + swivelTrait * 0.40
+        : 0.62 + swivelTrait * 0.88,
+      rollGain: isSnowboarder ? 0.26 + swivelTrait * 0.16 : isAero ? 0.08 : 0.14 + swivelTrait * 0.24,
+      pos: new THREE.Vector3(),
+      yaw: 0,
+      bodyYaw: 0,
+      roll: 0,
+      terrainRoll: 0,
+      skiPitch: 0,
+      curLat: 0,
+      laneBias: 0,
+      driftAmp: 0.25,
+      driftFreq: 0.07,
+      driftPhase: 0,
+      stateTimer: 0,
+      pauseCooldown: 8 + Math.random() * 24,
+      resumeBlend: 0,
+      brakeStartYaw: 0,
+      brakeTargetYaw: 0,
+      queueSnap: false,
+      hasLastTrail: false,
+      lastTrailPos: new THREE.Vector3(),
+    };
+    randomizeRunLine(person);
+
+    const nLiftEnds = nL0Seed + nMidRouteSeed + nMidQueueSeed;
+    const nTbarSeedEnd = nLiftEnds + Math.min(tbarInitialCarriers.length, isMobile ? 42 : 84);
+    const nSlopeEnd = N_PEOPLE - (isMobile ? 12 : 27);
+
+    if (i < nL0Seed) {
+      // Evenly spaced skiers on Chairlift L0 (Динамо-Тростян)
+      const l0 = liftSimData[0];
+      const upCars = l0.carriers.filter((c) => c.side === 'up');
+      const car = upCars[Math.floor((i * upCars.length) / nL0Seed) % upCars.length];
+      person.state = 'RIDING';
+      person.liftId = 0;
+      person.carrier = car;
+      person.slotOffset = 0;
+      car.riders.push(person);
+    } else if (i < nL0Seed + nMidRouteSeed) {
+      // Skiers descending under-chairlift route -> flat snow bridge -> 12-та станція
+      const midRt = (routesByLift.get(0) || []).find((r) => r.to_mid_station) || pickRoute(0, false);
+      person.state = 'SKIING';
+      person.route = midRt;
+      person.dist = ((i - nL0Seed) / nMidRouteSeed + 0.08) * midRt.totalLen * 0.80;
+    } else if (i < nLiftEnds && liftSimData[0]?.midStation) {
+      // Seeded FIFO queue at 12-та станція stretching toward the bridge
+      person.state = 'QUEUE_MID';
+      person.liftId = 0;
+      person.queueSnap = true;
+      midQueues[0].push(person);
+    } else if (i < nTbarSeedEnd) {
+      // Pre-populate all 6 T-bars (L1..L6) evenly with both skiers and snowboarders
+      const slot = tbarInitialCarriers[tbarSeedCursor++];
+      person.state = 'RIDING';
+      person.liftId = slot.lid;
+      person.carrier = slot.car;
+      person.slotOffset = 0;
+      slot.car.riders.push(person);
+    } else if (i < nSlopeEnd) {
+      // Spread evenly across all slopes & lifts
+      const tbarPool = [1, 2, 3, 4, 5, 6];
+      const allPool = [0, 1, 2, 3, 4, 5, 6];
+      const srcLift = isSnowboarder ? tbarPool[i % tbarPool.length] : allPool[i % allPool.length];
+      const rt = pickRoute(srcLift, isSnowboarder);
+      person.state = 'SKIING';
+      person.route = rt;
+      person.dist = ((i * 0.6180339887) % 1.0) * rt.totalLen * 0.88;
+    } else {
+      // Small balanced queues across L1..L6
+      const targetLift = [1, 2, 3, 4, 5, 6][i % 6];
+      person.state = 'QUEUE';
+      person.liftId = targetLift;
+      liftQueues[targetLift].push(person);
+    }
+    skiers.push(person);
+  }
+
+  geos.stdBodyGeo.setAttribute('aHelmetColor', new THREE.InstancedBufferAttribute(stdHelmetBuf, 3));
+  geos.aeroBodyGeo.setAttribute('aHelmetColor', new THREE.InstancedBufferAttribute(aeroHelmetBuf, 3));
+  geos.snbBodyGeo.setAttribute('aHelmetColor', new THREE.InstancedBufferAttribute(snbHelmetBuf, 3));
+
+  for (const inst of [skisInst, boardInst, stdBodyInst, aeroBodyInst, snbBodyInst]) {
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+  }
+
+  const sRoutePos = new THREE.Vector3();
+  const sRouteDir = new THREE.Vector3();
+  const sWidths = { leftW: 0.5, rightW: 0.5 };
+  function sampleRouteInto(rt, d, outPos, outDir, outW = sWidths) {
+    const cl = rt.cumLens;
+    const clamped = Math.max(0, Math.min(rt.totalLen, d));
+    let lo = 0;
+    let hi = cl.length - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (cl[mid] <= clamped) lo = mid;
+      else hi = mid;
+    }
+    const segLen = Math.max(cl[hi] - cl[lo], 1e-5);
+    const alpha = (clamped - cl[lo]) / segLen;
+    outPos.lerpVectors(rt.pts[lo], rt.pts[hi], alpha);
+    outDir.subVectors(rt.pts[hi], rt.pts[lo]).normalize();
+    outW.leftW = rt.leftWidths[lo] * (1 - alpha) + rt.leftWidths[hi] * alpha;
+    outW.rightW = rt.rightWidths[lo] * (1 - alpha) + rt.rightWidths[hi] * alpha;
+    return 0.5 * (outW.leftW + outW.rightW);
+  }
+
+  const sCarPos = new THREE.Vector3();
+  const sCarDir = new THREE.Vector3();
+  const sRiderPos = new THREE.Vector3();
+  const sRiderDir = new THREE.Vector3();
+  const sUpDir = new THREE.Vector3();
+  const sRight = new THREE.Vector3();
+  const sWaitPos = new THREE.Vector3();
+  const sNormal = new THREE.Vector3();
+  const dummyQuat = new THREE.Quaternion();
+  const euler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const dummyScale = new THREE.Vector3(1, 1, 1);
+  const dummyMat = new THREE.Matrix4();
+
+  const sSkiSurf = { y: 0, pitch: 0, terrainRoll: 0 };
+  function sampleSkiSurface(px, pz, yaw, out = sSkiSurf) {
+    const fwdX = Math.sin(yaw);
+    const fwdZ = Math.cos(yaw);
+    const rightX = fwdZ;
+    const rightZ = -fwdX;
+    const yC = sampleTerrainY(px, pz);
+    const yF = sampleTerrainY(px + fwdX * 0.16, pz + fwdZ * 0.16);
+    const yB = sampleTerrainY(px - fwdX * 0.16, pz - fwdZ * 0.16);
+    const yR = sampleTerrainY(px + rightX * 0.048, pz + rightZ * 0.048);
+    const yL = sampleTerrainY(px - rightX * 0.048, pz - rightZ * 0.048);
+    out.pitch = Math.atan2(yB - yF, 0.32);
+    out.terrainRoll = Math.atan2(yR - yL, 0.096);
+    out.y = Math.max(yC, 0.5 * (yF + yB), 0.5 * (yL + yR)) + 0.016;
+    return out;
+  }
+
+  const TBAR_UNROLL_LAG_U = 0.52;
+
+  for (const ls of liftSimData) {
+    ls.midCableU = -1;
+    ls.midApproachRoute = (routesByLift.get(ls.id) || []).find((r) => r.to_mid_station) || null;
+    if (!ls.midStation?.board_pos) continue;
+    const [bx, , bz] = ls.midStation.board_pos;
+    const samples = ls.upCable.samples;
+    const cumLens = ls.upCable.cumLens;
+    let bestD2 = Infinity;
+    let bestIdx = 0;
+    for (let k = 0; k < samples.length; k++) {
+      const dx = samples[k].x - bx;
+      const dz = samples[k].z - bz;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bestIdx = k;
+      }
+    }
+    ls.midCableU = cumLens[bestIdx] / Math.max(ls.upCable.totalLen, 1e-4);
+  }
+
+  function getMidQueueSlotInto(ls, mqIdx, outPos) {
+    if (mqIdx === 0 || !ls.midApproachRoute) {
+      const uStand = Math.max(0.02, ls.midCableU - 0.0005);
+      sampleCableInto(ls.upCable, uStand, sRiderPos, sRiderDir);
+      const hLen = Math.hypot(sRiderDir.x, sRiderDir.z) || 1.0;
+      const dirHx = sRiderDir.x / hLen;
+      const dirHz = sRiderDir.z / hLen;
+      outPos.set(sRiderPos.x, sampleTerrainY(sRiderPos.x, sRiderPos.z), sRiderPos.z);
+      return Math.atan2(dirHx, dirHz);
+    }
+    const rt = ls.midApproachRoute;
+    const dSlot = Math.max(0.5, rt.totalLen - 0.35 - (mqIdx - 1) * 0.32);
+    sampleRouteInto(rt, dSlot, sRoutePos, sRouteDir);
+    outPos.set(sRoutePos.x, sampleTerrainY(sRoutePos.x, sRoutePos.z), sRoutePos.z);
+    return Math.atan2(sRouteDir.x, sRouteDir.z);
+  }
+
+  function emitTrailIfMoved(sk, width, alpha, nowSec) {
+    if (!trailsController) return;
+    if (!sk.hasLastTrail) {
+      sk.lastTrailPos.copy(sk.pos);
+      sk.hasLastTrail = true;
+      return;
+    }
+    const dx = sk.pos.x - sk.lastTrailPos.x;
+    const dz = sk.pos.z - sk.lastTrailPos.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 >= 0.045) {
+      trailsController.addTrailSegment(
+        sk.lastTrailPos.x,
+        sk.lastTrailPos.y,
+        sk.lastTrailPos.z,
+        sk.pos.x,
+        sk.pos.y,
+        sk.pos.z,
+        width,
+        alpha,
+        nowSec,
+        sk.isSnowboarder
+      );
+      sk.lastTrailPos.copy(sk.pos);
+    }
+  }
+
+  function updateSkiers(dt, elapsedSec = 0) {
+    for (const ls of liftSimData) {
+      for (const car of ls.carriers) car.isOccupied = false;
+    }
+
+    // 1. Pair waiting skiers & snowboarders onto passing empty uphill carriers
+    for (const ls of liftSimData) {
+      const q = liftQueues[ls.id];
+      const mq = midQueues[ls.id];
+      const midU = ls.midCableU;
+      if (q.length === 0 && mq.length === 0) continue;
+
+      for (const car of ls.carriers) {
+        if (car.side !== 'up' || car.riders.length > 0) continue;
+        const u = getCarrierPoseInto(ls, car, sCarPos, sCarDir);
+        if (q.length > 0 && u < 0.045) {
+          // Snowboarders board T-bar solo so their sideways board fits cleanly
+          const canPairTwo = !ls.isChair && q.length >= 2 && !q[0].isSnowboarder && !q[1].isSnowboarder && Math.random() < 0.65;
+          const count = canPairTwo ? 2 : 1;
+          for (let k = 0; k < count && q.length > 0; k++) {
+            const sk = q.shift();
+            sk.state = 'RIDING';
+            sk.liftId = ls.id;
+            sk.carrier = car;
+            sk.slotOffset = count === 2 ? (k === 0 ? -0.085 : 0.085) : 0.0;
+            sk.hasLastTrail = false;
+            car.riders.push(sk);
+          }
+        } else if (mq.length > 0 && midU > 0 && u >= midU + 0.0003 && u <= midU + 0.0028) {
+          const headSk = mq[0];
+          getMidQueueSlotInto(ls, 0, sWaitPos);
+          const distToBoard = Math.hypot(headSk.pos.x - sWaitPos.x, headSk.pos.z - sWaitPos.z);
+          if (headSk.queueSnap || distToBoard < 0.25) {
+            const sk = mq.shift();
+            sk.state = 'RIDING';
+            sk.liftId = ls.id;
+            sk.carrier = car;
+            sk.slotOffset = 0.0;
+            sk.hasLastTrail = false;
+            sk.queueSnap = false;
+            car.riders.push(sk);
+          }
+        }
+        if (q.length === 0 && mq.length === 0) break;
+      }
+    }
+
+    // 2. Advance every person
+    for (let i = 0; i < skiers.length; i++) {
+      const sk = skiers[i];
+      let bodyYOff = 0;
+
+      if (sk.state === 'QUEUE') {
+        const ls = liftSimData[sk.liftId];
+        const qIdx = liftQueues[sk.liftId].indexOf(sk);
+        const botPt = ls.upCable.samples[0];
+        sUpDir.subVectors(ls.upCable.samples[1], botPt).normalize();
+        sRight.set(-sUpDir.z, 0, sUpDir.x).normalize();
+        sWaitPos
+          .copy(botPt)
+          .addScaledVector(sUpDir, -0.35 - Math.max(0, qIdx) * 0.22)
+          .addScaledVector(sRight, qIdx % 2 === 0 ? -0.07 : 0.07);
+        sk.yaw = Math.atan2(sUpDir.x, sUpDir.z);
+        sk.bodyYaw = sk.yaw;
+        sampleSkiSurface(sWaitPos.x, sWaitPos.z, sk.yaw);
+        sk.pos.set(sWaitPos.x, sSkiSurf.y, sWaitPos.z);
+        sk.skiPitch = sSkiSurf.pitch;
+        sk.terrainRoll = sSkiSurf.terrainRoll;
+        sk.roll = 0;
+        sk.hasLastTrail = false;
+      } else if (sk.state === 'QUEUE_MID') {
+        const ls = liftSimData[sk.liftId];
+        const mqIdx = Math.max(0, midQueues[sk.liftId].indexOf(sk));
+        const targetYaw = getMidQueueSlotInto(ls, mqIdx, sWaitPos);
+        if (sk.queueSnap || sk.pos.distanceToSquared(sWaitPos) < 1e-4) {
+          sk.pos.copy(sWaitPos);
+          sk.yaw = targetYaw;
+          sk.queueSnap = false;
+        } else {
+          const stepAlpha = Math.min(1, dt * 4.5);
+          sk.pos.lerp(sWaitPos, stepAlpha);
+          sk.yaw = lerpAngle(sk.yaw, targetYaw, stepAlpha);
+        }
+        sk.bodyYaw = sk.yaw;
+        sampleSkiSurface(sk.pos.x, sk.pos.z, sk.yaw);
+        sk.pos.y = sSkiSurf.y;
+        sk.skiPitch = sSkiSurf.pitch;
+        sk.terrainRoll = sSkiSurf.terrainRoll;
+        sk.roll = 0;
+        sk.hasLastTrail = false;
+      } else if (sk.state === 'RIDING') {
+        const ls = liftSimData[sk.liftId];
+        const car = sk.carrier;
+        const uCable = getCarrierPoseInto(ls, car, sCarPos, sCarDir);
+
+        if (uCable > 0.968) {
+          car.riders = car.riders.filter((r) => r !== sk);
+          sk.carrier = null;
+          sk.state = 'SKIING';
+          sk.route = pickRoute(ls.id, sk.isSnowboarder);
+          sk.dist = 0;
+          sk.slalomPhase = Math.random() * Math.PI * 2;
+          sk.pauseCooldown = 10 + Math.random() * 20;
+          sk.hasLastTrail = false;
+          randomizeRunLine(sk);
+        } else if (ls.isChair) {
+          sk.pos.set(sCarPos.x, sCarPos.y - 0.57, sCarPos.z);
+          sk.yaw = Math.atan2(sCarDir.x, sCarDir.z);
+          sk.bodyYaw = sk.yaw;
+          sk.skiPitch = 0.06;
+          sk.terrainRoll = 0;
+          sk.roll = 0;
+        } else {
+          const lagFrac = smoothstep(0.0, 0.035, uCable) * (1.0 - smoothstep(0.93, 0.968, uCable));
+          const uLag = (TBAR_UNROLL_LAG_U * lagFrac) / ls.upCable.totalLen;
+          const uRider = Math.max(0.0, uCable - uLag);
+          sampleCableInto(ls.upCable, uRider, sRiderPos, sRiderDir);
+
+          const hLen = Math.hypot(sRiderDir.x, sRiderDir.z) || 1.0;
+          const dirHx = sRiderDir.x / hLen;
+          const dirHz = sRiderDir.z / hLen;
+          const rx = -dirHz;
+          const rz = dirHx;
+
+          const px = sRiderPos.x + rx * sk.slotOffset;
+          const pz = sRiderPos.z + rz * sk.slotOffset;
+          sk.yaw = Math.atan2(dirHx, dirHz);
+          sk.bodyYaw = sk.yaw;
+          sampleSkiSurface(px, pz, sk.yaw);
+          sk.pos.set(px, sSkiSurf.y, pz);
+          sk.skiPitch = sSkiSurf.pitch;
+          sk.terrainRoll = sSkiSurf.terrainRoll;
+          sk.roll = 0;
+
+          if (!car.isOccupied) {
+            const barX = sRiderPos.x - dirHx * 0.055;
+            const barZ = sRiderPos.z - dirHz * 0.055;
+            const barGroundY = sampleTerrainY(barX, barZ);
+            car.barPos.set(barX, barGroundY + 0.19, barZ);
+            car.barYaw = sk.yaw;
+            car.isOccupied = true;
+          }
+        }
+      } else if (sk.state === 'BRAKING') {
+        const rt = sk.route;
+        const duration = 0.7;
+        sk.stateTimer -= dt;
+        const t = Math.max(0, Math.min(1, 1 - sk.stateTimer / duration));
+        const ease = smoothstep(0, 1, t);
+
+        sk.dist = Math.min(rt.totalLen - 0.5, sk.dist + dt * sk.speed * 0.48 * (1 - ease));
+        sampleRouteInto(rt, sk.dist, sRoutePos, sRouteDir, sWidths);
+        sRight.set(-sRouteDir.z, 0, sRouteDir.x).normalize();
+        const edgeFade = Math.min(1.0, Math.min(sk.dist / 2.2, (rt.totalLen - sk.dist) / 2.2));
+        const lat = THREE.MathUtils.clamp(
+          sk.curLat,
+          -Math.max(0, sWidths.leftW - 0.16) * edgeFade,
+          Math.max(0, sWidths.rightW - 0.16) * edgeFade
+        );
+        const px = sRoutePos.x + sRight.x * lat;
+        const pz = sRoutePos.z + sRight.z * lat;
+
+        sk.yaw = lerpAngle(sk.brakeStartYaw, sk.brakeTargetYaw, ease);
+        sk.bodyYaw = sk.yaw;
+        sampleSkiSurface(px, pz, sk.yaw);
+        sk.pos.set(px, sSkiSurf.y, pz);
+        sk.skiPitch = sSkiSurf.pitch;
+        sk.terrainRoll = sSkiSurf.terrainRoll;
+        const turnSign = Math.sign(wrapAngle(sk.brakeTargetYaw - sk.brakeStartYaw)) || 1;
+        sk.roll = -turnSign * 0.34 * Math.sin(t * Math.PI);
+
+        emitTrailIfMoved(sk, sk.isSnowboarder ? 0.18 : 0.14, 0.78, elapsedSec);
+
+        if (sk.stateTimer <= 0) {
+          sk.state = 'RESTING';
+          sk.stateTimer = 3.0 + Math.random() * 2.5;
+          sk.yaw = sk.brakeTargetYaw;
+          sk.bodyYaw = sk.yaw;
+          sk.roll = 0;
+        }
+      } else if (sk.state === 'RESTING') {
+        sk.stateTimer -= dt;
+        sampleSkiSurface(sk.pos.x, sk.pos.z, sk.yaw);
+        sk.pos.y = sSkiSurf.y;
+        sk.skiPitch = sSkiSurf.pitch;
+        sk.terrainRoll = sSkiSurf.terrainRoll;
+        sk.roll = 0;
+        sk.bodyYaw = sk.yaw + Math.sin(elapsedSec * 1.15 + sk.slalomPhase) * 0.18;
+        if (sk.isSnowboarder) bodyYOff = -0.045; // snowboarders rest low on snow edge
+
+        if (sk.stateTimer <= 0) {
+          sk.state = 'SKIING';
+          sk.resumeBlend = 0.5;
+          sk.pauseCooldown = 28 + Math.random() * 26;
+          sk.hasLastTrail = false;
+        }
+      } else {
+        // SKIING / SNOWBOARDING downhill along OSM route
+        const rt = sk.route;
+        const curHalfW = sampleRouteInto(rt, sk.dist, sRoutePos, sRouteDir);
+        const slopeBoost = Math.max(0.75, Math.min(1.6, 1.0 - sRouteDir.y * 1.4));
+        const preCWave = Math.cos(sk.dist * sk.slalomFreq + sk.slalomPhase);
+        const turnDrag = 1.0 - (sk.isAero ? 0.03 : 0.18 * sk.swivelTrait * Math.abs(preCWave));
+        sk.dist += dt * sk.speed * slopeBoost * turnDrag;
+
+        const stopDist = rt.to_mid_station
+          ? Math.max(
+              rt.totalLen - 4.2,
+              rt.totalLen - (midQueues[rt.to_lift].length > 0 ? 0.35 + (midQueues[rt.to_lift].length - 1) * 0.32 : 0.0)
+            )
+          : rt.totalLen;
+
+        if (sk.dist >= stopDist) {
+          sk.hasLastTrail = false;
+          if (!sk.isSnowboarder && rt.to_mid_station && liftSimData[rt.to_lift]?.midStation) {
+            sk.state = 'QUEUE_MID';
+            sk.liftId = rt.to_lift;
+            sk.queueSnap = false;
+            midQueues[rt.to_lift].push(sk);
+            continue;
+          }
+          let nextLift = rt.to_lift;
+          if (sk.isSnowboarder && (nextLift === 0 || nextLift === 7)) {
+            nextLift = [1, 5, 6][i % 3];
+          } else if (nextLift === 2 && Math.random() < 0.38) {
+            nextLift = Math.random() < 0.5 ? 3 : 6;
+          } else if (sk.id < nL0Seed && !sk.isSnowboarder) {
+            const l0 = liftSimData[0];
+            const emptyUp = l0.carriers.find((c) => c.side === 'up' && c.riders.length === 0);
+            if (emptyUp) {
+              sk.state = 'RIDING';
+              sk.liftId = 0;
+              sk.carrier = emptyUp;
+              sk.slotOffset = 0;
+              emptyUp.riders.push(sk);
+              continue;
+            }
+          }
+          sk.state = 'QUEUE';
+          sk.liftId = nextLift;
+          liftQueues[nextLift].push(sk);
+          continue;
+        }
+
+        const halfSpan = sampleRouteInto(rt, sk.dist, sRoutePos, sRouteDir, sWidths);
+        sRight.set(-sRouteDir.z, 0, sRouteDir.x).normalize();
+        const edgeFade = Math.min(1.0, Math.min(sk.dist / 3.2, (rt.totalLen - sk.dist) / 3.2));
+        const narrowScale = smoothstep(0.08, 0.35, halfSpan);
+        const midOff = 0.5 * (sWidths.rightW - sWidths.leftW);
+
+        // Smooth macro lane wandering across open tree-free width + personal carving weave
+        const laneFrac = THREE.MathUtils.clamp(
+          sk.laneBias + sk.driftAmp * Math.sin(sk.dist * sk.driftFreq + sk.driftPhase),
+          -0.92,
+          0.92
+        );
+        const macroLat = (midOff + laneFrac * halfSpan * 0.86) * narrowScale * edgeFade;
+        const carveSpan = Math.min(0.85, Math.max(0.24, halfSpan * 0.42)) * sk.slalomAmp * narrowScale * edgeFade;
+        const sWave = Math.sin(sk.dist * sk.slalomFreq + sk.slalomPhase);
+        const cWave = Math.cos(sk.dist * sk.slalomFreq + sk.slalomPhase);
+        const uncappedLat = macroLat + sWave * carveSpan;
+
+        const maxLeft = Math.max(0, sWidths.leftW - 0.16) * edgeFade * narrowScale;
+        const maxRight = Math.max(0, sWidths.rightW - 0.16) * edgeFade * narrowScale;
+        const lat = THREE.MathUtils.clamp(uncappedLat, -maxLeft, maxRight);
+        sk.curLat = lat;
+
+        const px = sRoutePos.x + sRight.x * lat;
+        const pz = sRoutePos.z + sRight.z * lat;
+
+        const dMacro =
+          sk.driftAmp *
+          sk.driftFreq *
+          Math.cos(sk.dist * sk.driftFreq + sk.driftPhase) *
+          halfSpan *
+          0.86 *
+          narrowScale *
+          edgeFade;
+        const dCarve = cWave * sk.slalomFreq * carveSpan;
+        const carveYaw = Math.atan2(THREE.MathUtils.clamp(dMacro + dCarve, -1.1, 1.1), 1.0);
+        const targetYaw = Math.atan2(sRouteDir.x, sRouteDir.z) + carveYaw;
+        if (sk.resumeBlend > 0) {
+          sk.resumeBlend = Math.max(0, sk.resumeBlend - dt);
+          const blendT = 1.0 - sk.resumeBlend / 0.5;
+          sk.yaw = lerpAngle(sk.brakeTargetYaw, targetYaw, smoothstep(0, 1, blendT));
+        } else {
+          sk.yaw = targetYaw;
+        }
+        sk.bodyYaw = sk.yaw;
+        if (halfSpan < 0.10) {
+          const groundY = sampleTerrainY(px, pz);
+          sk.pos.set(px, Math.max(groundY + 0.014, sRoutePos.y), pz);
+          sk.skiPitch = -Math.asin(THREE.MathUtils.clamp(sRouteDir.y, -0.5, 0.5));
+          sk.terrainRoll = 0;
+        } else {
+          sampleSkiSurface(px, pz, sk.yaw);
+          sk.pos.set(px, sSkiSurf.y, pz);
+          sk.skiPitch = sSkiSurf.pitch;
+          sk.terrainRoll = sSkiSurf.terrainRoll;
+        }
+        sk.roll = -cWave * sk.rollGain * edgeFade * narrowScale;
+
+        const carveIntensity = Math.abs(cWave) * (sk.isAero ? 0.35 : 0.45 + sk.swivelTrait * 0.45);
+        emitTrailIfMoved(sk, sk.isSnowboarder ? 0.15 : 0.11, 0.34 + carveIntensity * 0.35, elapsedSec);
+
+        sk.pauseCooldown -= dt;
+        if (
+          sk.pauseCooldown <= 0 &&
+          sk.resumeBlend <= 0 &&
+          curHalfW > 0.35 &&
+          sk.dist > 5.0 &&
+          sk.dist < rt.totalLen - 16.0
+        ) {
+          const brakeProb = sk.isAero ? 0.012 : 0.032;
+          if (Math.random() < brakeProb * dt) {
+            sampleTerrainNormal(px, pz, sNormal);
+            const slopeMag = Math.hypot(sNormal.x, sNormal.z);
+            if (slopeMag > 0.08) {
+              const fallYaw = Math.atan2(sNormal.x, sNormal.z);
+              const perpA = fallYaw + Math.PI * 0.5;
+              const perpB = fallYaw - Math.PI * 0.5;
+              const useA = Math.abs(wrapAngle(perpA - sk.yaw)) <= Math.abs(wrapAngle(perpB - sk.yaw));
+              sk.brakeStartYaw = sk.yaw;
+              sk.brakeTargetYaw = useA ? perpA : perpB;
+              sk.state = 'BRAKING';
+              sk.stateTimer = 0.7;
+            }
+          }
+        }
+      }
+
+      // 1) Skis or Snowboard matrix: rotated by skiPitch + terrainRoll so both tips and edges stay above snow
+      euler.set(sk.skiPitch, sk.yaw, sk.terrainRoll + sk.roll * 0.25, 'YXZ');
+      dummyQuat.setFromEuler(euler);
+      dummyMat.compose(sk.pos, dummyQuat, dummyScale);
+      if (sk.isSnowboarder) {
+        boardInst.setMatrixAt(sk.gearSlot, dummyMat);
+      } else {
+        skisInst.setMatrixAt(sk.gearSlot, dummyMat);
+      }
+
+      // 2) Body matrix: kept upright (pitch = 0)
+      euler.set(0, sk.bodyYaw, sk.roll * 0.65, 'YXZ');
+      dummyQuat.setFromEuler(euler);
+      sWaitPos.set(sk.pos.x, sk.pos.y + bodyYOff, sk.pos.z);
+      dummyMat.compose(sWaitPos, dummyQuat, dummyScale);
+      if (sk.role === 'snb') {
+        snbBodyInst.setMatrixAt(sk.modelSlot, dummyMat);
+      } else if (sk.role === 'aero') {
+        aeroBodyInst.setMatrixAt(sk.modelSlot, dummyMat);
+      } else {
+        stdBodyInst.setMatrixAt(sk.modelSlot, dummyMat);
+      }
+    }
+
+    for (const inst of [skisInst, boardInst, stdBodyInst, aeroBodyInst, snbBodyInst]) {
+      inst.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  const worldBounds = new THREE.Sphere(new THREE.Vector3(0, 35, 0), 320);
+  for (const inst of [skisInst, boardInst, stdBodyInst, aeroBodyInst, snbBodyInst]) {
+    inst.boundingSphere = worldBounds;
+  }
+
+  const pickableMeshes = [stdBodyInst, aeroBodyInst, snbBodyInst, skisInst, boardInst];
+
+  function resolveSkierId(mesh, instanceId) {
+    if (instanceId == null || instanceId < 0) return -1;
+    if (mesh === stdBodyInst) return bodySlotToId.std[instanceId] ?? -1;
+    if (mesh === aeroBodyInst) return bodySlotToId.aero[instanceId] ?? -1;
+    if (mesh === snbBodyInst) return bodySlotToId.snb[instanceId] ?? -1;
+    if (mesh === skisInst) return skiSlotToId[instanceId] ?? -1;
+    if (mesh === boardInst) return boardSlotToId[instanceId] ?? -1;
+    return -1;
+  }
+
+  function getSkierStatus(skierId) {
+    const sk = skiers[skierId];
+    if (!sk) return '';
+    if (sk.state === 'RIDING') {
+      return `Riding ${liftSimData[sk.liftId]?.name || 'Lift'}`;
+    }
+    if (sk.state === 'QUEUE_MID') {
+      return 'Waiting at 12-та станція';
+    }
+    if (sk.state === 'QUEUE') {
+      return `Queuing at ${liftSimData[sk.liftId]?.name || 'Lift'}`;
+    }
+    if (sk.state === 'BRAKING') {
+      return 'Braking';
+    }
+    if (sk.state === 'RESTING') {
+      return 'Resting';
+    }
+    return sk.isSnowboarder ? 'Snowboarding' : 'Skiing';
+  }
+
+  return {
+    group,
+    updateSkiers,
+    skiers,
+    pickableMeshes,
+    resolveSkierId,
+    getSkierStatus,
+  };
+}

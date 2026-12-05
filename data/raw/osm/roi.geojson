@@ -1,0 +1,8 @@
+{
+"type": "FeatureCollection",
+"name": "roi",
+"crs": { "type": "name", "properties": { "name": "urn:ogc:def:crs:EPSG::32634" } },
+"features": [
+{ "type": "Feature", "properties": { "name": "trostian_roi", "width_m": 3540.0, "height_m": 3075.0 }, "geometry": { "type": "Polygon", "coordinates": [ [ [ 677895.0, 5413320.0 ], [ 677895.0, 5416395.0 ], [ 674355.0, 5416395.0 ], [ 674355.0, 5413320.0 ], [ 677895.0, 5413320.0 ] ] ] } }
+]
+}

@@ -1,0 +1,37 @@
+project:
+  name: Trostian_3m
+  crs: EPSG:32634
+  target_resolution_m: 3.0
+  gem15_resolution_m: 15.0
+  buffer_m: 450.0
+osm:
+  search_bbox_wgs84:
+  - 48.835
+  - 23.36
+  - 48.88
+  - 23.425
+  summit_wgs84:
+  - 48.8566
+  - 23.3909
+  roi_margin_m: 250.0
+  max_lift_dist_from_summit_m: 1500.0
+roi:
+  utm_bbox:
+  - 674355.0
+  - 5413320.0
+  - 677895.0
+  - 5416395.0
+  wgs84_bbox:
+  - 48.848338
+  - 23.376654
+  - 48.87497
+  - 23.4262
+  width_m: 3540.0
+  height_m: 3075.0
+  grid_3m_shape:
+  - 1025
+  - 1180
+gem15:
+  tile: w23s48
+  dtm_url: https://storage.googleapis.com/climate-and-sustainability/gem-15_v1.1.0/p40_p20/w23s48/dtm/zall/mosaic.tif
+  dsm_url: https://storage.googleapis.com/climate-and-sustainability/gem-15_v1.1.0/p40_p20/w23s48/dsm/zall/mosaic.tif
