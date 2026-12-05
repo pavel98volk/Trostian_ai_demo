@@ -179,6 +179,32 @@ export function createHorizonMaterial() {
   });
 }
 
+// Backup of the triangular-facet low-poly spruce snow overlay (swap into #include <color_fragment> if desired)
+export const SPRUCE_SNOW_TRIANGLES_BACKUP_GLSL = `#include <color_fragment>
+        // Coarse low-poly triangular snow facets wrapped seamlessly around the 5-sided cone
+        float ang = atan(vTreeLocal.z, vTreeLocal.x);
+        float u = fract((ang + 3.14159265) / 6.2831853 + vTreeSeed * 0.2) * 10.0;
+        float v = vTreeLocal.y * 5.5;
+        float row = floor(v);
+        float fy = fract(v);
+        float colPos = mod(u + 0.5 * mod(row, 2.0), 10.0);
+        float col = floor(colPos);
+        float fx = fract(colPos);
+        float diag = mod(row + col, 2.0) < 0.5 ? step(fx, fy) : step(1.0 - fx, fy);
+
+        float h = spruceHash3(vec3(col, row * 2.0 + diag, floor(vTreeSeed * 128.0)));
+        float yCell = (row + 0.5) / 5.5;
+        float thresh = yCell > 0.78
+          ? 0.24
+          : yCell > 0.34
+          ? mix(0.68, 0.42, (yCell - 0.34) / 0.44)
+          : yCell > 0.16
+          ? 0.76
+          : 1.1;
+        float isSnow = step(thresh, h);
+        vec3 snowFacetCol = mix(vec3(0.86, 0.93, 0.99), vec3(0.98, 0.99, 1.0), fract(h * 7.31));
+        diffuseColor.rgb = mix(diffuseColor.rgb, snowFacetCol, isSnow * 0.92);`;
+
 export function createSpruceMaterial() {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -193,6 +219,7 @@ export function createSpruceMaterial() {
         '#include <common>',
         `#include <common>
         varying vec3 vTreeLocal;
+        varying vec3 vTreeWorldPos;
         varying float vTreeSeed;`
       )
       .replace(
@@ -200,9 +227,13 @@ export function createSpruceMaterial() {
         `#include <begin_vertex>
         vTreeLocal = position;
         vTreeSeed = 0.37;
+        vec4 treeWorld = vec4(transformed, 1.0);
         #ifdef USE_INSTANCING
           vTreeSeed = fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898, 78.233))) * 43758.5453);
-        #endif`
+          treeWorld = instanceMatrix * treeWorld;
+        #endif
+        treeWorld = modelMatrix * treeWorld;
+        vTreeWorldPos = treeWorld.xyz;`
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -210,44 +241,29 @@ export function createSpruceMaterial() {
         '#include <common>',
         `#include <common>
         varying vec3 vTreeLocal;
+        varying vec3 vTreeWorldPos;
         varying float vTreeSeed;
 
         float spruceHash3(vec3 p) {
           p = fract(p * 0.3183099 + vec3(0.11, 0.17, 0.13));
           p *= 17.0;
           return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-        }
-
-        float spruceNoise3(vec3 p) {
-          vec3 i = floor(p);
-          vec3 f = fract(p);
-          f = f * f * (3.0 - 2.0 * f);
-          float n000 = spruceHash3(i + vec3(0.0, 0.0, 0.0));
-          float n100 = spruceHash3(i + vec3(1.0, 0.0, 0.0));
-          float n010 = spruceHash3(i + vec3(0.0, 1.0, 0.0));
-          float n110 = spruceHash3(i + vec3(1.0, 1.0, 0.0));
-          float n001 = spruceHash3(i + vec3(0.0, 0.0, 1.0));
-          float n101 = spruceHash3(i + vec3(1.0, 0.0, 1.0));
-          float n011 = spruceHash3(i + vec3(0.0, 1.0, 1.0));
-          float n111 = spruceHash3(i + vec3(1.0, 1.0, 1.0));
-          return mix(
-            mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
-            mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y),
-            f.z
-          );
         }`
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        vec3 pTree = vec3(vTreeLocal.x * 3.8, vTreeLocal.y * 7.4, vTreeLocal.z * 3.8)
-                   + vec3(vTreeSeed * 23.1, vTreeSeed * 9.7, vTreeSeed * 37.3);
-        float blob = 0.72 * spruceNoise3(pTree) + 0.28 * spruceNoise3(pTree * 2.25 + 4.1);
-        float crownWt = smoothstep(0.10, 0.44, vTreeLocal.y);
-        float snowSpots = smoothstep(0.55, 0.67, blob * mix(0.68, 1.12, crownWt));
-        float snowTip = smoothstep(0.84, 0.96, vTreeLocal.y) * smoothstep(0.32, 0.56, blob);
-        float snowCov = clamp(max(snowSpots, snowTip), 0.0, 1.0);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.92, 0.96, 1.0), snowCov * 0.88);`
+        // Crisp world-space white/white-ish snow squares with elevation-scaled opacity & coverage
+        vec3 sqCell = floor(vTreeWorldPos * 13.5);
+        float sqH = spruceHash3(sqCell);
+        float elevT = smoothstep(10.0, 58.0, vTreeWorldPos.y);
+        float crown = smoothstep(0.08, 0.85, vTreeLocal.y);
+        float thresh = (vTreeLocal.y > 0.88 ? 0.40 : mix(0.88, 0.58, crown)) - mix(0.04, 0.13, elevT);
+        float isSnow = step(thresh, sqH);
+        float alphaExp = mix(0.50, 0.333, elevT);
+        float sqAlpha = pow(max(spruceHash3(sqCell + vec3(19.3, 7.1, 31.7)), 0.0001), alphaExp);
+        vec3 snowSqCol = mix(vec3(0.84, 0.91, 0.98), vec3(0.98, 0.99, 1.0), fract(sqH * 11.3));
+        diffuseColor.rgb = mix(diffuseColor.rgb, snowSqCol, isSnow * sqAlpha);`
       );
   };
 

@@ -272,6 +272,7 @@ async function init() {
   const dummy = new THREE.Object3D();
   const cTree = new THREE.Color();
   const treeObstacles = new Float32Array(nTrees * 3);
+  const frac = (v) => v - Math.floor(v);
   for (let i = 0; i < nTrees; i++) {
     const b = i * 6;
     const x = dec(treesU16[b + 0], 0);
@@ -281,17 +282,30 @@ async function init() {
     const r = dec(treesU16[b + 4], 4);
     const seed = dec(treesU16[b + 5], 5);
 
+    const hRand = frac(Math.sin(x * 12.9898 + z * 78.233 + seed * 37.719) * 43758.5453);
+    const wRand = frac(Math.sin(x * 39.3467 + z * 11.135 + seed * 83.155) * 24634.6345);
+    const cRand = frac(Math.sin(x * 73.156 + z * 52.235 + seed * 19.417) * 61293.1234);
+    const sRand = frac(Math.sin(x * 27.482 + z * 91.714 + seed * 61.903) * 19283.7465);
+
+    const hVar = h * (0.70 + hRand * 0.62);
+    const rVar = r * (0.72 + wRand * 0.58);
+    const rX = rVar * (0.94 + sRand * 0.12);
+    const rZ = rVar * (1.06 - sRand * 0.12);
+
     treeObstacles[i * 3 + 0] = x;
     treeObstacles[i * 3 + 1] = z;
-    treeObstacles[i * 3 + 2] = r;
+    treeObstacles[i * 3 + 2] = rVar;
 
     dummy.position.set(x, y - 0.08, z);
     dummy.rotation.set(0, seed * Math.PI * 2, 0);
-    dummy.scale.set(r, h, r);
+    dummy.scale.set(rX, hVar, rZ);
     dummy.updateMatrix();
     treeMesh.setMatrixAt(i, dummy.matrix);
 
-    cTree.setHSL(0.38 + (seed - 0.5) * 0.04, 0.42 + seed * 0.10, 0.115 + seed * 0.065);
+    const hue = 0.33 + cRand * 0.11;
+    const sat = 0.30 + sRand * 0.28;
+    const light = 0.075 + (0.55 * seed + 0.45 * (1.0 - cRand)) * 0.125;
+    cTree.setHSL(hue, sat, light);
     treeMesh.setColorAt(i, cTree);
   }
   treeMesh.instanceMatrix.needsUpdate = true;
