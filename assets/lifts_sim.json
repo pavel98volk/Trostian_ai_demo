@@ -1,0 +1,943 @@
+[
+  {
+    "id": 0,
+    "name": "Однокрісельний підйомник \"Динамо-Тростян\"",
+    "type": "chair_lift",
+    "length_m": 2329.6,
+    "bot_m": [
+      677632.4889938371,
+      5413574.4925887035
+    ],
+    "top_m": [
+      675402.3150853264,
+      5414247.841145619
+    ],
+    "bot_3": [
+      150.7489,
+      4.1922,
+      128.3007
+    ],
+    "top_3": [
+      -72.2685,
+      59.6401,
+      60.9659
+    ],
+    "pylons": [
+      {
+        "pos": [
+          150.7489,
+          4.1922,
+          128.3007
+        ],
+        "is_station": true,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          140.1327,
+          5.7955,
+          125.0821
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          129.5166,
+          8.192,
+          121.8633
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          118.9006,
+          10.4684,
+          118.644
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          108.2846,
+          12.0468,
+          115.4246
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          97.6687,
+          13.214,
+          112.2052
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          87.0527,
+          17.5946,
+          108.9859
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          76.4369,
+          17.9547,
+          105.7658
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          65.8211,
+          16.1405,
+          102.546
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          55.2053,
+          13.3269,
+          99.3259
+        ],
+        "is_station": false,
+        "is_mid_station": true
+      },
+      {
+        "pos": [
+          44.5898,
+          15.1269,
+          96.1051
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          33.9742,
+          19.0503,
+          92.8844
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          23.3573,
+          22.6212,
+          89.6681
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          12.7361,
+          25.3855,
+          86.466
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          2.1104,
+          29.2473,
+          83.2791
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -8.5154,
+          32.5743,
+          80.0924
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -19.141,
+          35.9231,
+          76.9048
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -29.7666,
+          40.2159,
+          73.7172
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -40.3921,
+          45.1143,
+          70.5295
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -51.0176,
+          50.511,
+          67.3417
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -61.6431,
+          55.6154,
+          64.1539
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -72.2685,
+          59.6401,
+          60.9659
+        ],
+        "is_station": true,
+        "is_mid_station": false
+      }
+    ],
+    "mid_station": {
+      "name": "12-та станція",
+      "u": 0.4268,
+      "board_m": [
+        676681.0778920709,
+        5413863.019581294
+      ],
+      "board_pos": [
+        55.6078,
+        13.389,
+        99.448
+      ],
+      "bridge_p0_m": [
+        676619.0884911043,
+        5413888.756553825
+      ],
+      "bridge_p1_m": [
+        676652.3761303377,
+        5413902.171602724
+      ],
+      "bridge_deck_y_u": 13.343709716796877
+    }
+  },
+  {
+    "id": 1,
+    "name": "Бугель \"Центр\"",
+    "type": "t-bar",
+    "length_m": 1092.7,
+    "bot_m": [
+      676416.0448039905,
+      5414502.457202324
+    ],
+    "top_m": [
+      675351.9160375261,
+      5414254.801128765
+    ],
+    "bot_3": [
+      29.1045,
+      20.9244,
+      35.5043
+    ],
+    "top_3": [
+      -77.3084,
+      60.0832,
+      60.2699
+    ],
+    "pylons": [
+      {
+        "pos": [
+          29.1045,
+          20.9244,
+          35.5043
+        ],
+        "is_station": true,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          18.4497,
+          23.4542,
+          37.9286
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          7.7742,
+          26.4148,
+          40.2588
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -2.9128,
+          30.4151,
+          42.5365
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -13.5999,
+          36.1814,
+          44.8142
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -24.238,
+          40.6992,
+          47.31
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -34.8812,
+          45.714,
+          49.7841
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -45.545,
+          51.0703,
+          52.1684
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -56.1427,
+          54.8192,
+          54.8277
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -66.7255,
+          58.0971,
+          57.5489
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -77.3084,
+          60.0832,
+          60.2699
+        ],
+        "is_station": true,
+        "is_mid_station": false
+      }
+    ]
+  },
+  {
+    "id": 2,
+    "name": "Бугель \"Середній Захід\"",
+    "type": "t-bar",
+    "length_m": 922.5,
+    "bot_m": [
+      674633.0065317681,
+      5415661.319987969
+    ],
+    "top_m": [
+      675001.3016358503,
+      5414815.594068399
+    ],
+    "bot_3": [
+      -149.1993,
+      21.4025,
+      -80.382
+    ],
+    "top_3": [
+      -112.3698,
+      52.993,
+      4.1906
+    ],
+    "pylons": [
+      {
+        "pos": [
+          -149.1993,
+          21.4025,
+          -80.382
+        ],
+        "is_station": true,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -144.6119,
+          24.709,
+          -69.8032
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -140.0364,
+          28.1186,
+          -59.2201
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -135.3185,
+          31.0954,
+          -48.6977
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -130.8433,
+          34.5284,
+          -38.0723
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -126.1137,
+          39.8298,
+          -27.5554
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -121.4376,
+          44.9706,
+          -17.0149
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -116.9723,
+          49.2789,
+          -6.3829
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -112.3698,
+          52.993,
+          4.1906
+        ],
+        "is_station": true,
+        "is_mid_station": false
+      }
+    ]
+  },
+  {
+    "id": 3,
+    "name": "Бугель \"Нижній Захід\"",
+    "type": "t-bar",
+    "length_m": 849.5,
+    "bot_m": [
+      674809.1960699686,
+      5416140.67241213
+    ],
+    "top_m": [
+      674882.9037334098,
+      5415294.365870572
+    ],
+    "bot_3": [
+      -131.5804,
+      12.5108,
+      -128.3172
+    ],
+    "top_3": [
+      -124.2096,
+      33.6749,
+      -43.6866
+    ],
+    "pylons": [
+      {
+        "pos": [
+          -131.5804,
+          12.5108,
+          -128.3172
+        ],
+        "is_station": true,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -130.6592,
+          14.8848,
+          -117.7384
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -129.7378,
+          17.9359,
+          -107.1596
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -128.8165,
+          20.0373,
+          -96.5807
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -127.8952,
+          22.4401,
+          -86.0019
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -126.9739,
+          25.1836,
+          -75.4231
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -126.0525,
+          27.7223,
+          -64.8442
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -125.1312,
+          30.6906,
+          -54.2654
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -124.2096,
+          33.6749,
+          -43.6866
+        ],
+        "is_station": true,
+        "is_mid_station": false
+      }
+    ]
+  },
+  {
+    "id": 4,
+    "name": "Бугель \"Дальній Захід\"",
+    "type": "t-bar",
+    "length_m": 426.5,
+    "bot_m": [
+      674616.1811257465,
+      5415344.094560045
+    ],
+    "top_m": [
+      674843.0857020399,
+      5414983.171620153
+    ],
+    "bot_3": [
+      -150.8819,
+      27.8693,
+      -48.6595
+    ],
+    "top_3": [
+      -128.1914,
+      44.5746,
+      -12.5672
+    ],
+    "pylons": [
+      {
+        "pos": [
+          -150.8819,
+          27.8693,
+          -48.6595
+        ],
+        "is_station": true,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -145.6071,
+          32.0449,
+          -39.3961
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -139.8818,
+          36.0892,
+          -30.4022
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -133.9419,
+          40.3791,
+          -21.5466
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -128.1914,
+          44.5746,
+          -12.5672
+        ],
+        "is_station": true,
+        "is_mid_station": false
+      }
+    ]
+  },
+  {
+    "id": 5,
+    "name": "Бугель \"Північ\"",
+    "type": "t-bar",
+    "length_m": 1204.9,
+    "bot_m": [
+      675875.998840962,
+      5415347.232528545
+    ],
+    "top_m": [
+      675343.1418090356,
+      5414266.975208067
+    ],
+    "bot_3": [
+      -24.9001,
+      22.6566,
+      -48.9733
+    ],
+    "top_3": [
+      -78.1858,
+      60.1391,
+      59.0525
+    ],
+    "pylons": [
+      {
+        "pos": [
+          -24.9001,
+          22.6566,
+          -48.9733
+        ],
+        "is_station": true,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -29.86,
+          24.0979,
+          -39.2071
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -34.8199,
+          25.3431,
+          -29.4408
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -39.7798,
+          26.629,
+          -19.6746
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -44.7398,
+          29.1464,
+          -9.9085
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -49.5605,
+          32.1299,
+          -0.0751
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -54.4717,
+          36.7058,
+          9.7151
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -59.4338,
+          40.7853,
+          19.4795
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -64.3308,
+          46.2208,
+          29.2774
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -69.0948,
+          51.3471,
+          39.1398
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -74.0182,
+          56.6475,
+          48.9228
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -78.1858,
+          60.1391,
+          59.0525
+        ],
+        "is_station": true,
+        "is_mid_station": false
+      }
+    ]
+  },
+  {
+    "id": 6,
+    "name": "Бугель \"Верхній Захід\"",
+    "type": "t-bar",
+    "length_m": 861.6,
+    "bot_m": [
+      674916.063777487,
+      5415354.362292894
+    ],
+    "top_m": [
+      675078.4357051605,
+      5414508.22508331
+    ],
+    "bot_3": [
+      -120.8936,
+      31.9218,
+      -49.6862
+    ],
+    "top_3": [
+      -104.6564,
+      57.4761,
+      34.9275
+    ],
+    "pylons": [
+      {
+        "pos": [
+          -120.8936,
+          31.9218,
+          -49.6862
+        ],
+        "is_station": true,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -118.7617,
+          35.5157,
+          -39.1292
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -116.6297,
+          40.1616,
+          -28.5722
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -114.4978,
+          44.8097,
+          -18.0152
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -112.4367,
+          48.7914,
+          -7.4446
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -110.4916,
+          52.4583,
+          3.1484
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -108.5466,
+          54.8008,
+          13.7415
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -106.6015,
+          56.2828,
+          24.3345
+        ],
+        "is_station": false,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -104.6564,
+          57.4761,
+          34.9275
+        ],
+        "is_station": true,
+        "is_mid_station": false
+      }
+    ]
+  },
+  {
+    "id": 7,
+    "name": "Мультиліфт 2",
+    "type": "rope_tow",
+    "length_m": 67.6,
+    "bot_m": [
+      675241.3767527516,
+      5414202.339463451
+    ],
+    "top_m": [
+      675276.0566961272,
+      5414260.349462384
+    ],
+    "bot_3": [
+      -88.3623,
+      58.3952,
+      65.5161
+    ],
+    "top_3": [
+      -84.8943,
+      59.8175,
+      59.7151
+    ],
+    "pylons": [
+      {
+        "pos": [
+          -88.3623,
+          58.3952,
+          65.5161
+        ],
+        "is_station": true,
+        "is_mid_station": false
+      },
+      {
+        "pos": [
+          -84.8943,
+          59.8175,
+          59.7151
+        ],
+        "is_station": true,
+        "is_mid_station": false
+      }
+    ]
+  }
+]
