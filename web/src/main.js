@@ -532,7 +532,11 @@ async function init() {
   // 4. Blue/Red Chairlift, S-Bar Seats & Blue П-Shaped Bugels (with Far West ghost lift)
   const metalMat = createOldPaintedMetalMaterial();
   const ghostMat = createGhostMaterial();
-  const liftsCtrl = buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat);
+  const liftsCtrl = buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat, {
+    sampleTerrainNormal,
+    snowMixUniform: terrMat.userData.snowMixUniform,
+    sunDirUniform: terrMat.userData.sunDirUniform,
+  });
   scene.add(liftsCtrl.group);
 
   // 4b. Landmarks: Summit Huts, Grey 50m Radio Tower, 12-та станція Mid-Station, Wooden Bridge & Spring
@@ -687,6 +691,7 @@ async function init() {
 
     atmoCtrl.setTimeColors(tod.mistColor, tod.snowColor, tod.mistOpacity);
     trailsCtrl.setTimeColors(tod.fogColor, tod.trailTint);
+    liftsCtrl.setTimeColors(tod.fogColor, tod.trailTint, tod.sunIntensity);
     sprayCtrl.setTimeColors(tod.fogColor, sEffectTint);
     landmarksCtrl.setTimeColors(tod.fogColor, sEffectTint);
     landmarksCtrl.setNightGlow(tod.windowEmissive);

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { HIDDEN_MATRIX } from './culling.js';
+import { createTbarTrackMaterial } from './materials.js';
 
 function mergeGeometriesSimple(geos) {
   let totalVerts = 0;
@@ -94,7 +95,8 @@ function addTrapezoidPortal(geos, cx, cz, fallbackY, topY, rightVec, topHalf, bo
   return { lTop, rTop };
 }
 
-export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = null) {
+export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = null, trackOpts = {}) {
+  const { sampleTerrainNormal = null, snowMixUniform = null, sunDirUniform = null } = trackOpts;
   const WEST_TBAR_IDS = new Set([2, 3, 4, 6]);
   const WEST_BOT_EXTEND_U = 0.55;
   const LOW_WEST_RAMP_START_OFFSET_U = 4.55;
@@ -848,6 +850,97 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     outDir.subVectors(cable.samples[hi], cable.samples[lo]).normalize();
   }
 
+  // Static 1-draw-call anisotropic compressed-snow ribbon under non-ghost T-bar uptracks
+  let tbarTracksMat = null;
+  {
+    const smooth01 = (t) => {
+      const c = Math.max(0, Math.min(1, t));
+      return c * c * (3 - 2 * c);
+    };
+    const trackPos = [];
+    const trackNorm = [];
+    const trackUv = [];
+    const trackAlong = [];
+    const trackFade = [];
+    const trackTan = [];
+    const trackRight = [];
+    const trackIdx = [];
+    const sTrackPos = new THREE.Vector3();
+    const sTrackDir = new THREE.Vector3();
+    const sTrackNorm = new THREE.Vector3(0, 1, 0);
+    const halfW = 0.252;
+    const centerShift = -0.042;
+    let vBase = 0;
+
+    for (const ls of liftSimData) {
+      if (ls.isChair || ls.type === 'rope_tow' || ls.isGhost) continue;
+      const totalLen = ls.upCable.totalLen;
+      const startS = ls.id === 3 ? 1.75 : ls.id === 1 || ls.id === 5 ? 0.95 : 0.55 + (ls.botExtendU || 0);
+      const endS = totalLen - (ls.rampStartOffsetU > 0 ? ls.rampStartOffsetU + 0.45 : 0.70);
+      if (endS <= startS + 0.5) continue;
+
+      const nSteps = Math.max(2, Math.ceil((endS - startS) / 0.65));
+      for (let step = 0; step <= nSteps; step++) {
+        const s = startS + ((endS - startS) * step) / nSteps;
+        sampleCableInto(ls.upCable, s / Math.max(totalLen, 1e-4), sTrackPos, sTrackDir);
+        const hLen = Math.hypot(sTrackDir.x, sTrackDir.z) || 1.0;
+        const tx = sTrackDir.x / hLen;
+        const tz = sTrackDir.z / hLen;
+        const rx = -tz;
+        const rz = tx;
+        const fade = smooth01((s - startS) / 0.75) * smooth01((endS - s) / 0.75);
+
+        for (let col = 0; col < 3; col++) {
+          const uFrac = col * 0.5;
+          const off = centerShift + (uFrac - 0.5) * 2.0 * halfW;
+          const vx = sTrackPos.x + rx * off;
+          const vz = sTrackPos.z + rz * off;
+          const vy = (sampleTerrainY ? sampleTerrainY(vx, vz) : sTrackPos.y) + 0.015;
+          if (sampleTerrainNormal) {
+            sampleTerrainNormal(vx, vz, sTrackNorm);
+          } else {
+            sTrackNorm.set(0, 1, 0);
+          }
+          trackPos.push(vx, vy, vz);
+          trackNorm.push(sTrackNorm.x, sTrackNorm.y, sTrackNorm.z);
+          trackUv.push(uFrac, s);
+          trackAlong.push(s);
+          trackFade.push(fade);
+          trackTan.push(tx, 0, tz);
+          trackRight.push(rx, 0, rz);
+        }
+
+        if (step < nSteps) {
+          const row0 = vBase + step * 3;
+          const row1 = row0 + 3;
+          // CCW upward-facing (+Y) winding: (right x forward) = +Y
+          trackIdx.push(row0, row0 + 1, row1 + 1, row0, row1 + 1, row1);
+          trackIdx.push(row0 + 1, row0 + 2, row1 + 2, row0 + 1, row1 + 2, row1 + 1);
+        }
+      }
+      vBase += (nSteps + 1) * 3;
+    }
+
+    if (trackIdx.length > 0) {
+      const trackGeo = new THREE.BufferGeometry();
+      trackGeo.setAttribute('position', new THREE.Float32BufferAttribute(trackPos, 3));
+      trackGeo.setAttribute('normal', new THREE.Float32BufferAttribute(trackNorm, 3));
+      trackGeo.setAttribute('uv', new THREE.Float32BufferAttribute(trackUv, 2));
+      trackGeo.setAttribute('aAlong', new THREE.Float32BufferAttribute(trackAlong, 1));
+      trackGeo.setAttribute('aFade', new THREE.Float32BufferAttribute(trackFade, 1));
+      trackGeo.setAttribute('aTangent', new THREE.Float32BufferAttribute(trackTan, 3));
+      trackGeo.setAttribute('aRight', new THREE.Float32BufferAttribute(trackRight, 3));
+      trackGeo.setIndex(trackIdx);
+
+      tbarTracksMat = createTbarTrackMaterial({ sunDirUniform, snowMixUniform });
+      const tbarTracksMesh = new THREE.Mesh(trackGeo, tbarTracksMat);
+      tbarTracksMesh.name = 'TbarCompactedTracks';
+      tbarTracksMesh.renderOrder = -1;
+      tbarTracksMesh.frustumCulled = false;
+      group.add(tbarTracksMesh);
+    }
+  }
+
   // Reusable scratch math objects (zero per-frame allocations)
   const sPos = new THREE.Vector3();
   const sDir = new THREE.Vector3();
@@ -1189,6 +1282,13 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     return u;
   }
 
+  function setTimeColors(fogColor, tintColor, sunIntensity) {
+    if (!tbarTracksMat) return;
+    if (fogColor) tbarTracksMat.uniforms.uFogColor.value.copy(fogColor);
+    if (tintColor) tbarTracksMat.uniforms.uTint.value.copy(tintColor);
+    if (typeof sunIntensity === 'number') tbarTracksMat.uniforms.uSunIntensity.value = sunIntensity;
+  }
+
   return {
     group,
     liftSimData,
@@ -1199,5 +1299,6 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     setLiftActive,
     setSnowVisible,
     setSeason,
+    setTimeColors,
   };
 }

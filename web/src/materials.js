@@ -232,7 +232,6 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
         float roadActive = smoothstep(0.01, 0.05, roadSdf);
         float roadDistM = (1.0 - roadSdf) * 6.0;
         float roadMask = smoothstep(3.8, 1.9, roadDistM) * roadActive;
-        float tbarTrack = 0.0;
         vec3 winterCol = vec3(0.0);
 
         if (snowCoverage > 0.001) {
@@ -242,21 +241,15 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
           float pisteMask = surf.r;
           float forestFloor = surf.g;
           float slopeAmt = surf.b;
-          float tbarSdf = clamp((surf.a - 0.502) * 2.0, 0.0, 1.0);
-          float tbarDistM = (1.0 - tbarSdf) * 4.5;
-          tbarTrack = smoothstep(1.85, 0.95, tbarDistM) * smoothstep(0.02, 0.08, tbarSdf);
 
-          // Pure crisp alpine snow with subtle cool shadow under forest, icy compacted T-bar tracks, & granite cliffs
+          // Pure crisp alpine snow with subtle cool shadow under forest, bright groomed pistes, & granite cliffs
           vec3 snowClean = vec3(0.96, 0.98, 1.0);
           vec3 snowForest = vec3(0.76, 0.83, 0.89);
           vec3 rockTint = vec3(0.50, 0.54, 0.59);
-          float corduroy = 0.03 * sin((vSnowWorldPos.x * 1.4 - vSnowWorldPos.z * 0.9) * 18.0);
-          vec3 trackCol = vec3(0.56, 0.67, 0.80) + vec3(corduroy);
 
-          winterCol = mix(snowClean, snowForest, forestFloor * 0.52 * (1.0 - tbarTrack));
-          winterCol = mix(winterCol, snowClean * 1.02, pisteMask * 0.75 * (1.0 - tbarTrack));
-          winterCol = mix(winterCol, trackCol, tbarTrack * 0.92);
-          float cliff = smoothstep(0.68, 0.95, slopeAmt) * (1.0 - max(pisteMask, tbarTrack) * 0.85);
+          winterCol = mix(snowClean, snowForest, forestFloor * 0.52);
+          winterCol = mix(winterCol, snowClean * 1.02, pisteMask * 0.75);
+          float cliff = smoothstep(0.68, 0.95, slopeAmt) * (1.0 - pisteMask * 0.85);
           winterCol = mix(winterCol, rockTint, cliff * 0.55);
 
           // Mountain dirt & crushed gravel road (вулиця Августина Волошина toward Slavsko) with damp wheel ruts
@@ -316,8 +309,7 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
         float winterRough = 0.62;
         if (snowCoverage > 0.001) {
           winterRough = mix(0.62, 0.34, surf.r);
-          winterRough = mix(winterRough, 0.78, surf.g * 0.4 * (1.0 - tbarTrack));
-          winterRough = mix(winterRough, 0.46, tbarTrack * 0.85);
+          winterRough = mix(winterRough, 0.78, surf.g * 0.4);
           winterRough = mix(winterRough, 0.90, roadMask);
         }
         float summerRough = mix(0.92, 0.80, summerReliefH);
@@ -704,4 +696,154 @@ export function createGhostMaterial() {
       );
   };
   return mat;
+}
+
+export function createTbarTrackMaterial({ sunDirUniform = null, snowMixUniform = null } = {}) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uSunDir: sunDirUniform || { value: new THREE.Vector3(0.5, 0.7, 0.5).normalize() },
+      uSunIntensity: { value: 1.4 },
+      uSnowMix: snowMixUniform || { value: 1.0 },
+      uFogColor: { value: new THREE.Color('#d2e2f2') },
+      uFogDensity: { value: 0.00068 },
+      uTint: { value: new THREE.Color('#ffffff') },
+    },
+    vertexShader: /* glsl */ `
+      attribute float aAlong;
+      attribute float aFade;
+      attribute vec3 aTangent;
+      attribute vec3 aRight;
+
+      varying vec2 vUv;
+      varying float vAlong;
+      varying float vFade;
+      varying vec3 vWorldPos;
+      varying vec3 vNormalW;
+      varying vec3 vTangentW;
+      varying vec3 vRightW;
+      varying float vViewDist;
+
+      void main() {
+        vUv = uv;
+        vAlong = aAlong;
+        vFade = aFade;
+        vTangentW = aTangent;
+        vRightW = aRight;
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldPos = worldPos.xyz;
+        vNormalW = normalize(mat3(modelMatrix) * normal);
+        vec4 mvPos = viewMatrix * worldPos;
+        vViewDist = -mvPos.z;
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uSunDir;
+      uniform float uSunIntensity;
+      uniform float uSnowMix;
+      uniform vec3 uFogColor;
+      uniform float uFogDensity;
+      uniform vec3 uTint;
+
+      varying vec2 vUv;
+      varying float vAlong;
+      varying float vFade;
+      varying vec3 vWorldPos;
+      varying vec3 vNormalW;
+      varying vec3 vTangentW;
+      varying vec3 vRightW;
+      varying float vViewDist;
+
+      void main() {
+        float snowFade = smoothstep(0.15, 0.65, uSnowMix);
+        if (snowFade <= 0.005 || vFade <= 0.005) discard;
+
+        float u = vUv.x;
+        float edgeVarL = 0.045 * sin(vAlong * 0.78 + 0.4) + 0.028 * sin(vAlong * 1.95 - 1.2);
+        float edgeVarR = 0.045 * sin(vAlong * 0.91 - 0.9) + 0.025 * sin(vAlong * 2.25 + 0.7);
+        float edgeMask = smoothstep(0.0 + edgeVarL, 0.25 + edgeVarL, u) * smoothstep(1.0 + edgeVarR, 0.75 + edgeVarR, u);
+        if (edgeMask <= 0.005) discard;
+
+        // Subtle organic along-track ski sway
+        float sway = 0.026 * sin(vAlong * 1.45) + 0.013 * sin(vAlong * 3.6 + 1.1);
+        float uw = u + sway;
+
+        // 4 subtle longitudinal ski-compaction ruts across the uptrack with along-track variation
+        float w0 = 0.78 + 0.22 * sin(vAlong * 0.61);
+        float w1 = 0.85 + 0.15 * cos(vAlong * 0.83 + 1.3);
+        float w2 = 0.85 + 0.15 * sin(vAlong * 0.73 + 2.4);
+        float w3 = 0.78 + 0.22 * cos(vAlong * 0.57 + 0.5);
+        float d0 = (uw - 0.30) / 0.055;
+        float d1 = (uw - 0.43) / 0.055;
+        float d2 = (uw - 0.57) / 0.055;
+        float d3 = (uw - 0.70) / 0.055;
+        float e0 = exp(-d0 * d0) * w0;
+        float e1 = exp(-d1 * d1) * w1;
+        float e2 = exp(-d2 * d2) * w2;
+        float e3 = exp(-d3 * d3) * w3;
+        float ruts = clamp(e0 + e1 + e2 + e3, 0.0, 1.0);
+
+        // Analytical cross-track derivative for micro-normal tilt
+        float dRutDu =
+          -2.0 * (d0 / 0.055) * e0
+          -2.0 * (d1 / 0.055) * e1
+          -2.0 * (d2 / 0.055) * e2
+          -2.0 * (d3 / 0.055) * e3;
+
+        // Low-cost pure-ALU patchy wind-blown snow & fine grain breakup
+        float patchVar = 0.62 + 0.38 * (0.5 + 0.5 * sin(vAlong * 0.43 + u * 4.2) * cos(vAlong * 1.17 - u * 3.1));
+        float grain = 0.88 + 0.12 * sin(vAlong * 5.7 + u * 31.0) * cos(vAlong * 3.3 - u * 19.0);
+
+        // Distance-faded fine brushed longitudinal ski-edge lines
+        float fineDistFade = smoothstep(140.0, 26.0, vViewDist);
+        float fineWaveA = sin((uw + 0.008 * sin(vAlong * 2.3)) * 88.0);
+        float fineWaveB = sin((u - sway * 0.45) * 145.0);
+        float fineLines = (0.55 * fineWaveA + 0.45 * fineWaveB) * fineDistFade;
+        float fineDerivative = (0.55 * cos((uw + 0.008 * sin(vAlong * 2.3)) * 88.0) + 0.45 * cos((u - sway * 0.45) * 145.0)) * fineDistFade;
+
+        vec3 N = normalize(vNormalW);
+        vec3 T = normalize(vTangentW);
+        vec3 R = normalize(vRightW);
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        vec3 L = normalize(uSunDir);
+        vec3 H = normalize(L + V);
+
+        float normalTilt = clamp((-dRutDu * 0.028 + fineDerivative * 0.14) * edgeMask, -0.45, 0.45);
+        vec3 Nrut = normalize(N + R * normalTilt);
+
+        // Specular polish & anisotropic side-to-side longitudinal sheen
+        float sunVis = smoothstep(0.02, 0.25, uSunIntensity);
+        float NdotH = max(dot(Nrut, H), 0.0);
+        float broadSheen = pow(NdotH, 16.0) * (0.34 + 0.30 * ruts);
+        float aniso = 1.0 - abs(dot(T, H));
+        float fineMask = smoothstep(-0.15, 0.85, fineLines);
+        float lineGlint = pow(NdotH, 68.0) * fineMask * aniso * 1.15;
+        float sideGrazing = pow(1.0 - max(dot(N, V), 0.0), 2.1) * (0.28 + 0.52 * fineMask) * (0.45 + 0.55 * ruts);
+        float specTotal = (broadSheen + lineGlint + sideGrazing * 0.42) * sunVis * 0.62 * patchVar;
+
+        // Crisp cool icy-snow compression base + polished specular highlight
+        vec3 baseBed = mix(vec3(0.89, 0.94, 0.99), vec3(0.75, 0.84, 0.94), ruts * 0.65) * uTint;
+        baseBed += vec3(0.03, 0.04, 0.05) * fineLines * grain * uTint;
+        vec3 specCol = vec3(0.95, 0.98, 1.0) * specTotal * (0.45 + 0.45 * min(uSunIntensity, 1.6));
+        vec3 trackRgb = baseBed + specCol;
+
+        float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vViewDist * vViewDist);
+        vec3 finalRgb = mix(trackRgb, uFogColor, clamp(fogFactor, 0.0, 1.0));
+
+        float baseAlpha = 0.50 * (0.19 + 0.22 * ruts + 0.07 * fineMask + min(0.28, specTotal * 0.40)) * edgeMask * vFade * snowFade * patchVar * grain;
+        float finalAlpha = clamp(baseAlpha, 0.0, 0.36) * (1.0 - 0.85 * fogFactor);
+        if (finalAlpha < 0.005) discard;
+
+        gl_FragColor = vec4(finalRgb, finalAlpha);
+      }
+    `,
+    transparent: true,
+    blending: THREE.NormalBlending,
+    depthTest: true,
+    depthWrite: false,
+    side: THREE.FrontSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
 }
