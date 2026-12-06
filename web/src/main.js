@@ -16,6 +16,7 @@ import { buildMountainDog } from './dog.js';
 import { createViewCuller } from './culling.js';
 import { buildChunkedForest } from './forest.js';
 import { createShadowSystem } from './shadows.js';
+import { createMacroDofEffect } from './macroDof.js';
 import {
   DEFAULT_TIME_H,
   TIME_MAX_H,
@@ -49,6 +50,7 @@ async function init() {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
   container.appendChild(renderer.domElement);
+  const macroDof = createMacroDofEffect({ renderer, isMobile });
 
   const scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2('#d2e2f2', 0.00068);
@@ -293,6 +295,7 @@ async function init() {
   const modeSlider = document.getElementById('mode-slider');
   const modeThumb = document.getElementById('mode-thumb');
   const modeButtons = Array.from(document.querySelectorAll('#mode-slider .mode-btn'));
+  const dofToggleBtn = document.getElementById('dof-toggle-btn');
   const timeSliderWrap = document.getElementById('time-slider-wrap');
   const timeKnob = document.getElementById('time-knob');
   const timeLabelEl = document.getElementById('time-label');
@@ -415,6 +418,40 @@ async function init() {
     });
   }
 
+  let dofEnabled = false;
+  let customFocusPoint = null;
+  const focusPingEl = document.getElementById('focus-ping');
+  const sFocusFwd = new THREE.Vector3();
+  const sFocusDelta = new THREE.Vector3();
+
+  function triggerFocusPing(clientX, clientY) {
+    if (!focusPingEl) return;
+    focusPingEl.style.left = `${clientX}px`;
+    focusPingEl.style.top = `${clientY}px`;
+    focusPingEl.classList.remove('is-pinging');
+    void focusPingEl.offsetWidth;
+    focusPingEl.classList.add('is-pinging');
+  }
+
+  function setDofEnabled(enabled) {
+    dofEnabled = Boolean(enabled);
+    if (!dofEnabled) {
+      customFocusPoint = null;
+    }
+    if (dofToggleBtn) {
+      dofToggleBtn.classList.toggle('is-active', dofEnabled);
+      dofToggleBtn.setAttribute('aria-pressed', dofEnabled ? 'true' : 'false');
+    }
+  }
+  if (dofToggleBtn) {
+    dofToggleBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+    dofToggleBtn.addEventListener('pointerup', (e) => e.stopPropagation());
+    dofToggleBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setDofEnabled(!dofEnabled);
+    });
+  }
+
   let activeMode = 'mount';
   let followedSkierId = null;
   let followingDog = false;
@@ -493,6 +530,7 @@ async function init() {
 
     inspectTarget = null;
     followingDog = false;
+    customFocusPoint = null;
     followedSkierId = skierId;
     prevSkierPos.copy(sk.pos);
 
@@ -539,6 +577,7 @@ async function init() {
 
     inspectTarget = null;
     followedSkierId = null;
+    customFocusPoint = null;
     followingDog = true;
     prevSkierPos.copy(dogCtrl.pos);
 
@@ -583,6 +622,7 @@ async function init() {
     }
     followedSkierId = null;
     followingDog = false;
+    customFocusPoint = null;
     inspectTarget = new THREE.Vector3(tx, ty, tz);
 
     controls.enablePan = false;
@@ -611,6 +651,7 @@ async function init() {
     followedSkierId = null;
     followingDog = false;
     inspectTarget = null;
+    customFocusPoint = null;
 
     controls.enablePan = false;
     controls.zoomToCursor = false;
@@ -748,6 +789,31 @@ async function init() {
     return bestTarget;
   }
 
+  function pickWorldPointAtClientXY(clientX, clientY) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    const xPx = clientX - rect.left;
+    const yPx = clientY - rect.top;
+    pointerNdc.set((xPx / rect.width) * 2 - 1, -(yPx / rect.height) * 2 + 1);
+    raycaster.setFromCamera(pointerNdc, camera);
+
+    const targets = [terrMesh, landmarksCtrl.group, liftsCtrl.group];
+    for (let i = 0; i < forestCtrl.chunks.length; i++) {
+      const ch = forestCtrl.chunks[i];
+      if (ch.mesh.visible && raycaster.ray.intersectsBox(ch.bounds)) {
+        targets.push(ch.mesh);
+      }
+    }
+
+    const hits = raycaster.intersectObjects(targets, true);
+    const solidHit = hits.find((h) => !h.object.isPoints);
+    if (solidHit) {
+      return solidHit.point.clone();
+    }
+
+    const horHits = raycaster.intersectObject(horMesh, false);
+    return horHits.length > 0 ? horHits[0].point.clone() : null;
+  }
+
   let downX = 0;
   let downY = 0;
   let isPointerDown = false;
@@ -772,6 +838,12 @@ async function init() {
       enterFollowDogMode();
     } else if (target?.type === 'skier') {
       enterFollowMode(target.id);
+    } else if (dofEnabled && followedSkierId === null && !followingDog) {
+      const hitPt = pickWorldPointAtClientXY(e.clientX, e.clientY);
+      if (hitPt) {
+        customFocusPoint = hitPt;
+        triggerFocusPing(e.clientX, e.clientY);
+      }
     }
   });
 
@@ -779,6 +851,7 @@ async function init() {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
+    macroDof.setSize(window.innerWidth, window.innerHeight);
     updateModeSliderUI(activeMode, false);
   });
 
@@ -786,6 +859,7 @@ async function init() {
     transMode = 'none';
     followedSkierId = null;
     followingDog = false;
+    customFocusPoint = null;
     setFollowPillVisible(false);
     controls.target.set(x, y, z);
     const sph = new THREE.Spherical(dist, THREE.MathUtils.degToRad(polarDeg), THREE.MathUtils.degToRad(azimDeg));
@@ -813,6 +887,10 @@ async function init() {
     enterFollowDogMode,
     getCullingStats: () => viewCuller.getStats(),
     getShadowStats: () => shadowCtrl.getStats(),
+    getMacroDofState: () => macroDof.getState(),
+    setDofEnabled,
+    isDofEnabled: () => dofEnabled,
+    getCustomFocusPoint: () => (customFocusPoint ? customFocusPoint.toArray() : null),
     setTimeOfDay: (h) => applyTimeOfDay(h, { immediateBake: true }),
     getTimeOfDay: () => currentTimeH,
     setSunDirection: (x, y, z) =>
@@ -1006,7 +1084,36 @@ async function init() {
     }
 
     shadowCtrl.updateDynamicShadow(camera, controls.target);
-    renderer.render(scene, camera);
+
+    if (followedSkierId !== null) {
+      const sk = skiersCtrl.skiers[followedSkierId];
+      if (sk) {
+        sFollowGoal.set(sk.pos.x, sk.pos.y + 0.25, sk.pos.z);
+      } else {
+        sFollowGoal.copy(controls.target);
+      }
+    } else if (followingDog) {
+      sFollowGoal.set(dogCtrl.pos.x, dogCtrl.pos.y + 0.16, dogCtrl.pos.z);
+    } else if (customFocusPoint !== null) {
+      sFollowGoal.copy(customFocusPoint);
+    } else if (inspectTarget !== null) {
+      sFollowGoal.copy(controls.target);
+    } else {
+      sFollowGoal.set(mountPivot.x, 38.0, mountPivot.z);
+    }
+
+    sFocusFwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    const subjectFocusDist = Math.max(
+      camera.near + 0.1,
+      sFocusDelta.subVectors(sFollowGoal, camera.position).dot(sFocusFwd)
+    );
+
+    macroDof.render(scene, camera, {
+      active: dofEnabled,
+      focusDist: subjectFocusDist,
+      isDog: followingDog,
+      dt,
+    });
   }
   requestAnimationFrame(animate);
 }

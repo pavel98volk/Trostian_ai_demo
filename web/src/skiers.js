@@ -291,6 +291,7 @@ function createPersonBodyMaterial() {
     roughness: 0.28,
     metalness: 0.04,
   });
+  mat.customProgramCacheKey = () => 'person_body_sit_v1';
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -367,6 +368,8 @@ export function buildSkiersSimulation(
   const NORTH_DISEMBARK_OFFSET_U = 0.95; // North бугель: release cleanly before top 4-leg structure
   const CHAIR_DISEMBARK_OFFSET_U = 0.55; // Chairlift: unload right at top station (no early teleport)
   const TBAR_UNROLL_LAG_U = 0.52;
+  const TBAR_SLOT_OFFSET = 0.085;
+  const TBAR_SOLO_DENOM = 10; // random(10) === 0 => 10% solo cases when queue is 2+
   for (const ls of liftSimData) {
     ls.boardOffsetU = ls.isChair ? 0 : ls.id === 5 ? NORTH_BOARD_OFFSET_U : TBAR_BOARD_OFFSET_U;
     ls.boardU = ls.isChair ? 0 : Math.min(0.08, ls.boardOffsetU / Math.max(1, ls.upCable.totalLen));
@@ -375,6 +378,7 @@ export function buildSkiersSimulation(
       : ls.id === 5
       ? 1.0 - NORTH_DISEMBARK_OFFSET_U / Math.max(1, ls.upCable.totalLen)
       : 0.968;
+    ls.tbarBatch = { riders: [], slots: [], soloLocked: false };
   }
 
   const northLift = liftSimData.find((l) => l.id === 5);
@@ -402,9 +406,9 @@ export function buildSkiersSimulation(
     }
 
     if (northLift && r.to_lift === 5 && pts.length >= 6) {
-      // Curve approach through open gap uphill of the North bottom rotating structure
-      const rightOffs = [-1.97, -1.07, -0.32, 0.24];
-      const upOffs = [1.00, 1.02, 1.04, northLift.boardOffsetU];
+      // Curve approach cleanly into the -sRight queue corridor between North base huts
+      const rightOffs = [-2.25, -1.65, -1.15, -0.72];
+      const upOffs = [1.02, 1.03, 1.04, northLift.boardOffsetU];
       for (let wi = 0; wi < 4; wi++) {
         const wp = new THREE.Vector3()
           .copy(northBotPt)
@@ -518,6 +522,42 @@ export function buildSkiersSimulation(
   const liftQueues = liftSimData.map(() => []);
   const midQueues = liftSimData.map(() => []);
   const skiers = [];
+
+  /**
+   * Ensures the next T-bar boarding batch takes complementary Left+Right positions
+   * whenever 2+ riders are in queue (with a controlled 10% solo chance), while a lone
+   * rider randomly chooses Left/Right and pairs with a second arrival unless soloLocked.
+   */
+  function syncTbarBatch(ls, q) {
+    if (ls.isChair) return;
+    const batch = ls.tbarBatch;
+    if (batch.riders.length > 0) {
+      let valid = batch.riders.length <= q.length;
+      for (let k = 0; valid && k < batch.riders.length; k++) {
+        if (q[k] !== batch.riders[k]) valid = false;
+      }
+      if (!valid) {
+        batch.riders.length = 0;
+        batch.slots.length = 0;
+        batch.soloLocked = false;
+      }
+    }
+
+    if (batch.riders.length === 0 && q.length > 0) {
+      const slot0 = Math.random() < 0.5 ? -TBAR_SLOT_OFFSET : TBAR_SLOT_OFFSET;
+      const isSolo = Math.floor(Math.random() * TBAR_SOLO_DENOM) === 0;
+      batch.riders.push(q[0]);
+      batch.slots.push(slot0);
+      batch.soloLocked = isSolo;
+      if (!isSolo && q.length >= 2) {
+        batch.riders.push(q[1]);
+        batch.slots.push(-slot0);
+      }
+    } else if (batch.riders.length === 1 && !batch.soloLocked && q.length >= 2) {
+      batch.riders.push(q[1]);
+      batch.slots.push(-batch.slots[0]);
+    }
+  }
 
   const bodySlotToId = {
     std: new Int32Array(stdIndices.length),
@@ -689,7 +729,7 @@ export function buildSkiersSimulation(
 
     const nLiftEnds = nL0Seed + nMidRouteSeed + nMidQueueSeed;
     const nTbarSeedEnd = nLiftEnds + Math.min(tbarInitialCarriers.length, isMobile ? 42 : 84);
-    const nSlopeEnd = N_PEOPLE - (isMobile ? 12 : 27);
+    const nSlopeEnd = N_PEOPLE - (isMobile ? 16 : 36);
 
     if (i < nL0Seed) {
       // Evenly spaced skiers on Chairlift L0 (Динамо-Тростян)
@@ -714,13 +754,22 @@ export function buildSkiersSimulation(
       person.queueSnap = true;
       midQueues[0].push(person);
     } else if (i < nTbarSeedEnd) {
-      // Pre-populate all 6 T-bars (L1..L6) evenly with both skiers and snowboarders
-      const slot = tbarInitialCarriers[tbarSeedCursor++];
+      // Pre-populate all 6 T-bars (L1..L6) with 90% complementary pairs & 10% solo riders
+      const slot = tbarInitialCarriers[tbarSeedCursor];
+      const randSlot = Math.random() < 0.5 ? -TBAR_SLOT_OFFSET : TBAR_SLOT_OFFSET;
+      if (slot.car.riders.length === 0) {
+        person.slotOffset = randSlot;
+        slot.car.riders.push(person);
+        const wantPair = Math.floor(Math.random() * TBAR_SOLO_DENOM) !== 0 && i + 1 < nTbarSeedEnd;
+        if (!wantPair) tbarSeedCursor++;
+      } else {
+        person.slotOffset = -slot.car.riders[0].slotOffset;
+        slot.car.riders.push(person);
+        tbarSeedCursor++;
+      }
       person.state = 'RIDING';
       person.liftId = slot.lid;
       person.carrier = slot.car;
-      person.slotOffset = Math.random() < 0.5 ? -0.085 : 0.085;
-      slot.car.riders.push(person);
     } else if (i < nSlopeEnd) {
       // Spread evenly across all slopes & lifts
       const tbarPool = [1, 2, 3, 4, 5, 6];
@@ -731,13 +780,18 @@ export function buildSkiersSimulation(
       person.route = rt;
       person.dist = ((i * 0.6180339887) % 1.0) * rt.totalLen * 0.88;
     } else {
-      // Small balanced queues across L1..L6
+      // Balanced queues across L1..L6
       const targetLift = [1, 2, 3, 4, 5, 6][i % 6];
       person.state = 'QUEUE';
       person.liftId = targetLift;
+      person.queueSnap = true;
       liftQueues[targetLift].push(person);
     }
     skiers.push(person);
+  }
+
+  for (const ls of liftSimData) {
+    syncTbarBatch(ls, liftQueues[ls.id]);
   }
 
   geos.stdBodyGeo.setAttribute('aHelmetColor', new THREE.InstancedBufferAttribute(stdHelmetBuf, 3));
@@ -837,6 +891,17 @@ export function buildSkiersSimulation(
     sampleRouteInto(rt, dSlot, sRoutePos, sRouteDir);
     outPos.set(sRoutePos.x, sampleTerrainY(sRoutePos.x, sRoutePos.z), sRoutePos.z);
     return Math.atan2(sRouteDir.x, sRouteDir.z);
+  }
+
+  function getTbarGatePosInto(ls, slotOffset, outPos) {
+    const botPt = ls.upCable.samples[0];
+    sUpDir.subVectors(ls.upCable.samples[1], botPt).normalize();
+    sRight.set(-sUpDir.z, 0, sUpDir.x).normalize();
+    outPos
+      .copy(botPt)
+      .addScaledVector(sUpDir, ls.boardOffsetU)
+      .addScaledVector(sRight, slotOffset);
+    return Math.atan2(sUpDir.x, sUpDir.z);
   }
 
   function emitTrailIfMoved(sk, baseWidth, alpha, nowSec) {
@@ -995,25 +1060,47 @@ export function buildSkiersSimulation(
         const u = getCarrierPoseInto(ls, car, sCarPos, sCarDir);
         const boardWin = Math.min(0.028, 0.85 / Math.max(1, ls.upCable.totalLen));
         if (q.length > 0 && (ls.isChair ? u < 0.045 : u >= ls.boardU && u <= ls.boardU + boardWin)) {
-          // Snowboarders board T-bar solo so their sideways board fits cleanly
-          const canPairTwo = !ls.isChair && q.length >= 2 && !q[0].isSnowboarder && !q[1].isSnowboarder && Math.random() < 0.65;
-          const count = canPairTwo ? 2 : 1;
-          for (let k = 0; k < count && q.length > 0; k++) {
+          if (ls.isChair) {
             const sk = q.shift();
             sk.state = 'RIDING';
             sk.liftId = ls.id;
             sk.carrier = car;
-            sk.slotOffset = ls.isChair
-              ? 0.0
-              : count === 2
-              ? k === 0
-                ? -0.085
-                : 0.085
-              : Math.random() < 0.5
-              ? -0.085
-              : 0.085;
+            sk.slotOffset = 0.0;
             sk.hasLastTrail = false;
+            sk.queueSnap = false;
             car.riders.push(sk);
+          } else {
+            syncTbarBatch(ls, q);
+            if (ls.tbarBatch.riders.length > 0) {
+              const r0 = ls.tbarBatch.riders[0];
+              getTbarGatePosInto(ls, ls.tbarBatch.slots[0], sWaitPos);
+              const dist0 = Math.hypot(r0.pos.x - sWaitPos.x, r0.pos.z - sWaitPos.z);
+              if (r0.queueSnap || dist0 < 0.40) {
+                let count = 1;
+                if (ls.tbarBatch.riders.length === 2 && q.length >= 2) {
+                  const r1 = ls.tbarBatch.riders[1];
+                  getTbarGatePosInto(ls, ls.tbarBatch.slots[1], sWaitPos);
+                  const dist1 = Math.hypot(r1.pos.x - sWaitPos.x, r1.pos.z - sWaitPos.z);
+                  if (r1.queueSnap || dist1 < 0.60) {
+                    count = 2;
+                  }
+                }
+                for (let k = 0; k < count && q.length > 0; k++) {
+                  const sk = q.shift();
+                  sk.state = 'RIDING';
+                  sk.liftId = ls.id;
+                  sk.carrier = car;
+                  sk.slotOffset = ls.tbarBatch.slots[k];
+                  sk.hasLastTrail = false;
+                  sk.queueSnap = false;
+                  car.riders.push(sk);
+                }
+                ls.tbarBatch.riders.length = 0;
+                ls.tbarBatch.slots.length = 0;
+                ls.tbarBatch.soloLocked = false;
+                syncTbarBatch(ls, q);
+              }
+            }
           }
         } else if (mq.length > 0 && midU > 0 && u >= midU + 0.0003 && u <= midU + 0.0028) {
           const headSk = mq[0];
@@ -1045,31 +1132,71 @@ export function buildSkiersSimulation(
 
       if (sk.state === 'QUEUE') {
         const ls = liftSimData[sk.liftId];
-        const qIdx = liftQueues[sk.liftId].indexOf(sk);
+        const q = liftQueues[sk.liftId];
+        syncTbarBatch(ls, q);
+        const qIdx = Math.max(0, q.indexOf(sk));
         const botPt = ls.upCable.samples[0];
         sUpDir.subVectors(ls.upCable.samples[1], botPt).normalize();
         sRight.set(-sUpDir.z, 0, sUpDir.x).normalize();
+
+        let targetYaw = Math.atan2(sUpDir.x, sUpDir.z);
         if (ls.isChair) {
           sWaitPos
             .copy(botPt)
-            .addScaledVector(sUpDir, -0.35 - Math.max(0, qIdx) * 0.22)
+            .addScaledVector(sUpDir, -0.35 - qIdx * 0.22)
             .addScaledVector(sRight, qIdx % 2 === 0 ? -0.07 : 0.07);
         } else {
-          // Wait uphill just past the 4-leg station & clear of the uptrack
-          const qi = Math.max(0, qIdx);
-          sWaitPos
-            .copy(botPt)
-            .addScaledVector(sUpDir, ls.boardOffsetU - qi * 0.04)
-            .addScaledVector(sRight, 0.24 + qi * 0.16);
+          const batchIdx = ls.tbarBatch.riders.indexOf(sk);
+          if (batchIdx >= 0) {
+            // Active boarding gate: next 1 or 2 people straddling upCable (botPt) in complementary slots
+            sWaitPos
+              .copy(botPt)
+              .addScaledVector(sUpDir, ls.boardOffsetU)
+              .addScaledVector(sRight, ls.tbarBatch.slots[batchIdx]);
+          } else {
+            // 2-wide waiting queue behind a clear distance gap; North (id === 5) forms from opposite (-sRight) side beyond downCable
+            const qi = Math.max(0, qIdx - ls.tbarBatch.riders.length);
+            const isNorth = ls.id === 5;
+            const approachSign = isNorth ? -1 : 1;
+            const gapOffset = isNorth ? 0.68 : 0.52;
+            const row = Math.floor(qi / 2);
+            const col = qi % 2;
+            const sRightOff = approachSign * (gapOffset + row * 0.24);
+            const sUpOff = ls.boardOffsetU + (col === 0 ? 0.09 : -0.09) - row * 0.025;
+            sWaitPos
+              .copy(botPt)
+              .addScaledVector(sUpDir, sUpOff)
+              .addScaledVector(sRight, sRightOff);
+            targetYaw = Math.atan2(
+              sUpDir.x * 0.88 - approachSign * sRight.x * 0.48,
+              sUpDir.z * 0.88 - approachSign * sRight.z * 0.48
+            );
+          }
         }
-        sk.yaw = Math.atan2(sUpDir.x, sUpDir.z);
+
+        const dxQ = sWaitPos.x - sk.pos.x;
+        const dzQ = sWaitPos.z - sk.pos.z;
+        const distQ = Math.hypot(dxQ, dzQ);
+        if (sk.queueSnap || distQ < 0.012) {
+          sk.pos.copy(sWaitPos);
+          sk.yaw = targetYaw;
+          sk.queueSnap = false;
+        } else if (ls.isChair) {
+          const stepAlpha = Math.min(1, dt * 6.0);
+          sk.pos.lerp(sWaitPos, stepAlpha);
+          sk.yaw = lerpAngle(sk.yaw, targetYaw, stepAlpha);
+        } else {
+          const step = Math.min(distQ, dt * 1.15);
+          sk.pos.x += (dxQ / distQ) * step;
+          sk.pos.z += (dzQ / distQ) * step;
+          sk.yaw = lerpAngle(sk.yaw, targetYaw, Math.min(1, dt * 7.5));
+        }
         sk.bodyYaw = sk.yaw;
-        sk.pos.copy(sWaitPos);
         sk.roll = 0;
         sk.hasLastTrail = false;
         inVisual = forceVis || !culler || culler.isInVisualView(sk.pos, 1.2);
         if (inVisual) {
-          sampleSkiSurface(sWaitPos.x, sWaitPos.z, sk.yaw);
+          sampleSkiSurface(sk.pos.x, sk.pos.z, sk.yaw);
           sk.pos.y = sSkiSurf.y;
           sk.skiPitch = sSkiSurf.pitch;
           sk.terrainRoll = sSkiSurf.terrainRoll;
@@ -1301,7 +1428,9 @@ export function buildSkiersSimulation(
           }
           sk.state = 'QUEUE';
           sk.liftId = nextLift;
+          sk.queueSnap = false;
           liftQueues[nextLift].push(sk);
+          syncTbarBatch(liftSimData[nextLift], liftQueues[nextLift]);
           continue;
         }
 

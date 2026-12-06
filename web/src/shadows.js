@@ -98,10 +98,14 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
     patchedMaterials.add(mat);
 
     const prevCompile = mat.onBeforeCompile;
-    const prevKey = mat.customProgramCacheKey;
+    const hasCustomKey =
+      typeof mat.customProgramCacheKey === 'function' &&
+      mat.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey;
+    const prevCustomKeyFn = hasCustomKey ? mat.customProgramCacheKey : null;
+    const prevCompileTag = prevCompile ? prevCompile.toString() : 'std';
 
     mat.customProgramCacheKey = function () {
-      const baseKey = prevKey ? prevKey.call(this) : '';
+      const baseKey = prevCustomKeyFn ? prevCustomKeyFn.call(this) : prevCompileTag;
       return `${baseKey}|static_tree_shadow_v1`;
     };
 
