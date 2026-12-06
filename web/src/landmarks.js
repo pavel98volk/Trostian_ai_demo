@@ -135,6 +135,7 @@ const STREAM_FRAGMENT_SHADER = /* glsl */ `
   uniform float uTime;
   uniform vec3 uFogColor;
   uniform float uFogDensity;
+  uniform vec3 uTint;
 
   varying vec2 vUv;
   varying float vViewDist;
@@ -153,6 +154,7 @@ const STREAM_FRAGMENT_SHADER = /* glsl */ `
     vec3 foam = vec3(0.86, 0.94, 0.99);
     vec3 waterCol = mix(deepWater, brightWater, smoothstep(0.15, 0.85, sin(vUv.x * 3.14159)));
     waterCol = mix(waterCol, foam, riffle * 0.55);
+    waterCol *= uTint;
 
     float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vViewDist * vViewDist);
     vec3 finalCol = mix(waterCol, uFogColor, clamp(fogFactor, 0.0, 1.0));
@@ -227,6 +229,7 @@ function buildStreamMesh(streamData, sampleTerrainY) {
       uTime: { value: 0 },
       uFogColor: { value: new THREE.Color('#d6e3ef') },
       uFogDensity: { value: 0.00072 },
+      uTint: { value: new THREE.Color('#ffffff') },
     },
     transparent: true,
     depthWrite: false,
@@ -275,6 +278,7 @@ const SMOKE_VERTEX_SHADER = /* glsl */ `
 const SMOKE_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uFogColor;
   uniform float uFogDensity;
+  uniform vec3 uTint;
 
   varying vec2 vUv;
   varying float vLife;
@@ -294,6 +298,7 @@ const SMOKE_FRAGMENT_SHADER = /* glsl */ `
     if (alpha < 0.008) discard;
 
     vec3 smokeCol = mix(vec3(0.93, 0.95, 0.97), vec3(0.73, 0.77, 0.83), vLife);
+    smokeCol *= uTint;
     float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vViewDist * vViewDist);
     vec3 finalCol = mix(smokeCol, uFogColor, clamp(fogFactor, 0.0, 1.0));
     gl_FragColor = vec4(finalCol, alpha * (1.0 - 0.85 * fogFactor));
@@ -341,6 +346,7 @@ function buildChimneySmokeMesh(chimneyOrigins) {
       uTime: { value: 0 },
       uFogColor: { value: new THREE.Color('#d6e3ef') },
       uFogDensity: { value: 0.00072 },
+      uTint: { value: new THREE.Color('#ffffff') },
     },
     transparent: true,
     depthWrite: false,
@@ -785,5 +791,16 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY) {
     }
   }
 
-  return { group, updateLandmarks, setNightGlow };
+  function setTimeColors(fogColor, tintColor) {
+    if (streamMat) {
+      if (fogColor) streamMat.uniforms.uFogColor.value.copy(fogColor);
+      if (tintColor) streamMat.uniforms.uTint.value.copy(tintColor);
+    }
+    if (smokeMat) {
+      if (fogColor) smokeMat.uniforms.uFogColor.value.copy(fogColor);
+      if (tintColor) smokeMat.uniforms.uTint.value.copy(tintColor);
+    }
+  }
+
+  return { group, updateLandmarks, setNightGlow, setTimeColors };
 }

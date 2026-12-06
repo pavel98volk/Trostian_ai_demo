@@ -36,6 +36,9 @@ async function init() {
     params.get('mobile') === '1' ||
     /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
     Math.min(window.innerWidth, window.innerHeight) < 700;
+  if (params.get('mobile') === '1') {
+    document.body.classList.add('force-mobile');
+  }
 
   const container = document.getElementById('app');
 
@@ -296,6 +299,9 @@ async function init() {
   const modeThumb = document.getElementById('mode-thumb');
   const modeButtons = Array.from(document.querySelectorAll('#mode-slider .mode-btn'));
   const dofToggleBtn = document.getElementById('dof-toggle-btn');
+  const menuWrap = document.getElementById('menu-wrap');
+  const menuToggleBtn = document.getElementById('menu-toggle-btn');
+  const menuFollowDogBtn = document.querySelector('#menu-dropdown [data-action="follow-dog"]');
   const timeSliderWrap = document.getElementById('time-slider-wrap');
   const timeKnob = document.getElementById('time-knob');
   const timeLabelEl = document.getElementById('time-label');
@@ -303,6 +309,7 @@ async function init() {
   const followStatusEl = document.getElementById('follow-status');
 
   const pendingBakeLightDir = new THREE.Vector3();
+  const sEffectTint = new THREE.Color();
   let pendingBakeRaf = 0;
 
   function applyTimeOfDay(hours, { immediateBake = false } = {}) {
@@ -331,8 +338,13 @@ async function init() {
     skyU.uStarAlpha.value = tod.starAlpha;
     skyU.uSunDir.value.copy(tod.sunDir);
 
+    const lum = THREE.MathUtils.clamp((tod.sunIntensity * 0.24 + tod.hemiIntensity * 0.55) / 1.28, 0.36, 1.0);
+    sEffectTint.copy(tod.snowColor).multiplyScalar(lum);
+
     atmoCtrl.setTimeColors(tod.mistColor, tod.snowColor, tod.mistOpacity);
     trailsCtrl.setTimeColors(tod.fogColor, tod.trailTint);
+    sprayCtrl.setTimeColors(tod.fogColor, sEffectTint);
+    landmarksCtrl.setTimeColors(tod.fogColor, sEffectTint);
     landmarksCtrl.setNightGlow(tod.windowEmissive);
     shadowCtrl.setStaticShadowStrength(tod.staticShadowStrength);
 
@@ -476,7 +488,24 @@ async function init() {
     if (followPill) followPill.style.display = visible ? 'inline-flex' : 'none';
   }
 
+  let menuOpen = false;
+  function setMenuOpen(open) {
+    menuOpen = Boolean(open);
+    if (menuWrap) menuWrap.classList.toggle('is-open', menuOpen);
+    if (menuToggleBtn) {
+      menuToggleBtn.classList.toggle('is-active', menuOpen);
+      menuToggleBtn.setAttribute('aria-expanded', menuOpen ? 'true' : 'false');
+    }
+  }
+
+  function syncMenuSelection() {
+    if (menuFollowDogBtn) {
+      menuFollowDogBtn.classList.toggle('is-active', followingDog);
+    }
+  }
+
   function updateModeSliderUI(mode, animate = true) {
+    syncMenuSelection();
     activeMode = mode;
     let activeBtn = null;
     for (const btn of modeButtons) {
@@ -672,6 +701,7 @@ async function init() {
   }
 
   function selectViewMode(mode) {
+    setMenuOpen(false);
     if (mode === 'mount') {
       returnToMountView();
     } else if (mode === 'top') {
@@ -707,7 +737,34 @@ async function init() {
     });
   }
 
+  if (menuWrap) {
+    menuWrap.addEventListener('pointerdown', (e) => e.stopPropagation());
+    menuWrap.addEventListener('pointerup', (e) => e.stopPropagation());
+  }
+  if (menuToggleBtn) {
+    menuToggleBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setMenuOpen(!menuOpen);
+    });
+  }
+  if (menuFollowDogBtn) {
+    menuFollowDogBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setMenuOpen(false);
+      enterFollowDogMode();
+    });
+  }
+  window.addEventListener('pointerdown', (e) => {
+    if (menuOpen && menuWrap && !menuWrap.contains(e.target)) {
+      setMenuOpen(false);
+    }
+  });
+
   window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && menuOpen) {
+      setMenuOpen(false);
+      return;
+    }
     if (e.key === 'Escape' || e.key === '1') {
       selectViewMode('mount');
     } else if (e.key === '2') {
@@ -881,6 +938,7 @@ async function init() {
     },
     nRoutes: skiGraph.routes.length,
     nLifts: liftsData.length,
+    setLiftActive: liftsCtrl.setLiftActive,
     nSkiers: skiersCtrl.skiers.length,
     landmarks: landmarksData,
     enterFollowMode,

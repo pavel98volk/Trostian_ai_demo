@@ -97,6 +97,16 @@ export function buildSkiTrails(isMobile = false) {
   const indices = new Uint16Array(maxIndices);
   for (let q = 0; q < maxQuads; q++) {
     const v = q * 4;
+    const uBase = q * 8;
+    uvs[uBase] = 0;
+    uvs[uBase + 1] = 0;
+    uvs[uBase + 2] = 1;
+    uvs[uBase + 3] = 0;
+    uvs[uBase + 4] = 1;
+    uvs[uBase + 5] = 1;
+    uvs[uBase + 6] = 0;
+    uvs[uBase + 7] = 1;
+
     const idx = q * 6;
     indices[idx] = v;
     indices[idx + 1] = v + 1;
@@ -110,7 +120,6 @@ export function buildSkiTrails(isMobile = false) {
   const posAttr = new THREE.BufferAttribute(positions, 3);
   posAttr.setUsage(THREE.DynamicDrawUsage);
   const uvAttr = new THREE.BufferAttribute(uvs, 2);
-  uvAttr.setUsage(THREE.DynamicDrawUsage);
   const birthAttr = new THREE.BufferAttribute(births, 1);
   birthAttr.setUsage(THREE.DynamicDrawUsage);
   const alphaAttr = new THREE.BufferAttribute(alphas, 1);
@@ -153,7 +162,9 @@ export function buildSkiTrails(isMobile = false) {
   mesh.renderOrder = 1;
 
   let cursor = 0;
-  let dirty = false;
+  let dirtyStart = -1;
+  let dirtyCount = 0;
+  const dynamicAttrs = [posAttr, birthAttr, alphaAttr, modeAttr, slipAttr];
 
   function addTrailSegment(x0, y0, z0, x1, y1, z1, width0, width1, alpha, nowSec, isSnowboard = false, slip0 = 0, slip1 = 0) {
     const dx = x1 - x0;
@@ -171,7 +182,6 @@ export function buildSkiTrails(isMobile = false) {
 
     const vBase = cursor * 4;
     const pBase = vBase * 3;
-    const uBase = vBase * 2;
 
     // v0: start-left, v1: start-right, v2: end-right, v3: end-left (smoothly tapered widths)
     positions[pBase] = x0 - rx * hw0;
@@ -189,15 +199,6 @@ export function buildSkiTrails(isMobile = false) {
     positions[pBase + 9] = x1 - rx * hw1;
     positions[pBase + 10] = yOff1;
     positions[pBase + 11] = z1 - rz * hw1;
-
-    uvs[uBase] = 0;
-    uvs[uBase + 1] = 0;
-    uvs[uBase + 2] = 1;
-    uvs[uBase + 3] = 0;
-    uvs[uBase + 4] = 1;
-    uvs[uBase + 5] = 1;
-    uvs[uBase + 6] = 0;
-    uvs[uBase + 7] = 1;
 
     births[vBase] = nowSec;
     births[vBase + 1] = nowSec;
@@ -220,20 +221,31 @@ export function buildSkiTrails(isMobile = false) {
     slips[vBase + 2] = slip1;
     slips[vBase + 3] = slip1;
 
+    if (dirtyCount === 0) dirtyStart = cursor;
+    dirtyCount = Math.min(maxQuads, dirtyCount + 1);
     cursor = (cursor + 1) % maxQuads;
-    dirty = true;
   }
 
   function update(nowSec) {
     mat.uniforms.uTime.value = nowSec;
-    if (dirty) {
-      posAttr.needsUpdate = true;
-      uvAttr.needsUpdate = true;
-      birthAttr.needsUpdate = true;
-      alphaAttr.needsUpdate = true;
-      modeAttr.needsUpdate = true;
-      slipAttr.needsUpdate = true;
-      dirty = false;
+    if (dirtyCount > 0) {
+      const fullWrap = dirtyCount >= maxQuads;
+      const startA = fullWrap ? 0 : dirtyStart;
+      const countA = fullWrap ? maxQuads : Math.min(dirtyCount, maxQuads - dirtyStart);
+      const countB = fullWrap ? 0 : dirtyCount - countA;
+
+      for (let i = 0; i < dynamicAttrs.length; i++) {
+        const attr = dynamicAttrs[i];
+        const stride = 4 * attr.itemSize;
+        attr.clearUpdateRanges();
+        attr.addUpdateRange(startA * stride, countA * stride);
+        if (countB > 0) {
+          attr.addUpdateRange(0, countB * stride);
+        }
+        attr.needsUpdate = true;
+      }
+      dirtyCount = 0;
+      dirtyStart = -1;
     }
   }
 

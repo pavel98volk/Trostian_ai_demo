@@ -50,6 +50,7 @@ export function buildWinterAtmosphere(widthU, heightU, isMobile = false) {
   const nFlakes = isMobile ? 900 : 2200;
   const fPos = new Float32Array(nFlakes * 3);
   const fVel = new Float32Array(nFlakes);
+  const fPhase = new Float32Array(nFlakes);
   const spanX = widthU * 1.15;
   const spanZ = heightU * 1.15;
   for (let i = 0; i < nFlakes; i++) {
@@ -57,9 +58,15 @@ export function buildWinterAtmosphere(widthU, heightU, isMobile = false) {
     fPos[i * 3 + 1] = 2.0 + Math.random() * 88.0;
     fPos[i * 3 + 2] = (Math.random() - 0.5) * spanZ;
     fVel[i] = 1.8 + Math.random() * 1.6;
+    fPhase[i] = Math.random() * Math.PI * 2;
   }
   const snowGeo = new THREE.BufferGeometry();
   snowGeo.setAttribute('position', new THREE.BufferAttribute(fPos, 3));
+  snowGeo.setAttribute('aVel', new THREE.BufferAttribute(fVel, 1));
+  snowGeo.setAttribute('aPhase', new THREE.BufferAttribute(fPhase, 1));
+
+  const snowTimeUniform = { value: 0 };
+  const snowSpanUniform = { value: new THREE.Vector3(spanX, 90.0, spanZ) };
   const snowMat = new THREE.PointsMaterial({
     map: createSoftCircleTexture(0.92),
     color: 0xffffff,
@@ -69,7 +76,33 @@ export function buildWinterAtmosphere(widthU, heightU, isMobile = false) {
     depthWrite: false,
     sizeAttenuation: true,
   });
+  snowMat.customProgramCacheKey = () => 'winter_snow_gpu_v1';
+  snowMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = snowTimeUniform;
+    shader.uniforms.uSnowSpan = snowSpanUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uTime;
+        uniform vec3 uSnowSpan;
+        attribute float aVel;
+        attribute float aPhase;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        float sx = position.x + uTime * 0.85 + sin(uTime * 0.6 + aPhase) * 0.58;
+        float sy = position.y - uTime * aVel;
+        float sz = position.z + uTime * 0.35;
+        transformed.x = mod(sx + uSnowSpan.x * 0.5, uSnowSpan.x) - uSnowSpan.x * 0.5;
+        transformed.y = mod(sy, uSnowSpan.y);
+        transformed.z = mod(sz + uSnowSpan.z * 0.5, uSnowSpan.z) - uSnowSpan.z * 0.5;`
+      );
+  };
+
   const snowPoints = new THREE.Points(snowGeo, snowMat);
+  snowPoints.frustumCulled = false;
   group.add(snowPoints);
 
   let elapsed = 0;
@@ -79,18 +112,7 @@ export function buildWinterAtmosphere(widthU, heightU, isMobile = false) {
       m.sp.position.x = m.x0 + Math.sin(elapsed * m.speed + m.phase) * 14.0;
       m.sp.position.z = m.z0 + Math.cos(elapsed * m.speed * 0.8 + m.phase) * 10.0;
     }
-
-    const arr = snowGeo.attributes.position.array;
-    for (let i = 0; i < nFlakes; i++) {
-      const idx = i * 3;
-      arr[idx + 0] += dt * (0.85 + 0.35 * Math.sin(elapsed * 0.6 + i));
-      arr[idx + 1] -= dt * fVel[i];
-      arr[idx + 2] += dt * 0.35;
-      if (arr[idx + 1] < 0.0) arr[idx + 1] = 90.0;
-      if (arr[idx + 0] > spanX * 0.5) arr[idx + 0] -= spanX;
-      if (arr[idx + 2] > spanZ * 0.5) arr[idx + 2] -= spanZ;
-    }
-    snowGeo.attributes.position.needsUpdate = true;
+    snowTimeUniform.value = elapsed;
   }
 
   function setTimeColors(mistColor, snowColor, mistOpacity) {

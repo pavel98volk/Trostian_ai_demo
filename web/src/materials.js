@@ -163,11 +163,9 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, sunDir
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        vec4 surfR = texture2D(uSurfaceMap, vSurfUv);
-        float roadSdfR = texture2D(uRoadMap, vSurfUv).r;
-        float roadMaskR = smoothstep(3.8, 1.9, (1.0 - roadSdfR) * 6.0) * smoothstep(0.01, 0.05, roadSdfR);
-        float tbarSdfR = clamp((surfR.a - 0.502) * 2.0, 0.0, 1.0);
-        float tbarR = smoothstep(1.85, 0.95, (1.0 - tbarSdfR) * 4.5) * smoothstep(0.02, 0.08, tbarSdfR);
+        vec4 surfR = surf;
+        float roadMaskR = roadMask;
+        float tbarR = tbarTrack;
         roughnessFactor = mix(0.62, 0.34, surfR.r);
         roughnessFactor = mix(roughnessFactor, 0.78, surfR.g * 0.4 * (1.0 - tbarR));
         roughnessFactor = mix(roughnessFactor, 0.46, tbarR * 0.85);
@@ -176,8 +174,7 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, sunDir
       .replace(
         '#include <dithering_fragment>',
         `// Subtle view-dependent snow crystal micro-sparkle glints on sunlit slopes
-        float roadSdfG = texture2D(uRoadMap, vSurfUv).r;
-        float roadMaskG = smoothstep(3.8, 1.9, (1.0 - roadSdfG) * 6.0) * smoothstep(0.01, 0.05, roadSdfG);
+        float roadMaskG = roadMask;
         vec3 halfVecView = normalize(normalize(vSunDirView) + normalize(vViewPosition));
         float glintCell = snowHash(floor(vSnowWorldPos * 14.0));
         float glintMask = smoothstep(0.965, 0.998, glintCell);

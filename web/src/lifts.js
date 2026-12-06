@@ -326,18 +326,21 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
     const spacing = isChair ? 2.55 : isRopeTow ? 1.55 : 1.65;
     const nCarriers = Math.max(4, Math.floor(upCable.totalLen / spacing));
 
+    const activeSpeedU = isChair ? 0.62 : isRopeTow ? 0.55 : 0.72;
     liftSimData.push({
       id: lift.id,
       name: lift.name,
       type: lift.type,
       isChair,
+      active: !isRopeTow,
+      activeSpeedU,
       poleH,
       crossHalf,
       upCable,
       downCable,
       bounds,
       nCarriers,
-      speedU: isRopeTow ? 0 : isChair ? 0.62 : 0.72,
+      speedU: isRopeTow ? 0 : activeSpeedU,
       phase: 0,
       carriers: [],
       midStation: lift.mid_station || null,
@@ -515,10 +518,82 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
   const sMat = new THREE.Matrix4();
   const yAxis = new THREE.Vector3(0, 1, 0);
 
+  // Initialize inactive lifts (e.g. deactivated rope tow) so they can be skipped every frame
+  {
+    let initWheelsDirty = false;
+    let initTbarsDirty = false;
+    let initChairsDirty = false;
+    for (let li = 0; li < liftSimData.length; li++) {
+      const ls = liftSimData[li];
+      if (ls.active) continue;
+      for (const car of ls.carriers) {
+        car.wasVisible = false;
+        if (ls.isChair) {
+          chairInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+          initChairsDirty = true;
+        } else {
+          tbarCordInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+          tbarStemInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+          tbarStickInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+          initTbarsDirty = true;
+        }
+      }
+      for (let i = 0; i < stationWheels.length; i++) {
+        const sw = stationWheels[i];
+        if (sw.liftIdx !== li) continue;
+        sQuat.setFromAxisAngle(yAxis, 0);
+        sScale.set(sw.radius, 1, sw.radius);
+        sMat.compose(sw.pos, sQuat, sScale);
+        stationWheelInst.setMatrixAt(i, sMat);
+        initWheelsDirty = true;
+      }
+    }
+    if (initWheelsDirty) stationWheelInst.instanceMatrix.needsUpdate = true;
+    if (initTbarsDirty) {
+      tbarCordInst.instanceMatrix.needsUpdate = true;
+      tbarStemInst.instanceMatrix.needsUpdate = true;
+      tbarStickInst.instanceMatrix.needsUpdate = true;
+    }
+    if (initChairsDirty) chairInst.instanceMatrix.needsUpdate = true;
+  }
+
   function advanceLifts(dt) {
     for (const ls of liftSimData) {
+      if (!ls.active || ls.speedU === 0) continue;
       ls.phase = (ls.phase + (dt * ls.speedU) / ls.upCable.totalLen) % 1.0;
     }
+  }
+
+  function setLiftActive(liftId, active) {
+    const ls = liftSimData.find((l) => l.id === liftId);
+    if (!ls) return false;
+    const nextActive = Boolean(active);
+    if (ls.active === nextActive) return nextActive;
+    ls.active = nextActive;
+    ls.speedU = nextActive ? ls.activeSpeedU : 0;
+    let chairsDirty = false;
+    let tbarsDirty = false;
+    for (const car of ls.carriers) {
+      car.wasVisible = false;
+      if (!nextActive) {
+        if (ls.isChair) {
+          chairInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+          chairsDirty = true;
+        } else {
+          tbarCordInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+          tbarStemInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+          tbarStickInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+          tbarsDirty = true;
+        }
+      }
+    }
+    if (chairsDirty) chairInst.instanceMatrix.needsUpdate = true;
+    if (tbarsDirty) {
+      tbarCordInst.instanceMatrix.needsUpdate = true;
+      tbarStemInst.instanceMatrix.needsUpdate = true;
+      tbarStickInst.instanceMatrix.needsUpdate = true;
+    }
+    return nextActive;
   }
 
   function updateCarrierVisuals(culler = null) {
@@ -539,6 +614,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
     };
 
     for (const ls of liftSimData) {
+      if (!ls.active) continue;
       const liftVisible = !culler || culler.isBoxInVisualView(ls.bounds);
       if (!liftVisible) {
         for (const car of ls.carriers) {
@@ -614,6 +690,8 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
 
     for (let i = 0; i < stationWheels.length; i++) {
       const sw = stationWheels[i];
+      const ls = liftSimData[sw.liftIdx];
+      if (!ls || !ls.active) continue;
       const visible = !culler || culler.isInVisualView(sw.pos, 1.0);
       if (!visible) {
         if (sw.wasVisible) {
@@ -627,8 +705,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
 
       sw.wasVisible = true;
       if (culler) culler.stats.wheelsVisible++;
-      const ls = liftSimData[sw.liftIdx];
-      const angle = ls ? (ls.phase * ls.upCable.totalLen) / sw.radius : 0;
+      const angle = (ls.phase * ls.upCable.totalLen) / sw.radius;
       sQuat.setFromAxisAngle(yAxis, -angle);
       sScale.set(sw.radius, 1, sw.radius);
       sMat.compose(sw.pos, sQuat, sScale);
@@ -652,5 +729,13 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
     return u;
   }
 
-  return { group, liftSimData, advanceLifts, updateCarrierVisuals, getCarrierPoseInto, sampleCableInto };
+  return {
+    group,
+    liftSimData,
+    advanceLifts,
+    updateCarrierVisuals,
+    getCarrierPoseInto,
+    sampleCableInto,
+    setLiftActive,
+  };
 }

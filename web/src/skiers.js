@@ -1050,6 +1050,7 @@ export function buildSkiersSimulation(
 
     // 1. Pair waiting skiers & snowboarders onto passing empty uphill carriers
     for (const ls of liftSimData) {
+      if (!ls.active) continue;
       const q = liftQueues[ls.id];
       const mq = midQueues[ls.id];
       const midU = ls.midCableU;

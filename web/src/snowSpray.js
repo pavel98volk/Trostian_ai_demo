@@ -58,6 +58,7 @@ const SPRAY_VERTEX_SHADER = /* glsl */ `
 const SPRAY_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uFogColor;
   uniform float uFogDensity;
+  uniform vec3 uTint;
 
   varying float vLifeT;
   varying float vAlpha;
@@ -81,6 +82,7 @@ const SPRAY_FRAGMENT_SHADER = /* glsl */ `
     vec3 shadowCol = vec3(0.68, 0.82, 0.95);
     vec3 dustCol = mix(shadowCol, highlightCol, smoothstep(0.15, 0.76, topLight));
     dustCol = mix(dustCol, vec3(0.84, 0.92, 0.98), pow(vLifeT, 0.7) * 0.55);
+    dustCol *= uTint;
     float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vViewDist * vViewDist);
     vec3 finalCol = mix(dustCol, uFogColor, clamp(fogFactor, 0.0, 1.0));
     gl_FragColor = vec4(finalCol, alpha * (1.0 - 0.85 * fogFactor));
@@ -133,6 +135,7 @@ export function buildSnowSpray(isMobile = false) {
       uMaxDist: { value: maxDist },
       uFogColor: { value: new THREE.Color('#d6e3ef') },
       uFogDensity: { value: 0.00072 },
+      uTint: { value: new THREE.Color('#ffffff') },
     },
     transparent: true,
     depthWrite: false,
@@ -144,7 +147,9 @@ export function buildSnowSpray(isMobile = false) {
   points.renderOrder = 3;
 
   let cursor = 0;
-  let dirty = false;
+  let dirtyStart = -1;
+  let dirtyCount = 0;
+  const dynamicAttrs = [posAttr, velAttr, birthAttr, lifeAttr, sizeAttr, alphaAttr];
 
   function emit(x, y, z, vx, vy, vz, size, life, alpha, nowSec) {
     const i = cursor;
@@ -159,23 +164,39 @@ export function buildSnowSpray(isMobile = false) {
     lifes[i] = life;
     sizes[i] = size;
     alphas[i] = alpha;
+    if (dirtyCount === 0) dirtyStart = cursor;
+    dirtyCount = Math.min(maxParticles, dirtyCount + 1);
     cursor = (cursor + 1) % maxParticles;
-    dirty = true;
   }
 
   function update(elapsedSec, viewportH) {
     mat.uniforms.uTime.value = elapsedSec;
     if (viewportH > 0) mat.uniforms.uViewportH.value = viewportH;
-    if (dirty) {
-      posAttr.needsUpdate = true;
-      velAttr.needsUpdate = true;
-      birthAttr.needsUpdate = true;
-      lifeAttr.needsUpdate = true;
-      sizeAttr.needsUpdate = true;
-      alphaAttr.needsUpdate = true;
-      dirty = false;
+    if (dirtyCount > 0) {
+      const fullWrap = dirtyCount >= maxParticles;
+      const startA = fullWrap ? 0 : dirtyStart;
+      const countA = fullWrap ? maxParticles : Math.min(dirtyCount, maxParticles - dirtyStart);
+      const countB = fullWrap ? 0 : dirtyCount - countA;
+
+      for (let i = 0; i < dynamicAttrs.length; i++) {
+        const attr = dynamicAttrs[i];
+        const stride = attr.itemSize;
+        attr.clearUpdateRanges();
+        attr.addUpdateRange(startA * stride, countA * stride);
+        if (countB > 0) {
+          attr.addUpdateRange(0, countB * stride);
+        }
+        attr.needsUpdate = true;
+      }
+      dirtyCount = 0;
+      dirtyStart = -1;
     }
   }
 
-  return { points, emit, update, maxDist };
+  function setTimeColors(fogColor, tintColor) {
+    if (fogColor) mat.uniforms.uFogColor.value.copy(fogColor);
+    if (tintColor) mat.uniforms.uTint.value.copy(tintColor);
+  }
+
+  return { points, emit, update, setTimeColors, maxDist };
 }

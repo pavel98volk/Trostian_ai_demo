@@ -232,6 +232,8 @@ function buildDogMesh() {
   };
 }
 
+// TODO(mobile-opt): Optimize the dog rig/AI for mobile (merge ~21 body/limb meshes + frustum cull,
+// replace the 67k-object tree obstacle Map with a local/typed-array lookup, or disable on low-end phones).
 export function buildMountainDog({
   skiGraph,
   liftsData,

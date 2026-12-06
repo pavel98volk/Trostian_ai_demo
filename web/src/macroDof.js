@@ -116,55 +116,65 @@ export function createMacroDofEffect({ renderer, isMobile = false }) {
   let drawW = Math.max(1, sizeVec.x);
   let drawH = Math.max(1, sizeVec.y);
 
-  const depthTex = new THREE.DepthTexture(drawW, drawH, THREE.UnsignedIntType);
-  depthTex.format = THREE.DepthFormat;
-  depthTex.minFilter = THREE.NearestFilter;
-  depthTex.magFilter = THREE.NearestFilter;
+  let depthTex = null;
+  let sceneRT = null;
+  let orthoCam = null;
+  let dofMat = null;
+  let dofScene = null;
 
-  const sceneRT = new THREE.WebGLRenderTarget(drawW, drawH, {
-    type: rtType,
-    minFilter: THREE.LinearFilter,
-    magFilter: THREE.LinearFilter,
-    depthBuffer: true,
-    stencilBuffer: false,
-    samples: msaaSamples,
-    resolveDepthBuffer: true,
-    depthTexture: depthTex,
-  });
+  function ensureResources() {
+    if (sceneRT) return;
 
-  // Fullscreen triangle avoids the diagonal quad seam
-  const triGeo = new THREE.BufferGeometry();
-  triGeo.setAttribute(
-    'position',
-    new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3)
-  );
-  triGeo.setAttribute(
-    'uv',
-    new THREE.BufferAttribute(new Float32Array([0, 0, 2, 0, 0, 2]), 2)
-  );
-  const orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    depthTex = new THREE.DepthTexture(drawW, drawH, THREE.UnsignedIntType);
+    depthTex.format = THREE.DepthFormat;
+    depthTex.minFilter = THREE.NearestFilter;
+    depthTex.magFilter = THREE.NearestFilter;
 
-  const numTaps = isMobile ? 14 : 24;
-  const dofMat = new THREE.ShaderMaterial({
-    vertexShader: FULLSCREEN_VERT,
-    fragmentShader: buildDofFragment(numTaps),
-    uniforms: {
-      tDiffuse: { value: sceneRT.texture },
-      tDepth: { value: depthTex },
-      uMaxBlurUv: { value: new THREE.Vector2(0.005, 0.007) },
-      uCameraNear: { value: 0.5 },
-      uCameraFar: { value: 4000.0 },
-      uFocusDist: { value: 12.0 },
-      uFocusRange: { value: 0.78 },
-      uStrength: { value: 0.0 },
-    },
-    depthTest: false,
-    depthWrite: false,
-    toneMapped: true,
-  });
+    sceneRT = new THREE.WebGLRenderTarget(drawW, drawH, {
+      type: rtType,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: true,
+      stencilBuffer: false,
+      samples: msaaSamples,
+      resolveDepthBuffer: true,
+      depthTexture: depthTex,
+    });
 
-  const dofScene = new THREE.Scene();
-  dofScene.add(new THREE.Mesh(triGeo, dofMat));
+    // Fullscreen triangle avoids the diagonal quad seam
+    const triGeo = new THREE.BufferGeometry();
+    triGeo.setAttribute(
+      'position',
+      new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3)
+    );
+    triGeo.setAttribute(
+      'uv',
+      new THREE.BufferAttribute(new Float32Array([0, 0, 2, 0, 0, 2]), 2)
+    );
+    orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+    const numTaps = isMobile ? 14 : 24;
+    dofMat = new THREE.ShaderMaterial({
+      vertexShader: FULLSCREEN_VERT,
+      fragmentShader: buildDofFragment(numTaps),
+      uniforms: {
+        tDiffuse: { value: sceneRT.texture },
+        tDepth: { value: depthTex },
+        uMaxBlurUv: { value: new THREE.Vector2(0.005, 0.007) },
+        uCameraNear: { value: 0.5 },
+        uCameraFar: { value: 4000.0 },
+        uFocusDist: { value: 12.0 },
+        uFocusRange: { value: 0.78 },
+        uStrength: { value: 0.0 },
+      },
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: true,
+    });
+
+    dofScene = new THREE.Scene();
+    dofScene.add(new THREE.Mesh(triGeo, dofMat));
+  }
 
   let strength = 0.0;
   let smoothedFocusDist = 12.0;
@@ -175,7 +185,9 @@ export function createMacroDofEffect({ renderer, isMobile = false }) {
     const dpr = renderer.getPixelRatio();
     drawW = Math.max(1, Math.round(cssW * dpr));
     drawH = Math.max(1, Math.round(cssH * dpr));
-    sceneRT.setSize(drawW, drawH);
+    if (sceneRT) {
+      sceneRT.setSize(drawW, drawH);
+    }
   }
 
   function render(scene, camera, { active = false, focusDist = 12.0, isDog = false, dt = 0.016 } = {}) {
@@ -200,6 +212,8 @@ export function createMacroDofEffect({ renderer, isMobile = false }) {
       renderer.render(scene, camera);
       return;
     }
+
+    ensureResources();
 
     const focusRange = isDog ? 0.64 : 0.78;
     const maxBlurPx = (drawH / 800.0) * (isMobile ? 4.8 : 6.2) * strength;
