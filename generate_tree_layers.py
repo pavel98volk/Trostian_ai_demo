@@ -5,6 +5,8 @@ into web/assets_src/trees/ so web builds can spatially chunk and cull them clean
 
 from __future__ import annotations
 
+import argparse
+import base64
 from collections import defaultdict
 import json
 import math
@@ -55,12 +57,12 @@ def quantize_to_u16(cols: list[np.ndarray]) -> tuple[np.ndarray, list[list[float
     return u16, ranges
 
 
-def load_or_preserve_base_trees() -> tuple[np.ndarray, list[list[float]], dict[str, Any]]:
+def load_or_preserve_base_trees(refresh_base: bool = False) -> tuple[np.ndarray, list[list[float]], dict[str, Any]]:
     sim_meta = json.loads((ASSETS_DIR / "sim_meta.json").read_text(encoding="utf-8"))
     base_bin_path = OUT_DIR / "base_trees_u16.bin"
     layers_meta_path = OUT_DIR / "trees_layers_meta.json"
 
-    if base_bin_path.exists() and layers_meta_path.exists():
+    if not refresh_base and base_bin_path.exists() and layers_meta_path.exists():
         layers_meta = json.loads(layers_meta_path.read_text(encoding="utf-8"))
         base_meta = layers_meta["layers"]["base_trees"]
         base_u16 = np.fromfile(base_bin_path, dtype=np.uint16).reshape(-1, 6)
@@ -111,6 +113,66 @@ def sample_terrain_y_planar(
         yc + (1.0 - dc) * (yb - yc) + (1.0 - dr) * (yd - yc),
     )
     return out.astype(np.float32)
+
+
+def sample_terrain_with_valley(
+    xs_u: np.ndarray,
+    zs_u: np.ndarray,
+    terr_y: np.ndarray,
+    sim_meta: dict[str, Any],
+) -> np.ndarray:
+    """Sample planar-triangle terrain Y, overriding active valley LOD cells with 1.0 m valley_hi_u16.bin."""
+    t_info = sim_meta["terrain"]
+    t_rows = int(t_info["rows"])
+    t_cols = int(t_info["cols"])
+    width_u = float(t_info["width_u"])
+    height_u = float(t_info["height_u"])
+    out = sample_terrain_y_planar(xs_u, zs_u, terr_y, t_rows, t_cols, width_u, height_u)
+
+    vm = sim_meta.get("valley")
+    valley_bin = ASSETS_DIR / "valley_hi_u16.bin"
+    if not vm or not valley_bin.exists():
+        return out
+
+    r0, r1 = int(vm["r0"]), int(vm["r1"])
+    c0, c1 = int(vm["c0"]), int(vm["c1"])
+    sub = int(vm["sub"])
+    v_rows, v_cols = int(vm["rows"]), int(vm["cols"])
+    nr, nc = r1 - r0, c1 - c0
+    cell_mask = np.frombuffer(base64.b64decode(vm["cell_mask_b64"]), dtype=np.uint8).reshape(nr, nc) > 0
+    v_u16 = np.fromfile(valley_bin, dtype=np.uint16).reshape(v_rows, v_cols)
+    vz_min, vz_max = float(vm["z_min_y"]), float(vm["z_max_y"])
+    valley_y = (vz_min + (v_u16.astype(np.float32) / 65535.0) * (vz_max - vz_min)).astype(np.float32)
+
+    u_c = np.clip(xs_u / width_u + 0.5, 0.0, 1.0) * (t_cols - 1)
+    v_c = np.clip(zs_u / height_u + 0.5, 0.0, 1.0) * (t_rows - 1)
+    mc0 = np.minimum(t_cols - 2, np.floor(u_c).astype(np.int64))
+    mr0 = np.minimum(t_rows - 2, np.floor(v_c).astype(np.int64))
+
+    in_box = (mr0 >= r0) & (mr0 < r1) & (mc0 >= c0) & (mc0 < c1)
+    in_active = np.zeros(len(xs_u), dtype=bool)
+    in_active[in_box] = cell_mask[mr0[in_box] - r0, mc0[in_box] - c0]
+    if not in_active.any():
+        return out
+
+    fu = (u_c[in_active] - c0) * sub
+    fv = (v_c[in_active] - r0) * sub
+    fc0 = np.minimum(v_cols - 2, np.maximum(0, np.floor(fu).astype(np.int64)))
+    fr0 = np.minimum(v_rows - 2, np.maximum(0, np.floor(fv).astype(np.int64)))
+    dc = fu - fc0
+    dr = fv - fr0
+
+    ya = valley_y[fr0, fc0]
+    yb = valley_y[fr0 + 1, fc0]
+    yc = valley_y[fr0 + 1, fc0 + 1]
+    yd = valley_y[fr0, fc0 + 1]
+    upper = (dc + dr) <= 1.0
+    out[in_active] = np.where(
+        upper,
+        ya + dc * (yd - ya) + dr * (yb - ya),
+        yc + (1.0 - dc) * (yb - yc) + (1.0 - dr) * (yd - yc),
+    ).astype(np.float32)
+    return out
 
 
 def pack_extra_trees(
@@ -165,10 +227,18 @@ def pack_extra_trees(
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Generate base_trees and extra_trees layers.")
+    parser.add_argument(
+        "--refresh-base",
+        action="store_true",
+        help="Reload base_trees from trees_sim_u16.bin and re-snap Y elevations to terrain_hi_u16.bin.",
+    )
+    args = parser.parse_args()
+
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    base_u16, base_ranges, sim_meta = load_or_preserve_base_trees()
+    base_u16, base_ranges, sim_meta = load_or_preserve_base_trees(refresh_base=args.refresh_base)
     base_cols = dequantize_u16(base_u16, base_ranges)
-    bx_3, _by_3, bz_3, _bh_3, br_3, _bseed = base_cols
+    bx_3, by_3, bz_3, bh_3, br_3, bseed = base_cols
     n_base = len(bx_3)
 
     with rasterio.open(ROOT / "data" / "processed" / "dtm_3m.tif") as ds:
@@ -334,7 +404,12 @@ def main() -> None:
     height_u = float(t_info["height_u"])
     terr_u16 = np.fromfile(ASSETS_DIR / "terrain_hi_u16.bin", dtype=np.uint16).reshape(t_rows, t_cols)
     terr_y = (z_min_u + (terr_u16.astype(np.float32) / 65535.0) * (z_max_u - z_min_u)).astype(np.float32)
-    t_y = sample_terrain_y_planar(t_x, t_z, terr_y, t_rows, t_cols, width_u, height_u)
+    t_y = sample_terrain_with_valley(t_x, t_z, terr_y, sim_meta)
+
+    if args.refresh_base:
+        by_3 = sample_terrain_with_valley(bx_3, bz_3, terr_y, sim_meta)
+        base_u16, base_ranges = quantize_to_u16([bx_3, by_3, bz_3, bh_3, br_3, bseed])
+        (OUT_DIR / "base_trees_u16.bin").write_bytes(base_u16.tobytes())
 
     t_h = (ex_h_m * UNIT_PER_M).astype(np.float32)
     t_r = (ex_r_m * UNIT_PER_M).astype(np.float32)

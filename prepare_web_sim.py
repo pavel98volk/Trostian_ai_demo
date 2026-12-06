@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+import base64
 import json
 import math
 from pathlib import Path
@@ -26,7 +27,7 @@ from rasterio.features import rasterize
 from rasterio.fill import fillnodata
 from rasterio.warp import Resampling, reproject
 from rasterio.windows import from_bounds
-from scipy.ndimage import distance_transform_edt, gaussian_filter, gaussian_filter1d, minimum_filter1d
+from scipy.ndimage import binary_fill_holes, distance_transform_edt, gaussian_filter, gaussian_filter1d, map_coordinates, minimum_filter1d
 from shapely.geometry import LineString, MultiPoint, Point, box
 from shapely.ops import split
 from pyproj import Transformer
@@ -388,6 +389,25 @@ def build_ski_graph(
         else:
             coords = list(reversed(seg.coords))
             u_pt, v_pt = p1, p0
+
+        # Reject segments with large internal uphill climbs (> 6m) while preserving short crest transfers
+        n_chk = max(4, int(round(seg.length / 7.0)) + 1)
+        chk_pts = [seg.interpolate(float(d)) for d in np.linspace(0.0, seg.length, n_chk)]
+        chk_z = bilinear_sample(dem, tf, np.array([p.x for p in chk_pts]), np.array([p.y for p in chk_pts]))
+        if z0 < z1:
+            chk_z = chk_z[::-1]
+        cur_climb, max_climb_m = 0.0, 0.0
+        for ci in range(len(chk_z) - 1):
+            dz = float(chk_z[ci + 1] - chk_z[ci])
+            if dz > 0.0:
+                cur_climb += dz
+                if cur_climb > max_climb_m:
+                    max_climb_m = cur_climb
+            else:
+                cur_climb = 0.0
+        if max_climb_m > 6.0:
+            continue
+
         u = get_node(u_pt)
         v = get_node(v_pt)
         if u == v:
@@ -468,12 +488,32 @@ def build_ski_graph(
             rw = gaussian_filter1d(minimum_filter1d(rw, size=5, mode="nearest"), sigma=1.8, mode="nearest")
         return np.clip(lw, 0.24, max_m * UNIT_PER_M), np.clip(rw, 0.24, max_m * UNIT_PER_M)
 
+    def three_to_m(x3: float, z3: float) -> tuple[float, float]:
+        return (xc + x3 / UNIT_PER_M, yc - z3 / UNIT_PER_M)
+
     def add_route(src_lid: int, dst_lid: int, path_edges: list[dict[str, Any]]) -> bool:
-        full_pts = [lifts_info[src_lid]["top_m"]]
+        top_xy = lifts_info[src_lid]["top_m"]
+        full_pts = [top_xy]
         names = []
         has_trav = False
-        for ed in path_edges:
-            full_pts.extend(ed["coords"])
+        for e_idx, ed in enumerate(path_edges):
+            ec = list(ed["coords"])
+            if e_idx == 0 and len(ec) >= 2:
+                z_top = float(bilinear_sample(dem, tf, np.array([top_xy[0]]), np.array([top_xy[1]]))[0])
+                z_fc0 = float(bilinear_sample(dem, tf, np.array([ec[0][0]]), np.array([ec[0][1]]))[0])
+                if z_fc0 - z_top > 1.5:
+                    e_line = LineString(ec)
+                    top_pt = Point(top_xy[0], top_xy[1])
+                    d_proj = float(e_line.project(top_pt))
+                    if d_proj > 2.0 and d_proj < e_line.length - 5.0:
+                        proj_pt = e_line.interpolate(d_proj)
+                        trimmed = [(proj_pt.x, proj_pt.y)]
+                        for pt in ec:
+                            if float(e_line.project(Point(pt[0], pt[1]))) > d_proj + 0.5:
+                                trimmed.append(pt)
+                        if len(trimmed) >= 2:
+                            ec = trimmed
+            full_pts.extend(ec)
             if ed["name"] and ed["name"] not in names:
                 names.append(ed["name"])
             has_trav = has_trav or ed["is_trav"]
@@ -489,9 +529,35 @@ def build_ski_graph(
         s_pts = [line.interpolate(float(d)) for d in ds_vals]
         px = np.array([p.x for p in s_pts], dtype=np.float64)
         py = np.array([p.y for p in s_pts], dtype=np.float64)
+
+        if n_s >= 7:
+            x3_arr = (px - xc) * UNIT_PER_M
+            z3_arr = -(py - yc) * UNIT_PER_M
+            gate_mask = (x3_arr >= -124.2) & (x3_arr <= -121.2) & (z3_arr >= -50.5) & (z3_arr <= -48.5)
+            px_orig = px.copy()
+            py_orig = py.copy()
+            for _ in range(2):
+                sm_x = gaussian_filter1d(px, sigma=1.0, mode="nearest")
+                sm_y = gaussian_filter1d(py, sigma=1.0, mode="nearest")
+                px[2:-2] = np.where(gate_mask[2:-2], px_orig[2:-2], sm_x[2:-2])
+                py[2:-2] = np.where(gate_mask[2:-2], py_orig[2:-2], sm_y[2:-2])
+
         pz = bilinear_sample(dem, tf, px, py)
 
         lw_u, rw_u = sample_corridor_widths(px, py, has_trav)
+        if dst_lid == 6:
+            x3_arr = (px - xc) * UNIT_PER_M
+            z3_arr = -(py - yc) * UNIT_PER_M
+            in_hut_gate = (x3_arr >= -123.7) & (x3_arr <= -121.8) & (z3_arr >= -50.5) & (z3_arr <= -48.5)
+            lw_u = np.where(in_hut_gate, 0.20, lw_u)
+            rw_u = np.where(in_hut_gate, 0.20, rw_u)
+        for _k in range(1, n_s):
+            lw_u[_k] = min(lw_u[_k], lw_u[_k - 1] + 0.25)
+            rw_u[_k] = min(rw_u[_k], rw_u[_k - 1] + 0.25)
+        for _k in range(n_s - 2, -1, -1):
+            lw_u[_k] = min(lw_u[_k], lw_u[_k + 1] + 0.25)
+            rw_u[_k] = min(rw_u[_k], rw_u[_k + 1] + 0.25)
+
         pts_three = [
             [round(v, 4) for v in m_to_three(px[k], py[k], float(pz[k]), xc, yc)]
             + [round(float(lw_u[k]), 3), round(float(rw_u[k]), 3)]
@@ -558,26 +624,47 @@ def build_ski_graph(
                 add_route(src_lid, dst_lid, found_path)
                 break
 
-    # Direct West meadow fallback loops if L3 or L6 still lack incoming routes
+    # Direct West meadow fallback routes keeping skiers off lift lines and passing through the High West hut gate
     def orient_edge_down(geom: LineString) -> list[tuple[float, float]]:
         p0, p1 = geom.interpolate(0.0), geom.interpolate(geom.length)
         z0 = float(bilinear_sample(dem, tf, np.array([p0.x]), np.array([p0.y]))[0])
         z1 = float(bilinear_sample(dem, tf, np.array([p1.x]), np.array([p1.y]))[0])
         return list(geom.coords) if z0 >= z1 else list(reversed(geom.coords))
 
-    west_fallbacks = [
-        (6, 6, 761361948, "Західний схил (Верхній)"),
-        (6, 3, 757409947, "C3 (Захід верх → низ)"),
-        (3, 3, 757409947, "C3 (Нижній Захід)"),
-        (2, 3, 757409947, "Захід середній → Нижній Захід"),
+    def get_piste_coords(oid: int) -> list[tuple[float, float]]:
+        sub = pistes_gdf[pistes_gdf["osm_id"] == oid]
+        return orient_edge_down(sub.iloc[0].geometry) if not sub.empty else []
+
+    c_s1 = get_piste_coords(667441494)
+    c_993 = get_piste_coords(757456993)
+    c_9280 = get_piste_coords(757459280)
+    c_c3 = get_piste_coords(757409947)
+    high_west_gate_m = [
+        three_to_m(x3, z3)
+        for x3, z3 in [
+            (-125.6, -47.2),
+            (-124.6, -49.55),
+            (-123.4, -49.55),
+            (-122.72, -49.53),
+            (-121.95, -49.45),
+            (-121.45, -49.05),
+        ]
     ]
-    for src_id, dst_id, oid, rname in west_fallbacks:
+    l6_top_to_mid = (c_s1[9:19] if len(c_s1) >= 19 else []) + (c_993[1:] if len(c_993) >= 2 else c_993) + (c_9280[1:3] if len(c_9280) >= 3 else [])
+    l2_top_to_mid = c_993 + (c_9280[1:3] if len(c_9280) >= 3 else [])
+
+    west_fallbacks = [
+        (6, 6, l6_top_to_mid + high_west_gate_m, "Західний схил (Верхній)"),
+        (2, 6, l2_top_to_mid + high_west_gate_m, "Захід середній → Верхній Захід"),
+        (6, 3, l6_top_to_mid + c_c3, "C3 (Захід верх → низ)"),
+        (2, 3, l2_top_to_mid + c_c3, "Захід середній → Нижній Захід"),
+        (3, 3, c_c3, "C3 (Нижній Захід)"),
+    ]
+    for src_id, dst_id, coords, rname in west_fallbacks:
         if sum(1 for r in routes if r["to_lift"] == dst_id and r["from_lift"] == src_id) > 0:
             continue
-        sub = pistes_gdf[pistes_gdf["osm_id"] == oid]
-        if sub.empty:
+        if len(coords) < 2:
             continue
-        coords = orient_edge_down(sub.iloc[0].geometry)
         add_route(src_id, dst_id, [{"name": rname, "is_trav": False, "coords": coords}])
 
     # Explicit under-chairlift route -> wooden bridge over spring -> 12-та станція (L0 mid-station)
@@ -600,8 +687,8 @@ def build_ski_graph(
         deck_y_u = float(mid_st["bridge_deck_y_u"])
         g_br = LineString([p0_m, p1_m])
 
-        # Trim g_main end & g_conn start cleanly at the extended bridge endpoints
-        d_trim_main = max(20.0, g_main.project(Point(p0_m)))
+        # Trim g_main end & g_conn start cleanly at the bridge endpoints
+        d_trim_main = max(20.0, g_main.project(Point(p0_m)) - 6.0)
         g_main_trim = LineString([g_main.interpolate(float(d)) for d in np.linspace(0.0, d_trim_main, max(40, int(round(d_trim_main / 7.0)) + 1))])
         d_trim_conn = min(g_conn.length - 10.0, max(5.0, g_conn.project(Point(p1_m)) + 5.0))
 
@@ -610,8 +697,8 @@ def build_ski_graph(
             lead = LineString([start_pt, g_main_trim.coords[0]])
             pts_three: list[list[float]] = []
 
-            # 1) Lead-in + main slope 757450760 up to extended bridge entrance
-            main_full = LineString(list(lead.coords) + list(g_main_trim.coords)[1:])
+            # 1) Lead-in + main slope 757450760 up to bridge entrance p0_m
+            main_full = LineString(list(lead.coords) + list(g_main_trim.coords)[1:] + [p0_m])
             n_m = max(40, int(round(main_full.length / 7.0)) + 1)
             m_pts = [main_full.interpolate(float(d)) for d in np.linspace(0.0, main_full.length, n_m)]
             m_px = np.array([p.x for p in m_pts], dtype=np.float64)
@@ -637,23 +724,41 @@ def build_ski_graph(
                 t3 = m_to_three(p.x, p.y, Z_REF_M, xc, yc)
                 pts_three.append([round(t3[0], 4), round(deck_y_u + 0.055, 4), round(t3[2], 4), 0.04, 0.04])
 
-            # 3) Approach trail from bridge exit onto 12-та станція (way/784961383)
-            rem_conn = max(6.0, g_conn.length - d_trim_conn)
-            n_c = max(10, int(round(rem_conn / 4.0)) + 1)
-            for k in range(1, n_c):
-                d_along = d_trim_conn + (k / (n_c - 1)) * rem_conn
-                p = g_conn.interpolate(d_along)
-                pz = float(bilinear_sample(dem, tf, np.array([p.x]), np.array([p.y]))[0])
-                pz_u = (pz - Z_REF_M) * UNIT_PER_M
-                exit_t = min(1.0, (k / (n_c - 1)) * rem_conn / 6.0)
-                y_u = (deck_y_u + 0.055) * (1.0 - exit_t) + pz_u * exit_t
-                t3 = m_to_three(p.x, p.y, Z_REF_M, xc, yc)
-                pts_three.append([round(t3[0], 4), round(y_u, 4), round(t3[2], 4), 0.12, 0.12])
-
+            # 3) Smooth curved approach trail from bridge exit around 12-та станція cabin onto boarding platform
+            mid_px_m, mid_py_m = mid_st["mid_pylon_m"]
+            ux0, uy0 = mid_st["lift_dir_m"]
+            rx0, ry0 = mid_st["lift_right_m"]
             bx, by = mid_st["board_m"]
-            bz = float(bilinear_sample(dem, tf, np.array([bx]), np.array([by]))[0])
-            b3 = m_to_three(bx, by, bz, xc, yc)
-            pts_three.append([round(b3[0], 4), round(b3[1], 4), round(b3[2], 4), 0.08, 0.08])
+            app_ctrl_pts = [
+                p1_m,
+                (mid_px_m + ux0 * 24.0 + rx0 * 16.8, mid_py_m + uy0 * 24.0 + ry0 * 16.8),
+                (mid_px_m + ux0 * 13.0 + rx0 * 15.2, mid_py_m + uy0 * 13.0 + ry0 * 15.2),
+                (mid_px_m + ux0 * 7.2 + rx0 * 14.2, mid_py_m + uy0 * 7.2 + ry0 * 14.2),
+                (mid_px_m + ux0 * 1.6 + rx0 * 11.8, mid_py_m + uy0 * 1.6 + ry0 * 11.8),
+                (mid_px_m - ux0 * 0.8 + rx0 * 6.2, mid_py_m - uy0 * 0.8 + ry0 * 6.2),
+                (bx, by),
+            ]
+            raw_app = LineString(app_ctrl_pts)
+            n_c = max(14, int(round(raw_app.length / 3.0)) + 1)
+            app_pts = [raw_app.interpolate(float(d)) for d in np.linspace(0.0, raw_app.length, n_c)]
+            app_x = np.array([p.x for p in app_pts], dtype=np.float64)
+            app_y = np.array([p.y for p in app_pts], dtype=np.float64)
+            if n_c > 4:
+                sm_x = gaussian_filter1d(app_x, sigma=0.8, mode="nearest")
+                sm_y = gaussian_filter1d(app_y, sigma=0.8, mode="nearest")
+                app_x[1:-1] = sm_x[1:-1]
+                app_y[1:-1] = sm_y[1:-1]
+            g_app_smooth = LineString(list(zip(app_x.tolist(), app_y.tolist())))
+            rem_conn = float(g_app_smooth.length)
+            for k in range(1, n_c):
+                d_along = (k / (n_c - 1)) * rem_conn
+                pz = float(bilinear_sample(dem, tf, np.array([app_x[k]]), np.array([app_y[k]]))[0])
+                pz_u = (pz - Z_REF_M) * UNIT_PER_M
+                exit_t = min(1.0, d_along / 6.0)
+                y_u = (deck_y_u + 0.055) * (1.0 - exit_t) + pz_u * exit_t
+                t3 = m_to_three(float(app_x[k]), float(app_y[k]), Z_REF_M, xc, yc)
+                w_u = 0.08 if k == n_c - 1 else 0.12
+                pts_three.append([round(t3[0], 4), round(y_u, 4), round(t3[2], 4), w_u, w_u])
 
             tot_len = float(main_full.length + g_br.length + rem_conn)
             routes.append({
@@ -731,29 +836,68 @@ def main() -> None:
             p = c_dn.interpolate(float(d))
             spring_coords.append((p.x, p.y))
 
-    spring_line = LineString(spring_coords)
-    # Carve crisp ~2.6m V-gully along the spring (~9m half-width -> clean on 6m mesh & 3m normals)
+    raw_spring_line = LineString(spring_coords)
+    # Shift spring eastward into the deeper valley floor (guided by raw DTM + smooth longitudinal filter)
+    n_sp_shift = 80
+    s_shift_vals = np.linspace(0.0, raw_spring_line.length, n_sp_shift)
+    base_sp_pts = np.array([[p.x, p.y] for p in (raw_spring_line.interpolate(float(s)) for s in s_shift_vals)])
+    cand_dx = np.linspace(4.0, 22.0, 37)
+    raw_dx = np.zeros(n_sp_shift, dtype=np.float64)
+    for i in range(n_sp_shift):
+        zs = bilinear_sample(dem_3_pre, tf_3, base_sp_pts[i, 0] + cand_dx, np.full_like(cand_dx, base_sp_pts[i, 1]))
+        score = zs + 0.003 * (cand_dx - 12.0) ** 2
+        raw_dx[i] = cand_dx[int(np.argmin(score))]
+    smooth_dx = gaussian_filter1d(raw_dx, sigma=6.0, mode="nearest")
+    spring_line = LineString(np.column_stack([base_sp_pts[:, 0] + smooth_dx, base_sp_pts[:, 1]]))
+
+    # Apply 15m mean-preserving Mexican-hat valley carve: drop river ~3.6m, gently raise shoulders within 18m
+    carve_depth_m = 3.6
+    gully_lam_m = 4.6
+    gully_w0_m = 2.5
+    carve_outer_r = 18.0
+    mean_preserve_r = 15.0
+
+    def _valley_basis(d_arr: np.ndarray | float) -> tuple[Any, Any]:
+        u = np.clip(d_arr / carve_outer_r, 0.0, 1.0)
+        win = (1.0 - u * u) ** 2
+        g_in = np.exp(-(np.sqrt(d_arr * d_arr + gully_w0_m * gully_w0_m) - gully_w0_m) / gully_lam_m) * win
+        return g_in, win
+
+    dd_basis = np.linspace(0.0, mean_preserve_r, 1001)
+    w_disk = np.sqrt(np.maximum(0.0, mean_preserve_r * mean_preserve_r - dd_basis * dd_basis))
+    gi_1d, gw_1d = _valley_basis(dd_basis)
+    i_in = float(np.trapezoid(gi_1d * w_disk, dd_basis))
+    i_win = float(np.trapezoid(gw_1d * w_disk, dd_basis))
+    uplift_b = carve_depth_m * i_in / (i_win - i_in)
+    carve_a = carve_depth_m + uplift_b
+
     s_minx, s_miny, s_maxx, s_maxy = spring_line.bounds
-    pad_m = 14.0
+    pad_m = carve_outer_r + 4.0
     c0_g = max(0, int((s_minx - pad_m - tf_3.c) / tf_3.a))
     c1_g = min(C3 - 1, int((s_maxx + pad_m - tf_3.c) / tf_3.a))
     r0_g = max(0, int((s_maxy + pad_m - tf_3.f) / tf_3.e))
     r1_g = min(R3 - 1, int((s_miny - pad_m - tf_3.f) / tf_3.e))
-    # Sample bridge banks to taper carve down near endpoints cleanly
-    carve_half_w = 9.5
-    carve_depth_m = 2.6
     for rr in range(r0_g, r1_g + 1):
         wy = tf_3.f + (rr + 0.5) * tf_3.e
         for cc in range(c0_g, c1_g + 1):
             wx = tf_3.c + (cc + 0.5) * tf_3.a
             pt = Point(wx, wy)
             d_perp = spring_line.distance(pt)
-            if d_perp < carve_half_w:
+            if d_perp < carve_outer_r:
                 s_along = spring_line.project(pt) / max(spring_line.length, 1.0)
-                end_taper = min(1.0, min(s_along / 0.12, (1.0 - s_along) / 0.12))
-                u = d_perp / carve_half_w
-                profile = (1.0 - u * u) ** 2
-                dem_3[rr, cc] -= carve_depth_m * profile * end_taper
+                t_end = min(1.0, min(s_along / 0.12, (1.0 - s_along) / 0.20))
+                end_taper = 0.5 * (1.0 - math.cos(math.pi * t_end))
+                g_in, g_win = _valley_basis(d_perp)
+                dem_3[rr, cc] += (-carve_a * g_in + uplift_b * g_win) * end_taper
+
+    sp_c_pts = [spring_line.interpolate(float(s)) for s in np.linspace(0.15 * spring_line.length, 0.85 * spring_line.length, 50)]
+    sp_c_x = np.array([p.x for p in sp_c_pts])
+    sp_c_y = np.array([p.y for p in sp_c_pts])
+    ctr_drop_mean = float(np.mean(bilinear_sample(dem_3, tf_3, sp_c_x, sp_c_y) - bilinear_sample(dem_3_pre, tf_3, sp_c_x, sp_c_y)))
+    print(
+        f"[WEB-PREP] River shifted east [{smooth_dx.min():.1f}, {smooth_dx.max():.1f}]m (mean +{smooth_dx.mean():.1f}m) | "
+        f"carve_depth={carve_depth_m:.1f}m, uplift_B={uplift_b:.2f}m, 3m_ctr_drop={ctr_drop_mean:+.2f}m"
+    )
 
     with rasterio.open("data/processed/tree_mask_3m.tif") as ds:
         tree_mask = ds.read(1).astype(np.uint8)
@@ -783,6 +927,150 @@ def main() -> None:
         np.clip((nz / nlen * 0.5 + 0.5) * 255.0, 0, 255),
     ], axis=-1).astype(np.uint8)
     Image.fromarray(norm_rgb).save(out_dir / "terrain_normal_3m.png")
+
+    # 2a. LOD 3: 1.0 m Upscaled River Valley Patch (valley_hi_u16.bin + valley_normal_1m.png)
+    v_sub = 6
+    margin_u = 2.6
+    pad_cells = 2
+    width_u = roi_w_m * UNIT_PER_M
+    height_u = roi_h_m * UNIT_PER_M
+    st_line_u = LineString([((x - xc) * UNIT_PER_M, -(y - yc) * UNIT_PER_M) for x, y in spring_line.coords])
+    st_minx_u, st_minz_u, st_maxx_u, st_maxz_u = st_line_u.bounds
+    v_c0 = max(0, int(math.floor(((st_minx_u - margin_u) / width_u + 0.5) * (C_hi - 1))) - pad_cells)
+    v_c1 = min(C_hi - 1, int(math.ceil(((st_maxx_u + margin_u) / width_u + 0.5) * (C_hi - 1))) + pad_cells)
+    v_r0 = max(0, int(math.floor(((st_minz_u - margin_u) / height_u + 0.5) * (R_hi - 1))) - pad_cells)
+    v_r1 = min(R_hi - 1, int(math.ceil(((st_maxz_u + margin_u) / height_u + 0.5) * (R_hi - 1))) + pad_cells)
+
+    v_nr, v_nc = v_r1 - v_r0, v_c1 - v_c0
+    v_active = np.zeros((v_nr, v_nc), dtype=bool)
+    for rr in range(v_nr):
+        zc0 = ((v_r0 + rr) / (R_hi - 1) - 0.5) * height_u
+        zc1 = ((v_r0 + rr + 1) / (R_hi - 1) - 0.5) * height_u
+        for cc in range(v_nc):
+            xc0 = ((v_c0 + cc) / (C_hi - 1) - 0.5) * width_u
+            xc1 = ((v_c0 + cc + 1) / (C_hi - 1) - 0.5) * width_u
+            if st_line_u.distance(box(xc0, zc0, xc1, zc1)) <= margin_u:
+                v_active[rr, cc] = True
+    v_active = binary_fill_holes(v_active)
+
+    v_rows = v_nr * v_sub + 1
+    v_cols = v_nc * v_sub + 1
+    rf_grid = v_r0 + np.arange(v_rows, dtype=np.float64)[:, None] / v_sub
+    cf_grid = v_c0 + np.arange(v_cols, dtype=np.float64)[None, :] / v_sub
+    rf_2d = np.broadcast_to(2.0 * rf_grid, (v_rows, v_cols))
+    cf_2d = np.broadcast_to(2.0 * cf_grid, (v_rows, v_cols))
+
+    base_1m = map_coordinates(dem_3_pre.astype(np.float64), [rf_2d, cf_2d], order=3, mode="nearest")
+
+    xU_1m = (cf_grid / (C_hi - 1) - 0.5) * width_u
+    zU_1m = (rf_grid / (R_hi - 1) - 0.5) * height_u
+    wx_1m = xc + xU_1m / UNIT_PER_M
+    wy_1m = yc - zU_1m / UNIT_PER_M
+
+    sp_c = np.asarray(spring_line.coords, dtype=np.float64)
+    sp_ax, sp_ay = sp_c[:-1, 0], sp_c[:-1, 1]
+    sp_abx, sp_aby = sp_c[1:, 0] - sp_ax, sp_c[1:, 1] - sp_ay
+    sp_ab2 = np.maximum(sp_abx * sp_abx + sp_aby * sp_aby, 1e-8)
+    sp_slen = np.sqrt(sp_ab2)
+    sp_scum = np.concatenate([[0.0], np.cumsum(sp_slen[:-1])])
+    sp_totlen = max(float(sp_slen.sum()), 1.0)
+
+    wx_grid = np.broadcast_to(wx_1m, (v_rows, v_cols))
+    wy_grid = np.broadcast_to(wy_1m, (v_rows, v_cols))
+    px_flat = wx_grid.ravel()
+    py_flat = wy_grid.ravel()
+    dx_p = px_flat[:, None] - sp_ax[None, :]
+    dy_p = py_flat[:, None] - sp_ay[None, :]
+    t_proj = np.clip((dx_p * sp_abx[None, :] + dy_p * sp_aby[None, :]) / sp_ab2[None, :], 0.0, 1.0)
+    cx_p = sp_ax[None, :] + t_proj * sp_abx[None, :]
+    cy_p = sp_ay[None, :] + t_proj * sp_aby[None, :]
+    dist2 = (px_flat[:, None] - cx_p) ** 2 + (py_flat[:, None] - cy_p) ** 2
+    best_seg = np.argmin(dist2, axis=1)
+    d_1m = np.sqrt(dist2[np.arange(len(px_flat)), best_seg]).reshape(v_rows, v_cols)
+    s_1m = ((sp_scum[best_seg] + t_proj[np.arange(len(px_flat)), best_seg] * sp_slen[best_seg]) / sp_totlen).reshape(v_rows, v_cols)
+
+    t_end_1m = np.clip(np.minimum(s_1m / 0.12, (1.0 - s_1m) / 0.20), 0.0, 1.0)
+    end_taper_1m = 0.5 * (1.0 - np.cos(np.pi * t_end_1m))
+    g_in_1m, g_win_1m = _valley_basis(d_1m)
+    dz_1m = np.where(d_1m < carve_outer_r, (-carve_a * g_in_1m + uplift_b * g_win_1m) * end_taper_1m, 0.0)
+
+    ang1 = 42.0 * 1.7
+    ang2 = 42.0 * 2.9 + 1.1
+    u1 = (wx_grid * math.cos(ang1) + wy_grid * math.sin(ang1)) / 3.2
+    v1 = (-wx_grid * math.sin(ang1) + wy_grid * math.cos(ang1)) / 3.2
+    u2 = (wx_grid * math.cos(ang2) + wy_grid * math.sin(ang2)) / (3.2 * 0.53)
+    v2 = (-wx_grid * math.sin(ang2) + wy_grid * math.cos(ang2)) / (3.2 * 0.53)
+    noise_1m = 0.65 * np.sin(u1) * np.cos(v1 + 0.7) + 0.35 * np.sin(u2 + 1.3) * np.cos(v2 - 0.5)
+    bank_env = np.clip((d_1m - 1.8) / 2.2, 0.0, 1.0) * np.clip((15.5 - d_1m) / 3.5, 0.0, 1.0)
+    bank_env = bank_env * bank_env * (3.0 - 2.0 * bank_env) * end_taper_1m
+    micro_1m = 0.13 * bank_env * noise_1m
+
+    # Exact coarse planar-triangle heightfield on dem_hi for zero-seam outer boundary blending
+    rc_idx = np.minimum(R_hi - 2, np.floor(rf_grid).astype(np.int64))
+    cc_idx = np.minimum(C_hi - 2, np.floor(cf_grid).astype(np.int64))
+    dr_c = rf_grid - rc_idx
+    dc_c = cf_grid - cc_idx
+    ya_c = dem_hi[rc_idx, cc_idx]
+    yb_c = dem_hi[rc_idx + 1, cc_idx]
+    yc_c = dem_hi[rc_idx + 1, cc_idx + 1]
+    yd_c = dem_hi[rc_idx, cc_idx + 1]
+    coarse_planar_1m = np.where(
+        (dc_c + dr_c) <= 1.0,
+        ya_c + dc_c * (yd_c - ya_c) + dr_c * (yb_c - ya_c),
+        yc_c + (1.0 - dc_c) * (yb_c - yc_c) + (1.0 - dr_c) * (yd_c - yc_c),
+    )
+
+    active_quads = np.repeat(np.repeat(v_active, v_sub, axis=0), v_sub, axis=1)
+    interior_verts = np.zeros((v_rows, v_cols), dtype=bool)
+    interior_verts[1:-1, 1:-1] = (
+        active_quads[:-1, :-1] & active_quads[:-1, 1:] & active_quads[1:, :-1] & active_quads[1:, 1:]
+    )
+    dx_1m_m = (roi_w_m / (C_hi - 1)) / v_sub
+    dz_1m_m = (roi_h_m / (R_hi - 1)) / v_sub
+    dist_to_bdry_m = distance_transform_edt(interior_verts) * min(dx_1m_m, dz_1m_m)
+    tb = np.clip(dist_to_bdry_m / 6.0, 0.0, 1.0)
+    w_blend = tb * tb * (3.0 - 2.0 * tb)
+
+    valley_dem_1m = coarse_planar_1m + w_blend * ((base_1m - coarse_planar_1m) + dz_1m + micro_1m)
+    v_y = ((valley_dem_1m - Z_REF_M) * UNIT_PER_M).astype(np.float32)
+    v_y_min, v_y_max = float(v_y.min()), float(v_y.max())
+    v_u16 = np.round(np.clip((v_y - v_y_min) / max(v_y_max - v_y_min, 1e-5), 0.0, 1.0) * 65535.0).astype(np.uint16)
+    v_u16.tofile(out_dir / "valley_hi_u16.bin")
+
+    dy_v, dx_v = np.gradient(valley_dem_1m, dz_1m_m, dx_1m_m)
+    vnx, vny, vnz = -dx_v, np.ones_like(dx_v), -dy_v
+    vlen = np.sqrt(vnx * vnx + vny * vny + vnz * vnz)
+    vnx /= vlen
+    vny /= vlen
+    vnz /= vlen
+
+    n3x_1m = map_coordinates((nx / nlen).astype(np.float64), [rf_2d, cf_2d], order=1, mode="nearest")
+    n3y_1m = map_coordinates((ny / nlen).astype(np.float64), [rf_2d, cf_2d], order=1, mode="nearest")
+    n3z_1m = map_coordinates((nz / nlen).astype(np.float64), [rf_2d, cf_2d], order=1, mode="nearest")
+    bnx = (1.0 - w_blend) * n3x_1m + w_blend * vnx
+    bny = (1.0 - w_blend) * n3y_1m + w_blend * vny
+    bnz = (1.0 - w_blend) * n3z_1m + w_blend * vnz
+    blen = np.sqrt(bnx * bnx + bny * bny + bnz * bnz)
+    bnx /= blen
+    bny /= blen
+    bnz /= blen
+    v_norm_rgb = np.stack([
+        np.clip((bnx * 0.5 + 0.5) * 255.0, 0, 255),
+        np.clip((bny * 0.5 + 0.5) * 255.0, 0, 255),
+        np.clip((bnz * 0.5 + 0.5) * 255.0, 0, 255),
+    ], axis=-1).astype(np.uint8)
+    Image.fromarray(v_norm_rgb).save(out_dir / "valley_normal_1m.png")
+    print(
+        f"[WEB-PREP] valley_hi_u16.bin: {v_rows}x{v_cols} ({v_u16.nbytes/1024:.1f} KB, "
+        f"{int(v_active.sum())}/{v_nr*v_nc} cells @ {dx_1m_m:.2f}m), Y=[{v_y_min:.2f}, {v_y_max:.2f}]"
+    )
+
+    def sample_valley_1m(xs_m: np.ndarray, ys_m: np.ndarray) -> np.ndarray:
+        x_u = (xs_m - xc) * UNIT_PER_M
+        z_u = -(ys_m - yc) * UNIT_PER_M
+        cf_s = np.clip(((x_u / width_u + 0.5) * (C_hi - 1) - v_c0) * v_sub, 0.0, v_cols - 1.001)
+        rf_s = np.clip(((z_u / height_u + 0.5) * (R_hi - 1) - v_r0) * v_sub, 0.0, v_rows - 1.001)
+        return map_coordinates(valley_dem_1m, [rf_s, cf_s], order=1, mode="nearest").astype(np.float32)
 
     # Layer mask adjustments before computing surface texture & trees (already loaded above)
 
@@ -1028,37 +1316,65 @@ def main() -> None:
         })
         extra_excl_geoms.append(Point(hx, hy).buffer(4.5))
 
-    # 12-та станція mid-station cabin & boarding spot along Chairlift L0
+    # 12-та станція mid-station pole, centered perpendicular platform, boarding spot & cabin
     l0_raw = lifts_gdf.iloc[0].geometry
     l0_p0, l0_p1 = l0_raw.interpolate(0.0), l0_raw.interpolate(l0_raw.length)
     z_l0_0 = float(bilinear_sample(dem_3, tf_3, np.array([l0_p0.x]), np.array([l0_p0.y]))[0])
     z_l0_1 = float(bilinear_sample(dem_3, tf_3, np.array([l0_p1.x]), np.array([l0_p1.y]))[0])
     l0_bt = l0_raw if z_l0_0 <= z_l0_1 else LineString(list(reversed(l0_raw.coords)))
 
-    board_x, board_y = find_overpass_node(5436892342, 48.852560, 23.408566)
-    board_z = float(bilinear_sample(dem_3, tf_3, np.array([board_x]), np.array([board_y]))[0])
-    mid_u = float(l0_bt.project(Point(board_x, board_y)) / l0_bt.length)
+    l0_len = float(l0_bt.length)
+    n_spans_l0 = max(1, int(round(l0_len / 110.0)))
+    dists_l0 = np.linspace(0.0, l0_len, n_spans_l0 + 1)
 
-    st12_sub = buildings[buildings["osm_id"] == 564239353]
-    if not st12_sub.empty:
-        cx, cy, clen, cwid, cyaw = footprint_params(st12_sub.iloc[0].geometry)
-        extra_excl_geoms.append(st12_sub.iloc[0].geometry.buffer(5.5))
-    else:
-        cx, cy, clen, cwid, cyaw = board_x - 5.0, board_y + 4.5, 4.0, 3.0, -1.0
+    raw_bx, raw_by = find_overpass_node(5436892342, 48.852560, 23.408566)
+    raw_mid_u = float(l0_bt.project(Point(raw_bx, raw_by)) / l0_len)
+    mid_pylon_idx_l0 = int(round(raw_mid_u * n_spans_l0))
+    mid_u = float(mid_pylon_idx_l0 / n_spans_l0)
+
+    p_mid_pt = l0_bt.interpolate(float(dists_l0[mid_pylon_idx_l0]))
+    mid_px, mid_py = float(p_mid_pt.x), float(p_mid_pt.y)
+    mid_pz = float(bilinear_sample(dem_3, tf_3, np.array([mid_px]), np.array([mid_py]))[0])
+
+    p_prev_pt = l0_bt.interpolate(float(dists_l0[max(0, mid_pylon_idx_l0 - 1)]))
+    p_next_pt = l0_bt.interpolate(float(dists_l0[min(n_spans_l0, mid_pylon_idx_l0 + 1)]))
+    ldx, ldy = p_next_pt.x - p_prev_pt.x, p_next_pt.y - p_prev_pt.y
+    llen = max(1e-5, math.hypot(ldx, ldy))
+    ux0, uy0 = ldx / llen, ldy / llen
+    rx0, ry0 = uy0, -ux0  # matches Three.js rightVec = (-tVec.z, 0, tVec.x) where upCable sits at +0.27u
+    plat_yaw = math.atan2(ry0, rx0)
+
+    board_x = mid_px + rx0 * 2.7
+    board_y = mid_py + ry0 * 2.7
+    board_z = float(bilinear_sample(dem_3, tf_3, np.array([board_x]), np.array([board_y]))[0])
+
+    plat_w_u = 1.00
+    plat_d_u = 0.72
+    cab_l_u = 0.44
+    cab_w_u = 0.34
+    cab_h_u = 0.42
+    cab_along_m = (plat_d_u * 0.5 + cab_w_u * 0.5) / UNIT_PER_M
+    cab_across_m = (plat_w_u * 0.5 + cab_l_u * 0.5) / UNIT_PER_M
+    cx = mid_px + ux0 * cab_along_m + rx0 * cab_across_m
+    cy = mid_py + uy0 * cab_along_m + ry0 * cab_across_m
     cz = float(bilinear_sample(dem_3, tf_3, np.array([cx]), np.array([cy]))[0])
+    cyaw = plat_yaw + math.radians(2.0)
+
+    extra_excl_geoms.append(Point(cx, cy).buffer(5.5))
+    extra_excl_geoms.append(Point(mid_px, mid_py).buffer(6.5))
     huts_list.append({
         "osm_id": 564239353,
         "kind": "mid_cabin",
         "has_smoke": True,
         "name": "12-та станція",
         "pos": [round(v, 3) for v in m_to_three(cx, cy, cz, xc, yc)],
-        "length_u": round(max(clen, 4.2) * UNIT_PER_M, 3),
-        "width_u": round(max(cwid, 3.2) * UNIT_PER_M, 3),
-        "height_u": 0.42,
+        "length_u": cab_l_u,
+        "width_u": cab_w_u,
+        "height_u": cab_h_u,
         "yaw": round(cyaw, 4),
     })
 
-    # Flat bank-embedded snow-covered wooden bridge (way/784961382 extended into both banks)
+    # Flat bank-embedded snow-covered wooden bridge: shifted downstream, rotated 5 deg CW, lowered & cropped to valley banks
     br_sub = pistes[pistes["osm_id"] == 784961382]
     br_coords = list(br_sub.iloc[0].geometry.coords)
     raw_x0, raw_y0 = br_coords[0]
@@ -1066,14 +1382,44 @@ def main() -> None:
     br_dx, br_dy = raw_x1 - raw_x0, raw_y1 - raw_y0
     br_len = max(1.0, math.hypot(br_dx, br_dy))
     br_ux, br_uy = br_dx / br_len, br_dy / br_len
-    br_x0, br_y0 = raw_x0 - br_ux * 3.5, raw_y0 - br_uy * 3.5
-    br_x1, br_y1 = raw_x1 + br_ux * 19.5, raw_y1 + br_uy * 19.5
-    br_z0 = float(bilinear_sample(dem_3, tf_3, np.array([br_x0]), np.array([br_y0]))[0])
-    br_z1 = float(bilinear_sample(dem_3, tf_3, np.array([br_x1]), np.array([br_y1]))[0])
-    stream_mid_z = float(bilinear_sample(dem_3, tf_3, np.array([0.5 * (raw_x0 + raw_x1)]), np.array([0.5 * (raw_y0 + raw_y1)]))[0])
-    bridge_deck_y_u = max(
-        (stream_mid_z - Z_REF_M) * UNIT_PER_M + 0.36,
-        min((br_z0 - Z_REF_M) * UNIT_PER_M, (br_z1 - Z_REF_M) * UNIT_PER_M) - 0.04,
+
+    orig_ref_line = LineString([(raw_x0 - br_ux * 5.5, raw_y0 - br_uy * 5.5), (raw_x1 + br_ux * 19.5, raw_y1 + br_uy * 19.5)])
+    orig_inter = spring_line.intersection(orig_ref_line)
+    s_orig = spring_line.project(orig_inter) if orig_inter.geom_type == "Point" else spring_line.project(Point(0.5 * (raw_x0 + raw_x1), 0.5 * (raw_y0 + raw_y1)))
+    br_shift_dn_m = 6.0
+    br_center = spring_line.interpolate(min(spring_line.length - 10.0, s_orig + br_shift_dn_m))
+
+    rot_rad = -math.radians(5.0)
+    cos_r, sin_r = math.cos(rot_rad), math.sin(rot_rad)
+    br_ux, br_uy = br_ux * cos_r - br_uy * sin_r, br_ux * sin_r + br_uy * cos_r
+
+    ds_prof = np.arange(-15.0, 15.01, 0.25)
+    prof_xs = br_center.x + ds_prof * br_ux
+    prof_ys = br_center.y + ds_prof * br_uy
+    prof_zs = sample_valley_1m(prof_xs, prof_ys)
+    stream_mid_z = float(sample_valley_1m(np.array([br_center.x]), np.array([br_center.y]))[0])
+    w_crest = float(prof_zs[(ds_prof >= -14.0) & (ds_prof <= -5.0)].max())
+    e_crest = float(prof_zs[(ds_prof >= 5.0) & (ds_prof <= 14.0)].max())
+
+    snow_top_offset_m = 0.58
+    snow_top_z_m = max(stream_mid_z + 4.2, min(w_crest, e_crest) - 0.45)
+    deck_z_m = snow_top_z_m - snow_top_offset_m
+    bridge_deck_y_u = (deck_z_m - Z_REF_M) * UNIT_PER_M
+
+    w_hits = np.where((ds_prof < 0.0) & (prof_zs >= snow_top_z_m))[0]
+    e_hits = np.where((ds_prof > 0.0) & (prof_zs >= snow_top_z_m))[0]
+    d_west = float(ds_prof[w_hits[-1]]) if len(w_hits) else -9.0
+    d_east = float(ds_prof[e_hits[0]]) if len(e_hits) else 6.5
+    embed_m = 0.85
+    br_x0 = br_center.x + (d_west - embed_m) * br_ux
+    br_y0 = br_center.y + (d_west - embed_m) * br_uy
+    br_x1 = br_center.x + (d_east + embed_m) * br_ux
+    br_y1 = br_center.y + (d_east + embed_m) * br_uy
+    br_line = LineString([(br_x0, br_y0), (br_x1, br_y1)])
+    print(
+        f"[WEB-PREP] Bridge shifted +{br_shift_dn_m:.1f}m downstream, rotated 5 deg CW "
+        f"(hdg={math.degrees(math.atan2(br_uy, br_ux)):.1f} deg): deck={deck_z_m:.2f}m "
+        f"(snow_top={snow_top_z_m:.2f}m), cropped len={br_line.length:.2f}m"
     )
     bridge_arch_u = 0.0
     br_p0_3 = m_to_three(br_x0, br_y0, Z_REF_M, xc, yc)
@@ -1092,18 +1438,28 @@ def main() -> None:
     p_conn_sub = pistes[pistes["osm_id"] == 784961383]
     if not p_conn_sub.empty:
         extra_excl_geoms.append(p_conn_sub.iloc[0].geometry.buffer(4.0))
+    approach_line_m = LineString([
+        (br_x1, br_y1),
+        (mid_px + ux0 * 24.0 + rx0 * 16.8, mid_py + uy0 * 24.0 + ry0 * 16.8),
+        (mid_px + ux0 * 13.0 + rx0 * 15.2, mid_py + uy0 * 13.0 + ry0 * 15.2),
+        (mid_px + ux0 * 7.2 + rx0 * 14.2, mid_py + uy0 * 7.2 + ry0 * 14.2),
+        (mid_px + ux0 * 1.6 + rx0 * 11.8, mid_py + uy0 * 1.6 + ry0 * 11.8),
+        (mid_px - ux0 * 0.8 + rx0 * 6.2, mid_py - uy0 * 0.8 + ry0 * 6.2),
+        (board_x, board_y),
+    ])
+    extra_excl_geoms.append(approach_line_m.buffer(4.0))
     p_main_sub = pistes[pistes["osm_id"] == 757450760]
     if not p_main_sub.empty:
         extra_excl_geoms.append(p_main_sub.iloc[0].geometry.buffer(3.5))
 
-    # Stream visual ribbon points sampled from carved dem_3 (+0.03u water level)
-    n_sp = max(24, int(round(spring_line.length / 3.0)) + 1)
+    # Stream visual ribbon points sampled at 1.0 m spacing from 1.0 m valley LOD (+0.42 m water surface)
+    n_sp = max(48, int(round(spring_line.length / 1.0)) + 1)
     sp_pts = [spring_line.interpolate(float(d)) for d in np.linspace(0.0, spring_line.length, n_sp)]
     sp_xs = np.array([p.x for p in sp_pts], dtype=np.float64)
     sp_ys = np.array([p.y for p in sp_pts], dtype=np.float64)
-    sp_zs = bilinear_sample(dem_3, tf_3, sp_xs, sp_ys)
+    sp_zs = sample_valley_1m(sp_xs, sp_ys)
     stream_pts = [
-        [round(v, 3) for v in m_to_three(sp_xs[k], sp_ys[k], float(sp_zs[k]) + 0.35, xc, yc)]
+        [round(v, 3) for v in m_to_three(sp_xs[k], sp_ys[k], float(sp_zs[k]) + 0.42, xc, yc)]
         for k in range(n_sp)
     ]
 
@@ -1147,7 +1503,11 @@ def main() -> None:
         "mid_station": {
             "name": "12-та станція",
             "u": round(mid_u, 4),
-            "board_pos": [round(v, 3) for v in m_to_three(board_x, board_y, board_z, xc, yc)],
+            "platform_pos": [round(v, 4) for v in m_to_three(mid_px, mid_py, mid_pz, xc, yc)],
+            "platform_yaw": round(plat_yaw, 4),
+            "platform_width_u": plat_w_u,
+            "platform_depth_u": plat_d_u,
+            "board_pos": [round(v, 4) for v in m_to_three(board_x, board_y, board_z, xc, yc)],
         },
         "bridge": bridge_info,
         "stream": {
@@ -1230,6 +1590,13 @@ def main() -> None:
             lift_entry["mid_station"] = {
                 "name": "12-та станція",
                 "u": round(mid_u, 4),
+                "platform_pos": [round(v, 4) for v in m_to_three(mid_px, mid_py, mid_pz, xc, yc)],
+                "platform_yaw": round(plat_yaw, 4),
+                "platform_width_u": plat_w_u,
+                "platform_depth_u": plat_d_u,
+                "mid_pylon_m": [float(mid_px), float(mid_py)],
+                "lift_dir_m": [float(ux0), float(uy0)],
+                "lift_right_m": [float(rx0), float(ry0)],
                 "board_m": [float(board_x), float(board_y)],
                 "board_pos": [round(v, 4) for v in m_to_three(board_x, board_y, board_z, xc, yc)],
                 "bridge_p0_m": [float(br_x0), float(br_y0)],
@@ -1288,6 +1655,22 @@ def main() -> None:
             "cols": int(C_hi),
             "z_min_u": round(y_min_u, 4),
             "z_max_u": round(y_max_u, 4),
+        },
+        "valley": {
+            "r0": int(v_r0),
+            "r1": int(v_r1),
+            "c0": int(v_c0),
+            "c1": int(v_c1),
+            "sub": int(v_sub),
+            "rows": int(v_rows),
+            "cols": int(v_cols),
+            "x_min_u": round(float(xU_1m[0, 0]), 5),
+            "x_max_u": round(float(xU_1m[0, -1]), 5),
+            "z_min_u": round(float(zU_1m[0, 0]), 5),
+            "z_max_u": round(float(zU_1m[-1, 0]), 5),
+            "z_min_y": round(v_y_min, 5),
+            "z_max_y": round(v_y_max, 5),
+            "cell_mask_b64": base64.b64encode(v_active.astype(np.uint8).tobytes()).decode("ascii"),
         },
         "horizon": hor_info,
         "trees": {

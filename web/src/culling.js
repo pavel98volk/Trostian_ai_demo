@@ -93,6 +93,11 @@ export function createViewCuller({
     return forestFrustum.intersectsBox(box3) || box3.distanceToPoint(camPos) <= forestNearDist;
   }
 
+  function isInForestView(pos, radius = 1.4) {
+    sSphere.set(pos, radius);
+    return forestFrustum.intersectsSphere(sSphere) || isWithinDist(pos, forestNearDist + radius);
+  }
+
   function isWithinDist(pos, maxDist) {
     const dx = pos.x - camPos.x;
     const dy = pos.y - camPos.y;
@@ -112,6 +117,7 @@ export function createViewCuller({
     isInTrailView,
     isBoxInVisualView,
     isBoxInForestView,
+    isInForestView,
     isWithinDist,
     getStats,
   };

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createSnowPlatformMaterial } from './materials.js';
 
 function mergeGeometriesList(geos) {
   let totalV = 0;
@@ -190,7 +191,10 @@ function buildStreamMesh(streamData, sampleTerrainY) {
     const lz = p[2] - rz * halfW;
     const rxp = p[0] + rx * halfW;
     const rzp = p[2] + rz * halfW;
-    const baseY = Math.max(p[1], sampleTerrainY(p[0], p[2]) + 0.035);
+    const yC = sampleTerrainY(p[0], p[2]);
+    const yL = sampleTerrainY(p[0] - rx * halfW * 0.45, p[2] - rz * halfW * 0.45);
+    const yR = sampleTerrainY(p[0] + rx * halfW * 0.45, p[2] + rz * halfW * 0.45);
+    const baseY = Math.max(p[1], yC + 0.042, Math.max(yL, yR) + 0.015);
 
     const v0 = i * 2;
     positions[v0 * 3] = lx;
@@ -235,7 +239,8 @@ function buildStreamMesh(streamData, sampleTerrainY) {
     depthWrite: false,
     side: THREE.DoubleSide,
     polygonOffset: true,
-    polygonOffsetFactor: -1,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
 
   const mesh = new THREE.Mesh(geo, mat);
@@ -359,7 +364,7 @@ function buildChimneySmokeMesh(chimneyOrigins) {
   return { mesh, mat };
 }
 
-export function buildLandmarks(landmarksData, metalMat, sampleTerrainY) {
+export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixUniform = null) {
   const group = new THREE.Group();
   group.name = 'TrostianLandmarks';
 
@@ -447,12 +452,24 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY) {
     }
   }
 
-  // Boarding platform deck beside 12-та станція
-  if (landmarksData.mid_station?.board_pos) {
-    const [bx, , bz] = landmarksData.mid_station.board_pos;
-    const by = sampleTerrainY(bx, bz);
-    mTmp.compose(new THREE.Vector3(bx, by - 0.14, bz), qRot.setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.29), sOne);
-    addBoxTransformed(woodGeos, 0.72, 0.32, 0.55, mTmp);
+  // Boarding platform centered on 12-та станція chairlift pole with world-space square snow shader
+  const midSt = landmarksData.mid_station;
+  if (midSt?.platform_pos || midSt?.board_pos) {
+    const [px, , pz] = midSt.platform_pos || midSt.board_pos;
+    const platW = midSt.platform_width_u || 1.00;
+    const platD = midSt.platform_depth_u || 0.72;
+    const platH = 0.48;
+    const platYaw = midSt.platform_yaw ?? 0.29;
+    const platTopY = sampleTerrainY(px, pz) + 0.14;
+    const platGeo = new THREE.BoxGeometry(platW, platH, platD);
+    const platMat = createSnowPlatformMaterial(snowMixUniform);
+    const platMesh = new THREE.Mesh(platGeo, platMat);
+    platMesh.name = 'MidStationPlatform';
+    platMesh.position.set(px, platTopY - platH * 0.5, pz);
+    platMesh.rotation.y = platYaw;
+    platMesh.castShadow = true;
+    platMesh.receiveShadow = true;
+    group.add(platMesh);
   }
 
   // --- 2. Grey Freestanding Steel Lattice Radio Tower (50 m = 5.0 units) ---

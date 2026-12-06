@@ -58,7 +58,7 @@ export function createWinterSkyDome(sunDir) {
   return new THREE.Mesh(geo, mat);
 }
 
-export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summerTex, sunDir) {
+export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summerTex, sunDir, opts = {}) {
   normalTex.colorSpace = THREE.NoColorSpace;
   normalTex.wrapS = THREE.ClampToEdgeWrapping;
   normalTex.wrapT = THREE.ClampToEdgeWrapping;
@@ -76,8 +76,9 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
     summerTex.wrapT = THREE.ClampToEdgeWrapping;
   }
 
-  const sunDirUniform = { value: sunDir.clone().normalize() };
-  const snowMixUniform = { value: 1.0 };
+  const sunDirUniform = opts.sharedUniforms?.sunDirUniform || { value: sunDir.clone().normalize() };
+  const snowMixUniform = opts.sharedUniforms?.snowMixUniform || { value: 1.0 };
+  const surfUvTransform = opts.surfUvTransform || new THREE.Vector4(1, 1, 0, 0);
 
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -89,7 +90,7 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
   });
   mat.userData.sunDirUniform = sunDirUniform;
   mat.userData.snowMixUniform = snowMixUniform;
-  mat.customProgramCacheKey = () => 'snow_terrain_season_v1';
+  mat.customProgramCacheKey = () => 'snow_terrain_season_v2';
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSurfaceMap = { value: surfaceTex };
@@ -97,12 +98,14 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
     shader.uniforms.uSummerMap = { value: summerTex };
     shader.uniforms.uSunDir = sunDirUniform;
     shader.uniforms.uSnowMix = snowMixUniform;
+    shader.uniforms.uSurfUvTransform = { value: surfUvTransform };
 
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
         uniform vec3 uSunDir;
+        uniform vec4 uSurfUvTransform;
         varying vec3 vSnowWorldPos;
         varying vec3 vSunDirView;
         varying vec2 vSurfUv;`
@@ -110,7 +113,7 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        vSurfUv = uv;
+        vSurfUv = uv * uSurfUvTransform.xy + uSurfUvTransform.zw;
         vSnowWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
         vSunDirView = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);`
       );
@@ -465,6 +468,76 @@ export function createSpruceMaterial() {
           diffuseColor.rgb = mix(diffuseColor.rgb, snowSqCol, isSnow * sqAlpha * uTreeSnow);
         }
         diffuseColor.rgb *= mix(0.84, 1.0, smoothstep(0.0, 0.12, vTreeLocal.y));`
+      );
+  };
+
+  return mat;
+}
+
+export function createSnowPlatformMaterial(snowMixUniform = null) {
+  const platSnowUniform = snowMixUniform || { value: 1.0 };
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0x704b30,
+    roughness: 0.82,
+    metalness: 0.04,
+  });
+  mat.userData.snowMixUniform = platSnowUniform;
+  mat.customProgramCacheKey = () => 'snow_platform_v1';
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uPlatSnow = platSnowUniform;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vPlatWorldPos;
+        varying vec3 vPlatWorldNormal;
+        varying vec3 vPlatLocalPos;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vPlatLocalPos = position;
+        vPlatWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vPlatWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uPlatSnow;
+        varying vec3 vPlatWorldPos;
+        varying vec3 vPlatWorldNormal;
+        varying vec3 vPlatLocalPos;
+
+        float platSnowHash3(vec3 p) {
+          p = fract(p * 0.3183099 + vec3(0.11, 0.17, 0.13));
+          p *= 17.0;
+          return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+        }`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float platSnowMask = 0.0;
+        if (uPlatSnow > 0.001 && vPlatWorldNormal.y > 0.5) {
+          vec3 sqCell = floor(vPlatWorldPos * 16.0);
+          float sqH = platSnowHash3(sqCell);
+          float inBoardingLane = step(abs(vPlatLocalPos.x - 0.27), 0.14);
+          float thresh = mix(0.42, 0.62, inBoardingLane);
+          float isSnow = step(thresh, sqH);
+          float sqAlpha = pow(max(platSnowHash3(sqCell + vec3(19.3, 7.1, 31.7)), 0.0001), 0.45);
+          vec3 snowSqCol = mix(vec3(0.84, 0.91, 0.98), vec3(0.98, 0.99, 1.0), fract(sqH * 11.3));
+          platSnowMask = isSnow * sqAlpha * uPlatSnow;
+          diffuseColor.rgb = mix(diffuseColor.rgb, snowSqCol, platSnowMask);
+        }`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, 0.52, platSnowMask);`
       );
   };
 

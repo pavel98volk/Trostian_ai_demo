@@ -97,7 +97,7 @@ async function init() {
 
   const texLoader = new THREE.TextureLoader();
   const assetUrl = (name) => `${import.meta.env.BASE_URL}assets/${name}`;
-  const [meta, terrainU16, horVerts, horIdx, chunksMeta, treesU16, liftsData, skiGraph, landmarksData, normalTex, surfaceTex, roadTex, summerTex] = await Promise.all([
+  const [meta, terrainU16, horVerts, horIdx, chunksMeta, treesU16, liftsData, skiGraph, landmarksData, normalTex, surfaceTex, roadTex, summerTex, valleyU16, valleyNormalTex] = await Promise.all([
     fetch(assetUrl('sim_meta.json')).then((r) => r.json()),
     fetchBin(assetUrl('terrain_hi_u16.bin'), Uint16Array),
     fetchBin(assetUrl('horizon_lo.bin'), Float32Array),
@@ -111,6 +111,8 @@ async function init() {
     texLoader.loadAsync(assetUrl('terrain_surface_3m.png')),
     texLoader.loadAsync(assetUrl('terrain_road_3m.png')),
     texLoader.loadAsync(assetUrl('terrain_summer_3m.jpg')),
+    fetchBin(assetUrl('valley_hi_u16.bin'), Uint16Array).catch(() => null),
+    texLoader.loadAsync(assetUrl('valley_normal_1m.png')).catch(() => null),
   ]);
 
   const { width_u: widthU, height_u: heightU, rows, cols, z_min_u: zMinU, z_max_u: zMaxU } = meta.terrain;
@@ -170,12 +172,52 @@ async function init() {
   const mRows = Math.floor((rows - 1) / meshStep) + 1;
   const mCols = Math.floor((cols - 1) / meshStep) + 1;
 
-  // Exact planar-triangle lookup matching terrGeo (PlaneGeometry diagonal (mc0, mr0+1) -> (mc0+1, mr0))
+  // Decode optional LOD 3 (1.0 m) river valley patch and build coarse-cell swap mask
+  const vMeta = meta.valley || null;
+  const hasValley = Boolean(vMeta && valleyU16 && valleyNormalTex);
+  let swappedCells = null;
+  let mrMin = 0;
+  let mrMax = 0;
+  let mcMin = 0;
+  let mcMax = 0;
+  let vSub = 6;
+  let fRows = 0;
+  let fCols = 0;
+  let valleyVertY = null;
+
+  const isSwappedCell = (mr, mc) => {
+    if (!swappedCells || mr < 0 || mr >= mRows - 1 || mc < 0 || mc >= mCols - 1) return false;
+    return swappedCells[mr * (mCols - 1) + mc] === 1;
+  };
+
+  const getCoarseY = (mr, mc) => {
+    const sr = Math.min(rows - 1, mr * meshStep);
+    const sc = Math.min(cols - 1, mc * meshStep);
+    return terrainHiY[sr * cols + sc];
+  };
+
+  // Exact planar-triangle lookup matching terrGeo / valleyGeo (diagonal (c0, r0+1) -> (c0+1, r0))
   const sampleTerrainY = (xU, zU) => {
     const u = Math.max(0, Math.min(1, xU / widthU + 0.5)) * (mCols - 1);
     const v = Math.max(0, Math.min(1, zU / heightU + 0.5)) * (mRows - 1);
     const mc0 = Math.min(mCols - 2, Math.floor(u));
     const mr0 = Math.min(mRows - 2, Math.floor(v));
+    if (valleyVertY && isSwappedCell(mr0, mc0)) {
+      const fu = Math.max(0, Math.min(fCols - 1.0001, (u - mcMin) * vSub));
+      const fv = Math.max(0, Math.min(fRows - 1.0001, (v - mrMin) * vSub));
+      const fc0 = Math.min(fCols - 2, Math.floor(fu));
+      const fr0 = Math.min(fRows - 2, Math.floor(fv));
+      const dc = fu - fc0;
+      const dr = fv - fr0;
+      const ya = valleyVertY[fr0 * fCols + fc0];
+      const yb = valleyVertY[(fr0 + 1) * fCols + fc0];
+      const yc = valleyVertY[(fr0 + 1) * fCols + fc0 + 1];
+      const yd = valleyVertY[fr0 * fCols + fc0 + 1];
+      if (dc + dr <= 1.0) {
+        return ya + dc * (yd - ya) + dr * (yb - ya);
+      }
+      return yc + (1.0 - dc) * (yb - yc) + (1.0 - dr) * (yd - yc);
+    }
     const dc = u - mc0;
     const dr = v - mr0;
     const sc0 = Math.min(cols - 1, mc0 * meshStep);
@@ -216,7 +258,233 @@ async function init() {
   const terrMat = createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summerTex, sunDir);
   const terrMesh = new THREE.Mesh(terrGeo, terrMat);
   terrMesh.receiveShadow = true;
+  terrMesh.renderOrder = -2;
   scene.add(terrMesh);
+
+  // 1b. LOD 3: 1.0 m (desktop) / 2.0 m (mobile) Stitched River Valley Patch
+  let valleyMesh = null;
+  if (hasValley) {
+    const vRows = vMeta.rows;
+    const vCols = vMeta.cols;
+    const valleyHiY = new Float32Array(vRows * vCols);
+    const vzSpan = vMeta.z_max_y - vMeta.z_min_y;
+    for (let i = 0; i < valleyHiY.length; i++) {
+      valleyHiY[i] = vMeta.z_min_y + (valleyU16[i] / 65535.0) * vzSpan;
+    }
+
+    const binStr = atob(vMeta.cell_mask_b64);
+    const vMaskNr = vMeta.r1 - vMeta.r0;
+    const vMaskNc = vMeta.c1 - vMeta.c0;
+    const cellMask = new Uint8Array(binStr.length);
+    for (let i = 0; i < binStr.length; i++) {
+      cellMask[i] = binStr.charCodeAt(i);
+    }
+
+    const vSpanX = vMeta.x_max_u - vMeta.x_min_u;
+    const vSpanZ = vMeta.z_max_u - vMeta.z_min_u;
+    const sampleRawValleyY = (xU, zU) => {
+      const fu = Math.max(0, Math.min(1, (xU - vMeta.x_min_u) / vSpanX)) * (vCols - 1);
+      const fv = Math.max(0, Math.min(1, (zU - vMeta.z_min_u) / vSpanZ)) * (vRows - 1);
+      const c0 = Math.min(vCols - 2, Math.floor(fu));
+      const r0 = Math.min(vRows - 2, Math.floor(fv));
+      const dc = fu - c0;
+      const dr = fv - r0;
+      const ya = valleyHiY[r0 * vCols + c0];
+      const yb = valleyHiY[(r0 + 1) * vCols + c0];
+      const yc = valleyHiY[(r0 + 1) * vCols + c0 + 1];
+      const yd = valleyHiY[r0 * vCols + c0 + 1];
+      if (dc + dr <= 1.0) {
+        return ya + dc * (yd - ya) + dr * (yb - ya);
+      }
+      return yc + (1.0 - dc) * (yb - yc) + (1.0 - dr) * (yd - yc);
+    };
+
+    swappedCells = new Uint8Array((mRows - 1) * (mCols - 1));
+    mrMin = mRows;
+    mrMax = 0;
+    mcMin = mCols;
+    mcMax = 0;
+    let swappedCount = 0;
+
+    for (let mr = 0; mr < mRows - 1; mr++) {
+      for (let mc = 0; mc < mCols - 1; mc++) {
+        let active = false;
+        if (meshStep === 1) {
+          if (mr >= vMeta.r0 && mr < vMeta.r1 && mc >= vMeta.c0 && mc < vMeta.c1) {
+            active = cellMask[(mr - vMeta.r0) * vMaskNc + (mc - vMeta.c0)] === 1;
+          }
+        } else {
+          const x0U = (mc / (mCols - 1) - 0.5) * widthU;
+          const x1U = ((mc + 1) / (mCols - 1) - 0.5) * widthU;
+          const z0U = (mr / (mRows - 1) - 0.5) * heightU;
+          const z1U = ((mr + 1) / (mRows - 1) - 0.5) * heightU;
+          if (x0U >= vMeta.x_min_u && x1U <= vMeta.x_max_u && z0U >= vMeta.z_min_u && z1U <= vMeta.z_max_u) {
+            const cxU = 0.5 * (x0U + x1U);
+            const czU = 0.5 * (z0U + z1U);
+            const dc = Math.floor((cxU / widthU + 0.5) * (cols - 1));
+            const dr = Math.floor((czU / heightU + 0.5) * (rows - 1));
+            if (dr >= vMeta.r0 && dr < vMeta.r1 && dc >= vMeta.c0 && dc < vMeta.c1) {
+              active = cellMask[(dr - vMeta.r0) * vMaskNc + (dc - vMeta.c0)] === 1;
+            }
+          }
+        }
+        if (active) {
+          swappedCells[mr * (mCols - 1) + mc] = 1;
+          swappedCount++;
+          if (mr < mrMin) mrMin = mr;
+          if (mr + 1 > mrMax) mrMax = mr + 1;
+          if (mc < mcMin) mcMin = mc;
+          if (mc + 1 > mcMax) mcMax = mc + 1;
+        }
+      }
+    }
+
+    if (swappedCount > 0) {
+      // Cut out swapped coarse cells from terrGeo index buffer
+      const keepIdx = new Uint32Array(((mRows - 1) * (mCols - 1) - swappedCount) * 6);
+      let kPtr = 0;
+      for (let mr = 0; mr < mRows - 1; mr++) {
+        for (let mc = 0; mc < mCols - 1; mc++) {
+          if (swappedCells[mr * (mCols - 1) + mc] === 1) continue;
+          const a = mr * mCols + mc;
+          const b = (mr + 1) * mCols + mc;
+          const c = (mr + 1) * mCols + (mc + 1);
+          const d = mr * mCols + (mc + 1);
+          keepIdx[kPtr++] = a;
+          keepIdx[kPtr++] = b;
+          keepIdx[kPtr++] = d;
+          keepIdx[kPtr++] = b;
+          keepIdx[kPtr++] = c;
+          keepIdx[kPtr++] = d;
+        }
+      }
+      terrGeo.setIndex(new THREE.BufferAttribute(keepIdx, 1));
+
+      fRows = (mrMax - mrMin) * vSub + 1;
+      fCols = (mcMax - mcMin) * vSub + 1;
+      valleyVertY = new Float32Array(fRows * fCols);
+      const neededVerts = new Uint8Array(fRows * fCols);
+
+      for (let mr = mrMin; mr < mrMax; mr++) {
+        for (let mc = mcMin; mc < mcMax; mc++) {
+          if (!isSwappedCell(mr, mc)) continue;
+          const frBase = (mr - mrMin) * vSub;
+          const fcBase = (mc - mcMin) * vSub;
+          for (let sr = 0; sr <= vSub; sr++) {
+            const rowOff = (frBase + sr) * fCols + fcBase;
+            for (let sc = 0; sc <= vSub; sc++) {
+              neededVerts[rowOff + sc] = 1;
+            }
+          }
+        }
+      }
+
+      const vertMap = new Int32Array(fRows * fCols).fill(-1);
+      let vCount = 0;
+      for (let i = 0; i < neededVerts.length; i++) {
+        if (neededVerts[i]) vertMap[i] = vCount++;
+      }
+
+      const vPos = new Float32Array(vCount * 3);
+      const vUv = new Float32Array(vCount * 2);
+      for (let fr = 0; fr < fRows; fr++) {
+        const mrF = mrMin + fr / vSub;
+        const zU = (mrF / (mRows - 1) - 0.5) * heightU;
+        const vLoc = 1.0 - (zU - vMeta.z_min_u) / vSpanZ;
+        const onHoriz = fr % vSub === 0;
+        const mrC = mrMin + Math.floor(fr / vSub);
+        const tR = (fr % vSub) / vSub;
+
+        for (let fc = 0; fc < fCols; fc++) {
+          const fIdx = fr * fCols + fc;
+          const vIdx = vertMap[fIdx];
+          if (vIdx < 0) continue;
+
+          const mcF = mcMin + fc / vSub;
+          const xU = (mcF / (mCols - 1) - 0.5) * widthU;
+          const uLoc = (xU - vMeta.x_min_u) / vSpanX;
+          const onVert = fc % vSub === 0;
+          const mcC = mcMin + Math.floor(fc / vSub);
+          const tC = (fc % vSub) / vSub;
+
+          let y;
+          if (onHoriz && onVert) {
+            const allFourSwapped =
+              isSwappedCell(mrC - 1, mcC - 1) &&
+              isSwappedCell(mrC - 1, mcC) &&
+              isSwappedCell(mrC, mcC - 1) &&
+              isSwappedCell(mrC, mcC);
+            y = allFourSwapped ? sampleRawValleyY(xU, zU) : getCoarseY(mrC, mcC);
+          } else if (onHoriz && isSwappedCell(mrC - 1, mcC) !== isSwappedCell(mrC, mcC)) {
+            y = getCoarseY(mrC, mcC) * (1.0 - tC) + getCoarseY(mrC, mcC + 1) * tC;
+          } else if (onVert && isSwappedCell(mrC, mcC - 1) !== isSwappedCell(mrC, mcC)) {
+            y = getCoarseY(mrC, mcC) * (1.0 - tR) + getCoarseY(mrC + 1, mcC) * tR;
+          } else {
+            y = sampleRawValleyY(xU, zU);
+          }
+
+          valleyVertY[fIdx] = y;
+          vPos[vIdx * 3 + 0] = xU;
+          vPos[vIdx * 3 + 1] = y;
+          vPos[vIdx * 3 + 2] = zU;
+          vUv[vIdx * 2 + 0] = uLoc;
+          vUv[vIdx * 2 + 1] = vLoc;
+        }
+      }
+
+      const vIndices = new Uint32Array(swappedCount * vSub * vSub * 6);
+      let vPtr = 0;
+      for (let mr = mrMin; mr < mrMax; mr++) {
+        for (let mc = mcMin; mc < mcMax; mc++) {
+          if (!isSwappedCell(mr, mc)) continue;
+          const frBase = (mr - mrMin) * vSub;
+          const fcBase = (mc - mcMin) * vSub;
+          for (let sr = 0; sr < vSub; sr++) {
+            const fr0 = frBase + sr;
+            const fr1 = fr0 + 1;
+            for (let sc = 0; sc < vSub; sc++) {
+              const fc0 = fcBase + sc;
+              const fc1 = fc0 + 1;
+              const a = vertMap[fr0 * fCols + fc0];
+              const b = vertMap[fr1 * fCols + fc0];
+              const c = vertMap[fr1 * fCols + fc1];
+              const d = vertMap[fr0 * fCols + fc1];
+              vIndices[vPtr++] = a;
+              vIndices[vPtr++] = b;
+              vIndices[vPtr++] = d;
+              vIndices[vPtr++] = b;
+              vIndices[vPtr++] = c;
+              vIndices[vPtr++] = d;
+            }
+          }
+        }
+      }
+
+      const valleyGeo = new THREE.BufferGeometry();
+      valleyGeo.setAttribute('position', new THREE.BufferAttribute(vPos, 3));
+      valleyGeo.setAttribute('uv', new THREE.BufferAttribute(vUv, 2));
+      valleyGeo.setIndex(new THREE.BufferAttribute(vIndices, 1));
+      valleyGeo.computeVertexNormals();
+      valleyGeo.computeBoundingBox();
+      valleyGeo.computeBoundingSphere();
+
+      const surfUvTransform = new THREE.Vector4(
+        vSpanX / widthU,
+        vSpanZ / heightU,
+        vMeta.x_min_u / widthU + 0.5,
+        0.5 - vMeta.z_max_u / heightU
+      );
+      const valleyMat = createSnowTerrainMaterial(valleyNormalTex, surfaceTex, roadTex, summerTex, sunDir, {
+        sharedUniforms: terrMat.userData,
+        surfUvTransform,
+      });
+      valleyMesh = new THREE.Mesh(valleyGeo, valleyMat);
+      valleyMesh.name = 'RiverValleyLOD3';
+      valleyMesh.receiveShadow = true;
+      valleyMesh.renderOrder = -2;
+      scene.add(valleyMesh);
+    }
+  }
 
   // 2. Real GEM-15 Carpathian Horizon Extension
   const nHorV = meta.horizon.n_verts;
@@ -266,11 +534,11 @@ async function init() {
   scene.add(liftsCtrl.group);
 
   // 4b. Landmarks: Summit Huts, Grey 50m Radio Tower, 12-та станція Mid-Station, Wooden Bridge & Spring
-  const landmarksCtrl = buildLandmarks(landmarksData, metalMat, sampleTerrainY);
+  const landmarksCtrl = buildLandmarks(landmarksData, metalMat, sampleTerrainY, terrMat.userData.snowMixUniform);
   scene.add(landmarksCtrl.group);
 
   // 5. Lightweight Carved-Snow & Snowboard Trails + Screen-Space Snow Spray + Seated/Skiing Crowd
-  const trailsCtrl = buildSkiTrails(isMobile);
+  const trailsCtrl = buildSkiTrails(isMobile, sampleTerrainY);
   scene.add(trailsCtrl.mesh);
   const sprayCtrl = buildSnowSpray(isMobile);
   scene.add(sprayCtrl.points);
@@ -776,9 +1044,9 @@ async function init() {
       const sy = sampleTerrainY(-82, 56);
       enterInspectLandmark('top', 'Summit Huts & 50m Radio Tower', -82, sy + 1.2, 56, 14, 10, -14);
     } else if (mode === 'seat') {
-      const bp = landmarksData.bridge?.p1 || [51, 13.1, 96.3];
+      const bp = landmarksData.mid_station?.platform_pos || landmarksData.bridge?.p1 || [51, 13.1, 96.3];
       const by = sampleTerrainY(bp[0] + 1.5, bp[2] + 1.0);
-      enterInspectLandmark('seat', 'Chairlift Spring, Bridge & 12-та станція', bp[0] + 1.5, by + 0.5, bp[2] + 1.0, 9, 7, -10);
+      enterInspectLandmark('seat', 'Chairlift Spring, Bridge & 12-та станція', bp[0] + 1.0, by + 0.5, bp[2] + 1.0, 9, 7, -10);
     } else if (mode === 'center') {
       const cy = sampleTerrainY(30.5, 35.5);
       enterInspectLandmark('center', 'Center Бугель Base Huts', 30.5, cy + 0.5, 35.5, 11, 7.5, -11);
@@ -963,6 +1231,7 @@ async function init() {
     raycaster.setFromCamera(pointerNdc, camera);
 
     const targets = [terrMesh, landmarksCtrl.group, liftsCtrl.group];
+    if (valleyMesh) targets.push(valleyMesh);
     for (let i = 0; i < forestCtrl.chunks.length; i++) {
       const ch = forestCtrl.chunks[i];
       if (ch.mesh.visible && raycaster.ray.intersectsBox(ch.bounds)) {
