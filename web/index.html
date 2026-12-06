@@ -38,6 +38,7 @@
         pointer-events: none;
       }
       #top-bar {
+        position: relative;
         display: inline-flex;
         align-items: center;
         gap: 8px;
@@ -145,11 +146,47 @@
           visibility 0.18s ease;
         z-index: 30;
       }
-      #menu-wrap.is-open #menu-dropdown {
+      #menu-wrap.is-open #menu-dropdown,
+      #west-dropdown.is-open {
         opacity: 1;
         visibility: visible;
         pointer-events: auto;
         transform: translateY(0) scale(1);
+      }
+      #west-dropdown {
+        position: absolute;
+        top: calc(100% + 8px);
+        left: 0;
+        min-width: 130px;
+        padding: 5px;
+        border-radius: 16px;
+        background: rgba(15, 25, 42, 0.84);
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        box-shadow: 0 12px 32px rgba(8, 16, 30, 0.42);
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+        transform-origin: top center;
+        transform: translateY(-6px) scale(0.96);
+        transition:
+          opacity 0.18s ease,
+          transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+          visibility 0.18s ease;
+        z-index: 30;
+      }
+      .mode-btn .west-caret {
+        width: 11px;
+        height: 11px;
+        margin-left: 3px;
+        transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .mode-btn[aria-expanded="true"] .west-caret {
+        transform: rotate(180deg);
       }
       .menu-item {
         appearance: none;
@@ -188,6 +225,17 @@
         height: 16px;
         flex-shrink: 0;
         display: block;
+      }
+      .menu-fps {
+        padding: 6px 11px 4px;
+        margin-top: 2px;
+        border-top: 1px solid rgba(255, 255, 255, 0.10);
+        color: rgba(210, 222, 240, 0.56);
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 1;
+        font-variant-numeric: tabular-nums;
+        user-select: none;
       }
       #mode-thumb {
         position: absolute;
@@ -416,7 +464,8 @@
         #menu-wrap.is-open #menu-toggle-btn svg {
           transform: rotate(0deg);
         }
-        #menu-dropdown {
+        #menu-dropdown,
+        #west-dropdown {
           top: auto;
           bottom: calc(100% + 8px);
           transform-origin: bottom right;
@@ -457,7 +506,8 @@
       body.force-mobile #menu-wrap.is-open #menu-toggle-btn svg {
         transform: rotate(0deg);
       }
-      body.force-mobile #menu-dropdown {
+      body.force-mobile #menu-dropdown,
+      body.force-mobile #west-dropdown {
         top: auto;
         bottom: calc(100% + 8px);
         transform-origin: bottom right;
@@ -492,7 +542,12 @@
           <button class="mode-btn" type="button" data-mode="seat" aria-pressed="false" title="Chairlift Bridge &amp; 12-та станція (3)">seat</button>
           <button class="mode-btn" type="button" data-mode="center" aria-pressed="false" title="Center Бугель (4)">center</button>
           <button class="mode-btn" type="button" data-mode="north" aria-pressed="false" title="North Бугель (5)">north</button>
-          <button class="mode-btn" type="button" data-mode="west" aria-pressed="false" title="West Бугель (6)">west</button>
+          <button class="mode-btn" type="button" data-mode="west" aria-pressed="false" aria-haspopup="menu" aria-expanded="false" aria-controls="west-dropdown" title="West Бугель (6)">
+            <span>west</span>
+            <svg class="west-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 9l6 6 6-6" />
+            </svg>
+          </button>
           <button class="mode-btn icon-btn" type="button" data-mode="follow" aria-label="Follow Random Skier" aria-pressed="false" title="Follow Random Skier — press again for another (7)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="15" cy="4.5" r="1.8" fill="currentColor" stroke="none" />
@@ -503,6 +558,11 @@
             </svg>
           </button>
         </nav>
+        <div id="west-dropdown" role="menu" aria-label="West Lift Views">
+          <button class="menu-item" type="button" role="menuitem" data-west="high">High West</button>
+          <button class="menu-item" type="button" role="menuitem" data-west="mid">Mid West</button>
+          <button class="menu-item" type="button" role="menuitem" data-west="low">Low West</button>
+        </div>
         <div id="menu-wrap">
           <button id="menu-toggle-btn" class="hud-circle-btn" type="button" aria-label="More Options" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-dropdown" title="More Options">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -527,6 +587,13 @@
               </svg>
               <span id="season-menu-label">Switch to Summer</span>
             </button>
+            <button class="menu-item" type="button" role="menuitemcheckbox" aria-checked="false" data-action="low-graphics">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+              </svg>
+              <span>Low Graphics</span>
+            </button>
+            <div id="menu-fps" class="menu-fps" aria-live="off">-- fps</div>
           </div>
         </div>
       </div>

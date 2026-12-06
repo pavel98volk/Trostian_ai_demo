@@ -89,9 +89,9 @@
       "kind": "hut",
       "has_smoke": true,
       "pos": [
-        -78.598,
+        -80.1,
         60.127,
-        60.019
+        60.8
       ],
       "length_u": 0.82,
       "width_u": 0.54,
@@ -419,20 +419,6 @@
       "width_u": 0.54,
       "height_u": 0.42,
       "yaw": -0.45
-    },
-    {
-      "osm_id": 0,
-      "kind": "base_hut",
-      "has_smoke": true,
-      "pos": [
-        -149.482,
-        28.605,
-        -47.059
-      ],
-      "length_u": 0.78,
-      "width_u": 0.54,
-      "height_u": 0.42,
-      "yaw": 0.35
     },
     {
       "osm_id": 0,

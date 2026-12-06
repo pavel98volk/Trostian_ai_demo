@@ -358,17 +358,20 @@ export function buildSkiersSimulation(
   sampleTerrainNormal,
   trailsController = null,
   isMobile = false,
-  sprayController = null
+  sprayController = null,
+  landmarksData = null,
+  ghostMat = null
 ) {
   const { liftSimData, getCarrierPoseInto, sampleCableInto } = liftsController;
   const routes = skiGraph.routes;
 
   const TBAR_BOARD_OFFSET_U = 0.58; // Base boarding distance past original bottom point
+  const LOW_WEST_BOARD_OFFSET_U = 1.35; // Low West: clear uphill past hut 1466215053 collider
   const CENTER_BOARD_OFFSET_U = 1.08; // Center бугель: moved ~2.5 visual m up the line
   const NORTH_BOARD_OFFSET_U = 1.05; // North бугель: catch ~5 m past rotating 4-leg station
   const TBAR_DISEMBARK_OFFSET_U = 0.75; // All standard T-bars: release ~1 visual m before upper structure
-  const LOW_WEST_RAMP_CLEAR_U = 0.42; // Low West: release ~1 visual m before wooden exit ramp
-  const CHAIR_DISEMBARK_OFFSET_U = 0.55; // Chairlift: unload right at top station (no early teleport)
+  const LOW_WEST_RAMP_CLEAR_U = 0.55; // Low West: release cleanly before the moved wooden exit ramp
+  const CHAIR_DISEMBARK_OFFSET_U = 1.28; // Chairlift: unload right after passing the top station house
   const TBAR_UNROLL_LAG_U = 0.52;
   const TBAR_SLOT_OFFSET = 0.085;
   const TBAR_SOLO_DENOM = 10; // random(10) === 0 => 10% solo cases when queue is 2+
@@ -379,6 +382,8 @@ export function buildSkiersSimulation(
       ? NORTH_BOARD_OFFSET_U
       : ls.id === 1
       ? CENTER_BOARD_OFFSET_U
+      : ls.id === 3
+      ? LOW_WEST_BOARD_OFFSET_U + (ls.botExtendU || 0)
       : TBAR_BOARD_OFFSET_U + (ls.botExtendU || 0);
     ls.boardU = ls.isChair ? 0 : Math.min(0.08, ls.boardOffsetU / Math.max(1, ls.upCable.totalLen));
     ls.disembarkOffsetU = ls.isChair
@@ -415,6 +420,23 @@ export function buildSkiersSimulation(
     : null;
   const northBotRight = northBotUp ? new THREE.Vector3(-northBotUp.z, 0, northBotUp.x).normalize() : null;
 
+  const lowWestLift = getLiftById.get(3);
+  const lowWestBotPt = lowWestLift ? lowWestLift.upCable.samples[0] : null;
+  const lowWestBotUp = lowWestLift
+    ? new THREE.Vector3().subVectors(lowWestLift.upCable.samples[1], lowWestBotPt).normalize()
+    : null;
+  const lowWestBotRight = lowWestBotUp ? new THREE.Vector3(-lowWestBotUp.z, 0, lowWestBotUp.x).normalize() : null;
+  const lowWestTopSamples = lowWestLift ? lowWestLift.upCable.samples : null;
+  const lowWestTopLast = lowWestTopSamples ? lowWestTopSamples[lowWestTopSamples.length - 1] : null;
+  const lowWestTopPrev = lowWestTopSamples ? lowWestTopSamples[lowWestTopSamples.length - 2] : null;
+  const lowWestTopUp =
+    lowWestTopLast && lowWestTopPrev
+      ? new THREE.Vector3(lowWestTopLast.x - lowWestTopPrev.x, 0, lowWestTopLast.z - lowWestTopPrev.z).normalize()
+      : null;
+  const lowWestTopRight = lowWestTopUp ? new THREE.Vector3(-lowWestTopUp.z, 0, lowWestTopUp.x).normalize() : null;
+  const lowWestTopX = lowWestTopLast && lowWestTopRight ? lowWestTopLast.x - lowWestTopRight.x * lowWestLift.crossHalf : 0;
+  const lowWestTopZ = lowWestTopLast && lowWestTopRight ? lowWestTopLast.z - lowWestTopRight.z * lowWestLift.crossHalf : 0;
+
   const routesByLift = new Map();
   for (const lf of liftSimData) routesByLift.set(lf.id, []);
   for (const r of routes) {
@@ -423,7 +445,38 @@ export function buildSkiersSimulation(
     let rightWidths = r.points.map((p) => (p.length > 4 ? p[4] : p[3]));
 
     const srcLift = getLiftById.get(r.from_lift);
-    if (srcLift && !srcLift.isChair && srcLift.type === 't-bar' && pts.length >= 4) {
+    if (srcLift && srcLift.isChair && pts.length >= 7) {
+      const disPt = new THREE.Vector3();
+      const disDir = new THREE.Vector3();
+      sampleCableInto(srcLift.upCable, srcLift.disembarkU, disPt, disDir);
+      disPt.y = sampleTerrainY(disPt.x, disPt.z);
+
+      const upH = new THREE.Vector3(disDir.x, 0, disDir.z).normalize();
+      const rightH = new THREE.Vector3(-upH.z, 0, upH.x).normalize();
+      const topSample = srcLift.upCable.samples[srcLift.upCable.samples.length - 1];
+      const pylonTopX = topSample.x - rightH.x * srcLift.crossHalf;
+      const pylonTopZ = topSample.z - rightH.z * srcLift.crossHalf;
+      const mkWp = (along, right) => {
+        const wp = new THREE.Vector3(
+          pylonTopX + upH.x * along + rightH.x * right,
+          0,
+          pylonTopZ + upH.z * along + rightH.z * right
+        );
+        wp.y = sampleTerrainY(wp.x, wp.z);
+        return wp;
+      };
+      const along4 = (pts[4].x - pylonTopX) * upH.x + (pts[4].z - pylonTopZ) * upH.z;
+      if (along4 < -1.0) {
+        // Route heading back downhill past the top station house: guide strictly around its outer (+right) side
+        pts = [disPt, mkWp(-1.00, 1.45), mkWp(-1.45, 2.15), mkWp(-2.30, 2.30), mkWp(-3.10, 2.25), ...pts.slice(6)];
+        leftWidths = [0.22, 0.22, 0.22, 0.22, 0.22, ...leftWidths.slice(6)];
+        rightWidths = [0.22, 0.22, 0.22, 0.22, 0.22, ...rightWidths.slice(6)];
+      } else {
+        pts = [disPt, mkWp(-0.35, 0.55), mkWp(0.40, 1.15), ...pts.slice(3)];
+        leftWidths = [0.22, 0.22, 0.22, ...leftWidths.slice(3)];
+        rightWidths = [0.22, 0.22, 0.22, ...rightWidths.slice(3)];
+      }
+    } else if (srcLift && !srcLift.isChair && srcLift.type === 't-bar' && pts.length >= 4) {
       const disPt = new THREE.Vector3();
       const disDir = new THREE.Vector3();
       sampleCableInto(srcLift.upCable, srcLift.disembarkU, disPt, disDir);
@@ -440,40 +493,47 @@ export function buildSkiersSimulation(
       const right2 = dx2 * rightH.x + dz2 * rightH.z;
 
       if (r.from_lift === 3) {
+        const disAlong = (disPt.x - pylonTopX) * upH.x + (disPt.z - pylonTopZ) * upH.z;
         let spliceIdx = 2;
         while (spliceIdx < pts.length - 2) {
           const dxs = pts[spliceIdx].x - pylonTopX;
           const dzs = pts[spliceIdx].z - pylonTopZ;
           const alongS = dxs * upH.x + dzs * upH.z;
           const distFromDis = Math.hypot(pts[spliceIdx].x - disPt.x, pts[spliceIdx].z - disPt.z);
-          if (alongS < -1.75 && distFromDis > 0.9) break;
+          if (alongS < disAlong - 0.75 && distFromDis > 1.35) break;
           spliceIdx++;
         }
         const rSplice = (pts[spliceIdx].x - pylonTopX) * rightH.x + (pts[spliceIdx].z - pylonTopZ) * rightH.z;
-        if (Math.abs(rSplice) < 0.45) {
+        if (Math.abs(rSplice) < 0.65) {
           const wp = new THREE.Vector3(
-            pylonTopX + upH.x * -2.05 + rightH.x * 0.62,
+            pylonTopX + upH.x * (disAlong - 0.55) + rightH.x * 0.68,
             0,
-            pylonTopZ + upH.z * -2.05 + rightH.z * 0.62
+            pylonTopZ + upH.z * (disAlong - 0.55) + rightH.z * 0.68
           );
           wp.y = sampleTerrainY(wp.x, wp.z);
           pts = [disPt, wp, ...pts.slice(spliceIdx)];
           leftWidths = [0.24, 0.24, ...leftWidths.slice(spliceIdx)];
           rightWidths = [0.24, 0.24, ...rightWidths.slice(spliceIdx)];
-        } else if (rSplice < -0.45) {
+        } else if (rSplice > 0.65) {
           const wp = new THREE.Vector3(
-            pylonTopX + upH.x * -1.58 + rightH.x * -0.72,
+            pylonTopX + upH.x * (disAlong - 0.25) + rightH.x * 1.30,
             0,
-            pylonTopZ + upH.z * -1.58 + rightH.z * -0.72
+            pylonTopZ + upH.z * (disAlong - 0.25) + rightH.z * 1.30
           );
           wp.y = sampleTerrainY(wp.x, wp.z);
           pts = [disPt, wp, ...pts.slice(spliceIdx)];
           leftWidths = [0.24, 0.24, ...leftWidths.slice(spliceIdx)];
           rightWidths = [0.24, 0.24, ...rightWidths.slice(spliceIdx)];
         } else {
-          pts = [disPt, ...pts.slice(spliceIdx)];
-          leftWidths = [0.24, ...leftWidths.slice(spliceIdx)];
-          rightWidths = [0.24, ...rightWidths.slice(spliceIdx)];
+          const wp = new THREE.Vector3(
+            pylonTopX + upH.x * (disAlong - 0.35) + rightH.x * -0.72,
+            0,
+            pylonTopZ + upH.z * (disAlong - 0.35) + rightH.z * -0.72
+          );
+          wp.y = sampleTerrainY(wp.x, wp.z);
+          pts = [disPt, wp, ...pts.slice(spliceIdx)];
+          leftWidths = [0.24, 0.24, ...leftWidths.slice(spliceIdx)];
+          rightWidths = [0.24, 0.24, ...rightWidths.slice(spliceIdx)];
         }
       } else if (r.from_lift === 6 && along2 > 0.0 && right2 < -0.5) {
         const wp = new THREE.Vector3(
@@ -539,6 +599,40 @@ export function buildSkiersSimulation(
         pts[pts.length - 4 + wi] = wp;
         leftWidths[leftWidths.length - 4 + wi] = 0.24;
         rightWidths[rightWidths.length - 4 + wi] = 0.24;
+      }
+    }
+
+    if (lowWestLift && r.to_lift === 3 && pts.length >= 7) {
+      // Trim the last 3 points that dipped past hut 1466215053 and end smoothly at Row 0 along the downhill path
+      pts = pts.slice(0, pts.length - 3);
+      leftWidths = leftWidths.slice(0, leftWidths.length - 3);
+      rightWidths = rightWidths.slice(0, rightWidths.length - 3);
+      const row0Pt = new THREE.Vector3()
+        .copy(lowWestBotPt)
+        .addScaledVector(lowWestBotUp, lowWestLift.boardOffsetU + 0.33)
+        .addScaledVector(lowWestBotRight, 0.44);
+      row0Pt.y = sampleTerrainY(row0Pt.x, row0Pt.z);
+      pts[pts.length - 1] = row0Pt;
+      for (let k = Math.max(0, pts.length - 3); k < pts.length; k++) {
+        leftWidths[k] = 0.22;
+        rightWidths[k] = 0.22;
+      }
+    }
+
+    if (lowWestLift && lowWestTopUp && r.from_lift !== 3) {
+      // Keep passing downhill routes clear of the moved Low West upper wooden ramp
+      for (let k = 0; k < pts.length; k++) {
+        const dxR = pts[k].x - lowWestTopX;
+        const dzR = pts[k].z - lowWestTopZ;
+        const alongR = dxR * lowWestTopUp.x + dzR * lowWestTopUp.z;
+        if (alongR < -4.80 || alongR > -3.45) continue;
+        const rightR = dxR * lowWestTopRight.x + dzR * lowWestTopRight.z;
+        if (rightR >= -0.15 && rightR <= 0.90) {
+          const nx = lowWestTopX + lowWestTopUp.x * alongR + lowWestTopRight.x * 0.92;
+          const nz = lowWestTopZ + lowWestTopUp.z * alongR + lowWestTopRight.z * 0.92;
+          pts[k] = new THREE.Vector3(nx, sampleTerrainY(nx, nz), nz);
+          rightWidths[k] = Math.min(rightWidths[k], 0.18);
+        }
       }
     }
 
@@ -623,42 +717,77 @@ export function buildSkiersSimulation(
     roughness: 0.40,
     metalness: 0.14,
   });
+  const effGhostMat = ghostMat || bodyMat;
 
-  // 0.5x balanced crowd: 288 desktop (144 mobile) across ~50% standard skiers, ~25% aero skiers, ~25% snowboarders
+  // 0.5x balanced crowd: 288 desktop (144 mobile), with Far West (L4) isolated & reduced 2x
   const N_PEOPLE = isMobile ? 144 : 288;
+  const nGhostPeople = isMobile ? 3 : 6;
+  const N_NORMAL = N_PEOPLE - nGhostPeople;
   const nL0Seed = isMobile ? 9 : 18;
   const nMidRouteSeed = isMobile ? 4 : 6;
   const nMidQueueSeed = 3;
-  const stdIndices = [];
-  const aeroIndices = [];
-  const snbIndices = [];
+  const ghostRolePattern = isMobile ? ['std', 'snb', 'aero'] : ['std', 'snb', 'aero', 'std', 'snb', 'std'];
+  const personRoles = new Array(N_PEOPLE);
+  const personIsGhost = new Uint8Array(N_PEOPLE);
+
+  let stdCount = 0;
+  let aeroCount = 0;
+  let snbCount = 0;
+  let ghostStdCount = 0;
+  let ghostAeroCount = 0;
+  let ghostSnbCount = 0;
 
   for (let i = 0; i < N_PEOPLE; i++) {
-    const mod = i % 12;
-    const isL0Boarder = i < nL0Seed && (mod === 3 || mod === 11);
-    const isMainBoarder = i >= nL0Seed + nMidRouteSeed + nMidQueueSeed && (mod === 3 || mod === 7 || mod === 11);
-    if (isL0Boarder || isMainBoarder) {
-      snbIndices.push(i);
-    } else if (mod === 2 || mod === 5 || mod === 9) {
-      aeroIndices.push(i);
+    const isGhost = i >= N_NORMAL;
+    personIsGhost[i] = isGhost ? 1 : 0;
+    let role;
+    if (isGhost) {
+      role = ghostRolePattern[i - N_NORMAL];
+      if (role === 'snb') ghostSnbCount++;
+      else if (role === 'aero') ghostAeroCount++;
+      else ghostStdCount++;
     } else {
-      stdIndices.push(i);
+      const mod = i % 12;
+      const isL0Boarder = i < nL0Seed && (mod === 3 || mod === 11);
+      const isMainBoarder = i >= nL0Seed + nMidRouteSeed + nMidQueueSeed && (mod === 3 || mod === 7 || mod === 11);
+      role = isL0Boarder || isMainBoarder ? 'snb' : mod === 2 || mod === 5 || mod === 9 ? 'aero' : 'std';
+      if (role === 'snb') snbCount++;
+      else if (role === 'aero') aeroCount++;
+      else stdCount++;
     }
+    personRoles[i] = role;
   }
-  const nSkiers = stdIndices.length + aeroIndices.length;
-  const nBoarders = snbIndices.length;
+  const nSkiers = stdCount + aeroCount;
+  const nBoarders = snbCount;
+  const nGhostSkiers = ghostStdCount + ghostAeroCount;
+  const nGhostBoarders = ghostSnbCount;
 
   const skisInst = new THREE.InstancedMesh(geos.skisGeo, gearMat, nSkiers);
   const boardInst = new THREE.InstancedMesh(geos.boardGeo, gearMat, nBoarders);
   skisInst.castShadow = false;
   boardInst.castShadow = false;
 
-  const stdBodyInst = new THREE.InstancedMesh(geos.stdBodyGeo, bodyMat, stdIndices.length);
-  const aeroBodyInst = new THREE.InstancedMesh(geos.aeroBodyGeo, bodyMat, aeroIndices.length);
-  const snbBodyInst = new THREE.InstancedMesh(geos.snbBodyGeo, bodyMat, snbIndices.length);
+  const stdBodyInst = new THREE.InstancedMesh(geos.stdBodyGeo, bodyMat, stdCount);
+  const aeroBodyInst = new THREE.InstancedMesh(geos.aeroBodyGeo, bodyMat, aeroCount);
+  const snbBodyInst = new THREE.InstancedMesh(geos.snbBodyGeo, bodyMat, snbCount);
 
   for (const inst of [stdBodyInst, aeroBodyInst, snbBodyInst]) {
     inst.castShadow = true;
+  }
+
+  const ghostSkisInst = new THREE.InstancedMesh(geos.skisGeo, effGhostMat, Math.max(1, nGhostSkiers));
+  ghostSkisInst.count = nGhostSkiers;
+  const ghostBoardInst = new THREE.InstancedMesh(geos.boardGeo, effGhostMat, Math.max(1, nGhostBoarders));
+  ghostBoardInst.count = nGhostBoarders;
+  const ghostStdBodyInst = new THREE.InstancedMesh(geos.stdBodyGeo, effGhostMat, Math.max(1, ghostStdCount));
+  ghostStdBodyInst.count = ghostStdCount;
+  const ghostAeroBodyInst = new THREE.InstancedMesh(geos.aeroBodyGeo, effGhostMat, Math.max(1, ghostAeroCount));
+  ghostAeroBodyInst.count = ghostAeroCount;
+  const ghostSnbBodyInst = new THREE.InstancedMesh(geos.snbBodyGeo, effGhostMat, Math.max(1, ghostSnbCount));
+  ghostSnbBodyInst.count = ghostSnbCount;
+  for (const inst of [ghostSkisInst, ghostBoardInst, ghostStdBodyInst, ghostAeroBodyInst, ghostSnbBodyInst]) {
+    inst.castShadow = false;
+    inst.receiveShadow = false;
   }
 
   // Summer chairlift passengers (~20% of Chairlift 0 seats, seated with no skis or snowboards)
@@ -724,7 +853,19 @@ export function buildSkiersSimulation(
   if (summerBodyInst.instanceColor) summerBodyInst.instanceColor.needsUpdate = true;
 
   const group = new THREE.Group();
-  group.add(skisInst, boardInst, stdBodyInst, aeroBodyInst, snbBodyInst, summerBodyInst);
+  group.add(
+    skisInst,
+    boardInst,
+    stdBodyInst,
+    aeroBodyInst,
+    snbBodyInst,
+    ghostSkisInst,
+    ghostBoardInst,
+    ghostStdBodyInst,
+    ghostAeroBodyInst,
+    ghostSnbBodyInst,
+    summerBodyInst
+  );
 
   const jacketPalette = [
     new THREE.Color('#e21d24'),
@@ -751,12 +892,12 @@ export function buildSkiersSimulation(
     new THREE.Color('#00acc1'),
   ];
 
-  const stdHelmetBuf = new Float32Array(stdIndices.length * 3);
-  const aeroHelmetBuf = new Float32Array(aeroIndices.length * 3);
-  const snbHelmetBuf = new Float32Array(snbIndices.length * 3);
-  const stdSitBuf = new Float32Array(stdIndices.length);
-  const aeroSitBuf = new Float32Array(aeroIndices.length);
-  const snbSitBuf = new Float32Array(snbIndices.length);
+  const stdHelmetBuf = new Float32Array(stdCount * 3);
+  const aeroHelmetBuf = new Float32Array(aeroCount * 3);
+  const snbHelmetBuf = new Float32Array(snbCount * 3);
+  const stdSitBuf = new Float32Array(stdCount);
+  const aeroSitBuf = new Float32Array(aeroCount);
+  const snbSitBuf = new Float32Array(snbCount);
   const stdSitAttr = new THREE.InstancedBufferAttribute(stdSitBuf, 1);
   const aeroSitAttr = new THREE.InstancedBufferAttribute(aeroSitBuf, 1);
   const snbSitAttr = new THREE.InstancedBufferAttribute(snbSitBuf, 1);
@@ -792,8 +933,13 @@ export function buildSkiersSimulation(
     }
 
     if (batch.riders.length === 0 && q.length > 0) {
-      const slot0 = Math.random() < 0.5 ? -TBAR_SLOT_OFFSET : TBAR_SLOT_OFFSET;
       const isSolo = Math.floor(Math.random() * TBAR_SOLO_DENOM) === 0;
+      const slot0 =
+        ls.id === 3 && !isSolo
+          ? -TBAR_SLOT_OFFSET
+          : Math.random() < 0.5
+          ? -TBAR_SLOT_OFFSET
+          : TBAR_SLOT_OFFSET;
       batch.riders.push(q[0]);
       batch.slots.push(slot0);
       batch.soloLocked = isSolo;
@@ -808,15 +954,26 @@ export function buildSkiersSimulation(
   }
 
   const bodySlotToId = {
-    std: new Int32Array(stdIndices.length),
-    aero: new Int32Array(aeroIndices.length),
-    snb: new Int32Array(snbIndices.length),
+    std: new Int32Array(stdCount),
+    aero: new Int32Array(aeroCount),
+    snb: new Int32Array(snbCount),
   };
   const skiSlotToId = new Int32Array(nSkiers);
   const boardSlotToId = new Int32Array(nBoarders);
+  const ghostBodySlotToId = {
+    std: new Int32Array(ghostStdCount),
+    aero: new Int32Array(ghostAeroCount),
+    snb: new Int32Array(ghostSnbCount),
+  };
+  const ghostSkiSlotToId = new Int32Array(nGhostSkiers);
+  const ghostBoardSlotToId = new Int32Array(nGhostBoarders);
 
-  const pickRoute = (liftId, isSnowboarder = false) => {
-    const opts = routesByLift.get(liftId) || [];
+  const pickRoute = (liftId, isSnowboarder = false, isGhost = false) => {
+    if (isGhost || liftId === 4) {
+      const l4Opts = routesByLift.get(4) || [];
+      if (l4Opts.length > 0) return l4Opts[Math.floor(Math.random() * l4Opts.length)];
+    }
+    const opts = (routesByLift.get(liftId) || []).filter((r) => r.to_lift !== 4);
     if (opts.length === 0) return routesByLift.get(5)[0];
     if (isSnowboarder) {
       const snbOpts = opts.filter((r) => !r.to_mid_station && r.to_lift !== 7);
@@ -835,22 +992,18 @@ export function buildSkiersSimulation(
   let snbSlot = 0;
   let skiGearSlot = 0;
   let boardGearSlot = 0;
+  let ghostStdSlot = 0;
+  let ghostAeroSlot = 0;
+  let ghostSnbSlot = 0;
+  let ghostSkiGearSlot = 0;
+  let ghostBoardGearSlot = 0;
 
-  // Round-robin even carrier pool across T-bars (L4 scaled down to ~0.3x)
+  // Round-robin even carrier pool across non-ghost T-bars (Far West L4 is isolated)
   const tbarInitialCarriers = [];
-  const perTbarCars = [1, 2, 3, 4, 5, 6].map((lid) => {
+  const perTbarCars = [1, 2, 3, 5, 6].map((lid) => {
     const ls = liftSimData[lid];
     if (!ls) return [];
-    const up = ls.carriers.filter((c) => c.side === 'up' && c.baseU >= ls.boardU + 0.015);
-    if (lid === 4) {
-      const l4CarCount = isMobile ? 1 : 2;
-      const picked = [];
-      for (let j = 0; j < l4CarCount && up.length > 0; j++) {
-        const idx = Math.min(up.length - 1, Math.floor(((j + 0.5) * up.length) / l4CarCount));
-        picked.push({ lid, car: up[idx] });
-      }
-      return picked;
-    }
+    const up = ls.carriers.filter((c) => c.side === 'up' && c.baseU >= ls.boardU + 0.015 && c.baseU < ls.disembarkU - 0.015);
     const step = Math.max(2, Math.floor(up.length / (isMobile ? 7 : 14)));
     return up.filter((_, idx) => idx % step === 0).map((car) => ({ lid, car }));
   });
@@ -875,20 +1028,17 @@ export function buildSkiersSimulation(
     person.driftPhase = Math.random() * Math.PI * 2;
   }
 
-  const l4SlopeTarget = isMobile ? 3 : 6;
-  const l4QueueTarget = isMobile ? 1 : 2;
-  let l4SlopeCount = 0;
-  let l4QueueCount = 0;
-  let nonL4SlopeCursor = 0;
-  let nonL4QueueCursor = 0;
+  const l4Lift = liftSimData[4];
+  const l4UpCarriers = l4Lift
+    ? l4Lift.carriers.filter((c) => c.side === 'up' && c.baseU >= l4Lift.boardU + 0.015)
+    : [];
+  const l4SeedCarrier = l4UpCarriers.length > 0 ? l4UpCarriers[Math.floor(l4UpCarriers.length * 0.5)] : null;
 
   for (let i = 0; i < N_PEOPLE; i++) {
-    const mod = i % 12;
-    const isSnowboarder =
-      (i < nL0Seed && (mod === 3 || mod === 11)) ||
-      (i >= nL0Seed + nMidRouteSeed + nMidQueueSeed && (mod === 3 || mod === 7 || mod === 11));
-    const isAero = !isSnowboarder && (mod === 2 || mod === 5 || mod === 9);
-    const role = isSnowboarder ? 'snb' : isAero ? 'aero' : 'std';
+    const isGhost = personIsGhost[i] === 1;
+    const role = personRoles[i];
+    const isSnowboarder = role === 'snb';
+    const isAero = role === 'aero';
 
     const swivelTrait = isSnowboarder
       ? 0.45 + Math.random() * 0.48
@@ -901,7 +1051,24 @@ export function buildSkiersSimulation(
 
     let modelSlot = 0;
     let gearSlot = 0;
-    if (role === 'snb') {
+    if (isGhost) {
+      if (role === 'snb') {
+        modelSlot = ghostSnbSlot++;
+        gearSlot = ghostBoardGearSlot++;
+        ghostBodySlotToId.snb[modelSlot] = i;
+        ghostBoardSlotToId[gearSlot] = i;
+      } else {
+        gearSlot = ghostSkiGearSlot++;
+        ghostSkiSlotToId[gearSlot] = i;
+        if (role === 'aero') {
+          modelSlot = ghostAeroSlot++;
+          ghostBodySlotToId.aero[modelSlot] = i;
+        } else {
+          modelSlot = ghostStdSlot++;
+          ghostBodySlotToId.std[modelSlot] = i;
+        }
+      }
+    } else if (role === 'snb') {
       modelSlot = snbSlot++;
       gearSlot = boardGearSlot++;
       bodySlotToId.snb[modelSlot] = i;
@@ -986,6 +1153,7 @@ export function buildSkiersSimulation(
       role,
       isAero,
       isSnowboarder,
+      isGhost,
       swivelTrait,
       modelSlot,
       gearSlot,
@@ -1059,9 +1227,33 @@ export function buildSkiersSimulation(
 
     const nLiftEnds = nL0Seed + nMidRouteSeed + nMidQueueSeed;
     const nTbarSeedEnd = nLiftEnds + Math.min(tbarInitialCarriers.length, isMobile ? 42 : 84);
-    const nSlopeEnd = N_PEOPLE - (isMobile ? 16 : 36);
+    const nSlopeEnd = N_NORMAL - (isMobile ? 15 : 34);
 
-    if (i < nL0Seed) {
+    if (isGhost) {
+      // Isolated Far West (L4) ghost ecosystem (2x reduced: 6 desktop / 3 mobile)
+      const gIdx = i - N_NORMAL;
+      const rideCount = isMobile ? 1 : 2;
+      const slopeCount = isMobile ? 2 : 3;
+      if (gIdx < rideCount && l4SeedCarrier) {
+        person.state = 'RIDING';
+        person.liftId = 4;
+        person.carrier = l4SeedCarrier;
+        person.slotOffset = gIdx === 0 ? -TBAR_SLOT_OFFSET : TBAR_SLOT_OFFSET;
+        l4SeedCarrier.riders.push(person);
+      } else if (gIdx < rideCount + slopeCount) {
+        const sIdx = gIdx - rideCount;
+        const rt = pickRoute(4, isSnowboarder, true);
+        person.state = 'SKIING';
+        person.liftId = 4;
+        person.route = rt;
+        person.dist = ((sIdx + 0.5) / slopeCount) * rt.totalLen * 0.88;
+      } else {
+        person.state = 'QUEUE';
+        person.liftId = 4;
+        person.queueSnap = true;
+        liftQueues[4].push(person);
+      }
+    } else if (i < nL0Seed) {
       // Evenly spaced skiers on Chairlift L0 (Динамо-Тростян)
       const l0 = liftSimData[0];
       const upCars = l0.carriers.filter((c) => c.side === 'up');
@@ -1084,7 +1276,7 @@ export function buildSkiersSimulation(
       person.queueSnap = true;
       midQueues[0].push(person);
     } else if (i < nTbarSeedEnd) {
-      // Pre-populate all 6 T-bars (L1..L6) with 90% complementary pairs & 10% solo riders
+      // Pre-populate non-ghost T-bars (L1, L2, L3, L5, L6) with 90% complementary pairs & 10% solo riders
       const slot = tbarInitialCarriers[tbarSeedCursor];
       const randSlot = Math.random() < 0.5 ? -TBAR_SLOT_OFFSET : TBAR_SLOT_OFFSET;
       if (slot.car.riders.length === 0) {
@@ -1101,40 +1293,17 @@ export function buildSkiersSimulation(
       person.liftId = slot.lid;
       person.carrier = slot.car;
     } else if (i < nSlopeEnd) {
-      // Spread evenly across slopes & lifts (L4 Far West scaled down to 0.3x and evenly spaced)
-      const tbarPool = [1, 2, 3, 4, 5, 6];
-      const allPool = [0, 1, 2, 3, 4, 5, 6];
-      let srcLift = isSnowboarder ? tbarPool[i % tbarPool.length] : allPool[i % allPool.length];
-      let l4Idx = -1;
-      if (srcLift === 4) {
-        if (l4SlopeCount < l4SlopeTarget) {
-          l4Idx = l4SlopeCount++;
-        } else {
-          const nonL4Tbar = [1, 2, 3, 5, 6];
-          const nonL4All = [0, 1, 2, 3, 5, 6];
-          srcLift = isSnowboarder
-            ? nonL4Tbar[nonL4SlopeCursor++ % nonL4Tbar.length]
-            : nonL4All[nonL4SlopeCursor++ % nonL4All.length];
-        }
-      }
+      // Spread evenly across non-ghost slopes & lifts
+      const tbarPool = [1, 2, 3, 5, 6];
+      const allPool = [0, 1, 2, 3, 5, 6];
+      const srcLift = isSnowboarder ? tbarPool[i % tbarPool.length] : allPool[i % allPool.length];
       const rt = pickRoute(srcLift, isSnowboarder);
       person.state = 'SKIING';
       person.route = rt;
-      person.dist =
-        l4Idx >= 0
-          ? ((l4Idx + 0.5) / l4SlopeTarget) * rt.totalLen * 0.90
-          : ((i * 0.6180339887) % 1.0) * rt.totalLen * 0.88;
+      person.dist = ((i * 0.6180339887) % 1.0) * rt.totalLen * 0.88;
     } else {
-      // Balanced queues across L1..L6 (L4 capped at ~0.3x)
-      let targetLift = [1, 2, 3, 4, 5, 6][i % 6];
-      if (targetLift === 4) {
-        if (l4QueueCount < l4QueueTarget) {
-          l4QueueCount++;
-        } else {
-          const nonL4Q = [1, 2, 3, 5, 6];
-          targetLift = nonL4Q[nonL4QueueCursor++ % nonL4Q.length];
-        }
-      }
+      // Balanced queues across non-ghost T-bars (L1, L2, L3, L5, L6)
+      const targetLift = [1, 2, 3, 5, 6][i % 5];
       person.state = 'QUEUE';
       person.liftId = targetLift;
       person.queueSnap = true;
@@ -1267,6 +1436,51 @@ export function buildSkiersSimulation(
     return out;
   }
 
+  const hutColliders = (landmarksData?.huts || []).map((h) => {
+    const yaw = h.yaw || 0;
+    const cos = Math.cos(yaw);
+    const sin = Math.sin(yaw);
+    const halfL = h.length_u * 0.5 + 0.24;
+    const halfW = h.width_u * 0.5 + 0.24;
+    const boundR = Math.hypot(halfL, halfW);
+    return {
+      x: h.pos[0],
+      z: h.pos[2],
+      cos,
+      sin,
+      halfL,
+      halfW,
+      minX: h.pos[0] - boundR,
+      maxX: h.pos[0] + boundR,
+      minZ: h.pos[2] - boundR,
+      maxZ: h.pos[2] + boundR,
+    };
+  });
+
+  function pushOutOfHuts(pos) {
+    for (let i = 0; i < hutColliders.length; i++) {
+      const hc = hutColliders[i];
+      if (pos.x < hc.minX || pos.x > hc.maxX || pos.z < hc.minZ || pos.z > hc.maxZ) continue;
+      const dx = pos.x - hc.x;
+      const dz = pos.z - hc.z;
+      const lx = dx * hc.cos - dz * hc.sin;
+      const lz = dx * hc.sin + dz * hc.cos;
+      const penX = hc.halfL - Math.abs(lx);
+      const penZ = hc.halfW - Math.abs(lz);
+      if (penX > 0 && penZ > 0) {
+        let newLx = lx;
+        let newLz = lz;
+        if (penX < penZ) {
+          newLx = lx >= 0 ? hc.halfL : -hc.halfL;
+        } else {
+          newLz = lz >= 0 ? hc.halfW : -hc.halfW;
+        }
+        pos.x = hc.x + newLx * hc.cos + newLz * hc.sin;
+        pos.z = hc.z - newLx * hc.sin + newLz * hc.cos;
+      }
+    }
+  }
+
   function discourageTbarCorridor(baseX, baseZ, rightX, rightZ, latTarget, maxLeft, maxRight) {
     const tx = baseX + rightX * latTarget;
     const tz = baseZ + rightZ * latTarget;
@@ -1380,7 +1594,7 @@ export function buildSkiersSimulation(
   }
 
   function emitTrailIfMoved(sk, baseWidth, alpha, nowSec, tangentYaw = null) {
-    if (!trailsController) return;
+    if (!trailsController || sk.isGhost) return;
     if (!sk.hasLastTrail) {
       sk.lastTrailPos.copy(sk.pos);
       sk.lastTrailWidth = baseWidth;
@@ -1451,7 +1665,7 @@ export function buildSkiersSimulation(
   const sprayMaxDist2 = sprayMaxDist * sprayMaxDist;
 
   function emitSnowSpray(sk, dt, elapsedSec, camPos, speedAbs, crossSlopeAmt, extraBrake = 0, downhillDrop = 0.25) {
-    if (!sprayController || !camPos) return;
+    if (!sprayController || !camPos || sk.isGhost) return;
     const dxC = sk.pos.x - camPos.x;
     const dyC = sk.pos.y - camPos.y;
     const dzC = sk.pos.z - camPos.z;
@@ -1563,6 +1777,11 @@ export function buildSkiersSimulation(
     stdBodyInst.visible = !isSummer;
     aeroBodyInst.visible = !isSummer;
     snbBodyInst.visible = !isSummer;
+    ghostSkisInst.visible = !isSummer;
+    ghostBoardInst.visible = !isSummer;
+    ghostStdBodyInst.visible = !isSummer;
+    ghostAeroBodyInst.visible = !isSummer;
+    ghostSnbBodyInst.visible = !isSummer;
     summerBodyInst.visible = isSummer;
 
     if (isSummer && chairLift) {
@@ -1588,25 +1807,64 @@ export function buildSkiersSimulation(
     let stdDirty = false;
     let aeroDirty = false;
     let snbDirty = false;
+    let ghostSkisDirty = false;
+    let ghostBoardsDirty = false;
+    let ghostStdDirty = false;
+    let ghostAeroDirty = false;
+    let ghostSnbDirty = false;
 
-    const hideSkierVisuals = (sk) => {
+    const writeGearMatrix = (sk, mat) => {
+      if (sk.isGhost) {
+        if (sk.isSnowboarder) {
+          ghostBoardInst.setMatrixAt(sk.gearSlot, mat);
+          ghostBoardsDirty = true;
+        } else {
+          ghostSkisInst.setMatrixAt(sk.gearSlot, mat);
+          ghostSkisDirty = true;
+        }
+        return;
+      }
       if (sk.isSnowboarder) {
-        boardInst.setMatrixAt(sk.gearSlot, HIDDEN_MATRIX);
+        boardInst.setMatrixAt(sk.gearSlot, mat);
         boardsDirty = true;
       } else {
-        skisInst.setMatrixAt(sk.gearSlot, HIDDEN_MATRIX);
+        skisInst.setMatrixAt(sk.gearSlot, mat);
         skisDirty = true;
       }
+    };
+
+    const writeBodyMatrix = (sk, mat, isSitVal) => {
+      if (sk.isGhost) {
+        if (sk.role === 'snb') {
+          ghostSnbBodyInst.setMatrixAt(sk.modelSlot, mat);
+          ghostSnbDirty = true;
+        } else if (sk.role === 'aero') {
+          ghostAeroBodyInst.setMatrixAt(sk.modelSlot, mat);
+          ghostAeroDirty = true;
+        } else {
+          ghostStdBodyInst.setMatrixAt(sk.modelSlot, mat);
+          ghostStdDirty = true;
+        }
+        return;
+      }
       if (sk.role === 'snb') {
-        snbBodyInst.setMatrixAt(sk.modelSlot, HIDDEN_MATRIX);
+        snbBodyInst.setMatrixAt(sk.modelSlot, mat);
+        snbSitBuf[sk.modelSlot] = isSitVal;
         snbDirty = true;
       } else if (sk.role === 'aero') {
-        aeroBodyInst.setMatrixAt(sk.modelSlot, HIDDEN_MATRIX);
+        aeroBodyInst.setMatrixAt(sk.modelSlot, mat);
+        aeroSitBuf[sk.modelSlot] = isSitVal;
         aeroDirty = true;
       } else {
-        stdBodyInst.setMatrixAt(sk.modelSlot, HIDDEN_MATRIX);
+        stdBodyInst.setMatrixAt(sk.modelSlot, mat);
+        stdSitBuf[sk.modelSlot] = isSitVal;
         stdDirty = true;
       }
+    };
+
+    const hideSkierVisuals = (sk) => {
+      writeGearMatrix(sk, HIDDEN_MATRIX);
+      writeBodyMatrix(sk, HIDDEN_MATRIX, 0);
     };
 
     for (const ls of liftSimData) {
@@ -1642,13 +1900,18 @@ export function buildSkiersSimulation(
               const r0 = ls.tbarBatch.riders[0];
               getTbarGatePosInto(ls, ls.tbarBatch.slots[0], sWaitPos);
               const dist0 = Math.hypot(r0.pos.x - sWaitPos.x, r0.pos.z - sWaitPos.z);
-              if (r0.queueSnap || dist0 < 0.40) {
+              const r0Ready = r0.queueSnap || dist0 < 0.42;
+              if (r0Ready) {
                 let count = 1;
                 if (ls.tbarBatch.riders.length === 2 && q.length >= 2) {
                   const r1 = ls.tbarBatch.riders[1];
                   getTbarGatePosInto(ls, ls.tbarBatch.slots[1], sWaitPos);
                   const dist1 = Math.hypot(r1.pos.x - sWaitPos.x, r1.pos.z - sWaitPos.z);
-                  if (r1.queueSnap || dist1 < 0.60) {
+                  const r1Ready = r1.queueSnap || dist1 < 0.65;
+                  if (!r1Ready && u < ls.boardU + boardWin * 0.78) {
+                    continue;
+                  }
+                  if (r1Ready) {
                     count = 2;
                   }
                 }
@@ -1709,13 +1972,13 @@ export function buildSkiersSimulation(
         sRight.set(-sUpDir.z, 0, sUpDir.x).normalize();
 
         let targetYaw = Math.atan2(sUpDir.x, sUpDir.z);
+        const batchIdx = ls.isChair ? -1 : ls.tbarBatch.riders.indexOf(sk);
         if (ls.isChair) {
           sWaitPos
             .copy(botPt)
             .addScaledVector(sUpDir, -0.35 - qIdx * 0.22)
             .addScaledVector(sRight, qIdx % 2 === 0 ? -0.07 : 0.07);
         } else {
-          const batchIdx = ls.tbarBatch.riders.indexOf(sk);
           if (batchIdx >= 0) {
             // Active boarding gate: next 1 or 2 people straddling upCable (botPt) in complementary slots
             sWaitPos
@@ -1723,23 +1986,38 @@ export function buildSkiersSimulation(
               .addScaledVector(sUpDir, ls.boardOffsetU)
               .addScaledVector(sRight, ls.tbarBatch.slots[batchIdx]);
           } else {
-            // 2-wide waiting queue behind a clear distance gap; North (id === 5) forms from opposite (-sRight) side beyond downCable
+            // 2-wide waiting queue behind a clear distance gap; Low West lines uphill along arrival trajectory
             const qi = Math.max(0, qIdx - ls.tbarBatch.riders.length);
-            const isNorth = ls.id === 5;
-            const approachSign = isNorth ? -1 : 1;
-            const gapOffset = isNorth ? 0.68 : 0.52;
-            const row = Math.floor(qi / 2);
-            const col = qi % 2;
-            const sRightOff = approachSign * (gapOffset + row * 0.24);
-            const sUpOff = ls.boardOffsetU + (col === 0 ? 0.09 : -0.09) - row * 0.025;
-            sWaitPos
-              .copy(botPt)
-              .addScaledVector(sUpDir, sUpOff)
-              .addScaledVector(sRight, sRightOff);
-            targetYaw = Math.atan2(
-              sUpDir.x * 0.88 - approachSign * sRight.x * 0.48,
-              sUpDir.z * 0.88 - approachSign * sRight.z * 0.48
-            );
+            if (ls.id === 3) {
+              const row = Math.floor(qi / 2);
+              const col = qi % 2;
+              const sUpOff = ls.boardOffsetU + 0.33 + row * 0.30;
+              const sRightOff = 0.44 + row * 0.055 + (col === 0 ? -0.10 : 0.10);
+              sWaitPos
+                .copy(botPt)
+                .addScaledVector(sUpDir, sUpOff)
+                .addScaledVector(sRight, sRightOff);
+              targetYaw =
+                row === 0
+                  ? Math.atan2(-sUpDir.x * 0.62 - sRight.x * 0.78, -sUpDir.z * 0.62 - sRight.z * 0.78)
+                  : Math.atan2(-sUpDir.x * 0.96 - sRight.x * 0.28, -sUpDir.z * 0.96 - sRight.z * 0.28);
+            } else {
+              const isNorth = ls.id === 5;
+              const approachSign = isNorth ? -1 : 1;
+              const gapOffset = isNorth ? 0.68 : 0.52;
+              const row = Math.floor(qi / 2);
+              const col = qi % 2;
+              const sRightOff = approachSign * (gapOffset + row * 0.24);
+              const sUpOff = ls.boardOffsetU + (col === 0 ? 0.09 : -0.09) - row * 0.025;
+              sWaitPos
+                .copy(botPt)
+                .addScaledVector(sUpDir, sUpOff)
+                .addScaledVector(sRight, sRightOff);
+              targetYaw = Math.atan2(
+                sUpDir.x * 0.88 - approachSign * sRight.x * 0.48,
+                sUpDir.z * 0.88 - approachSign * sRight.z * 0.48
+              );
+            }
           }
         }
 
@@ -1755,9 +2033,11 @@ export function buildSkiersSimulation(
           sk.pos.lerp(sWaitPos, stepAlpha);
           sk.yaw = lerpAngle(sk.yaw, targetYaw, stepAlpha);
         } else {
-          const step = Math.min(distQ, dt * 1.15);
+          const walkSpeed = batchIdx >= 0 ? 1.45 : 1.15;
+          const step = Math.min(distQ, dt * walkSpeed);
           sk.pos.x += (dxQ / distQ) * step;
           sk.pos.z += (dzQ / distQ) * step;
+          pushOutOfHuts(sk.pos);
           sk.yaw = lerpAngle(sk.yaw, targetYaw, Math.min(1, dt * 7.5));
         }
         sk.bodyYaw = sk.yaw;
@@ -1844,7 +2124,7 @@ export function buildSkiersSimulation(
           car.riders = car.riders.filter((r) => r !== sk);
           sk.carrier = null;
           sk.state = 'SKIING';
-          sk.route = pickRoute(ls.id, sk.isSnowboarder);
+          sk.route = pickRoute(sk.isGhost ? 4 : ls.id, sk.isSnowboarder, sk.isGhost);
           sk.dist = 0;
           sk.segIdx = 0;
           sk.slalomPhase = Math.random() * Math.PI * 2;
@@ -1864,11 +2144,15 @@ export function buildSkiersSimulation(
             sk.accelTimer = 1.0;
             sk.resumeBlend = 0.9;
           } else {
-            sk.posInitialized = false;
-            sk.accelStart = 0.15;
-            sk.accelDuration = 2.0;
-            sk.accelTimer = 2.0;
-            sk.resumeBlend = 0;
+            sk.pos.set(sCarPos.x, sampleTerrainY(sCarPos.x, sCarPos.z), sCarPos.z);
+            sk.moveYaw = Math.atan2(sCarDir.x, sCarDir.z);
+            sk.yaw = sk.moveYaw;
+            sk.bodyYaw = sk.moveYaw;
+            sk.posInitialized = true;
+            sk.accelStart = 0.25;
+            sk.accelDuration = 1.8;
+            sk.accelTimer = 1.8;
+            sk.resumeBlend = 0.85;
           }
           inVisual = forceVis || !culler || culler.isInVisualView(sk.pos, 1.2);
         } else {
@@ -2164,11 +2448,14 @@ export function buildSkiersSimulation(
         sk.curSpeed = THREE.MathUtils.clamp(sk.curSpeed + (gAccel + polePush - upBrake - glideDrag - edgeDrag) * dt, 0.20, 2.40);
 
         const yawSlow = Math.max(0.25, 1.0 - smoothstep(0.58, 1.48, absYawErr) * 0.75);
+        const l3WaitRows = rt.to_lift === 3 ? Math.floor(Math.max(0, liftQueues[3].length - 2) / 2) : 0;
         const stopDist = rt.to_mid_station
           ? Math.max(
               rt.totalLen - 4.2,
               rt.totalLen - (midQueues[rt.to_lift].length > 0 ? 0.35 + (midQueues[rt.to_lift].length - 1) * 0.32 : 0.0)
             )
+          : rt.to_lift === 3
+          ? Math.max(rt.totalLen - 4.0, rt.totalLen - l3WaitRows * 0.30)
           : rt.totalLen;
         const endSlow = 0.5 + 0.5 * smoothstep(0.0, 2.4, stopDist - sk.dist);
 
@@ -2207,6 +2494,7 @@ export function buildSkiersSimulation(
             sk.pos.z += grz * corr;
           }
         }
+        pushOutOfHuts(sk.pos);
 
         const lastIdx = rt.pts.length - 1;
         const lastPt = rt.pts[lastIdx];
@@ -2220,6 +2508,7 @@ export function buildSkiersSimulation(
         const pastEndPlane = (dxLast * endDx + dzLast * endDz) / endLen > -0.15;
         const nearRouteEnd =
           !rt.to_mid_station &&
+          rt.to_lift !== 3 &&
           sk.dist > stopDist - 1.6 &&
           (distToLast < 0.95 || (distToLast < 1.8 && pastEndPlane));
 
@@ -2227,6 +2516,14 @@ export function buildSkiersSimulation(
           sk.hasLastTrail = false;
           sk.hasLastGrade = false;
           sk.posInitialized = false;
+          if (sk.isGhost) {
+            sk.state = 'QUEUE';
+            sk.liftId = 4;
+            sk.queueSnap = false;
+            liftQueues[4].push(sk);
+            syncTbarBatch(liftSimData[4], liftQueues[4]);
+            continue;
+          }
           if (!sk.isSnowboarder && rt.to_mid_station && liftSimData[rt.to_lift]?.midStation) {
             sk.state = 'QUEUE_MID';
             sk.liftId = rt.to_lift;
@@ -2235,7 +2532,9 @@ export function buildSkiersSimulation(
             continue;
           }
           let nextLift = rt.to_lift;
-          if (sk.isSnowboarder && nextLift === 7) {
+          if (nextLift === 4) {
+            nextLift = [1, 2, 3, 5, 6][i % 5];
+          } else if (sk.isSnowboarder && nextLift === 7) {
             nextLift = [1, 5, 6][i % 3];
           } else if (sk.id < nL0Seed && !sk.isSnowboarder) {
             const l0 = liftSimData[0];
@@ -2357,13 +2656,7 @@ export function buildSkiersSimulation(
       euler.set(sk.skiPitch, isSitting ? gearYaw : sk.yaw, sk.terrainRoll + sk.roll * 0.25, 'YXZ');
       dummyQuat.setFromEuler(euler);
       dummyMat.compose(sk.pos, dummyQuat, dummyScale);
-      if (sk.isSnowboarder) {
-        boardInst.setMatrixAt(sk.gearSlot, dummyMat);
-        boardsDirty = true;
-      } else {
-        skisInst.setMatrixAt(sk.gearSlot, dummyMat);
-        skisDirty = true;
-      }
+      writeGearMatrix(sk, dummyMat);
 
       // 2) Body matrix: kept upright (pitch = 0), morphing to seated pose when on chairlift
       euler.set(0, sk.bodyYaw, sk.roll * 0.65, 'YXZ');
@@ -2374,19 +2667,7 @@ export function buildSkiersSimulation(
         sWaitPos.set(sk.pos.x, sk.pos.y + bodyYOff, sk.pos.z);
         dummyMat.compose(sWaitPos, dummyQuat, dummyScale);
       }
-      if (sk.role === 'snb') {
-        snbBodyInst.setMatrixAt(sk.modelSlot, dummyMat);
-        snbSitBuf[sk.modelSlot] = isSitting;
-        snbDirty = true;
-      } else if (sk.role === 'aero') {
-        aeroBodyInst.setMatrixAt(sk.modelSlot, dummyMat);
-        aeroSitBuf[sk.modelSlot] = isSitting;
-        aeroDirty = true;
-      } else {
-        stdBodyInst.setMatrixAt(sk.modelSlot, dummyMat);
-        stdSitBuf[sk.modelSlot] = isSitting;
-        stdDirty = true;
-      }
+      writeBodyMatrix(sk, dummyMat, isSitting);
     }
 
     if (skisDirty) skisInst.instanceMatrix.needsUpdate = true;
@@ -2403,14 +2684,43 @@ export function buildSkiersSimulation(
       snbBodyInst.instanceMatrix.needsUpdate = true;
       snbSitAttr.needsUpdate = true;
     }
+    if (ghostSkisDirty) ghostSkisInst.instanceMatrix.needsUpdate = true;
+    if (ghostBoardsDirty) ghostBoardInst.instanceMatrix.needsUpdate = true;
+    if (ghostStdDirty) ghostStdBodyInst.instanceMatrix.needsUpdate = true;
+    if (ghostAeroDirty) ghostAeroBodyInst.instanceMatrix.needsUpdate = true;
+    if (ghostSnbDirty) ghostSnbBodyInst.instanceMatrix.needsUpdate = true;
   }
 
   const worldBounds = new THREE.Sphere(new THREE.Vector3(0, 35, 0), 320);
-  for (const inst of [skisInst, boardInst, stdBodyInst, aeroBodyInst, snbBodyInst, summerBodyInst]) {
+  for (const inst of [
+    skisInst,
+    boardInst,
+    stdBodyInst,
+    aeroBodyInst,
+    snbBodyInst,
+    ghostSkisInst,
+    ghostBoardInst,
+    ghostStdBodyInst,
+    ghostAeroBodyInst,
+    ghostSnbBodyInst,
+    summerBodyInst,
+  ]) {
     inst.boundingSphere = worldBounds;
   }
 
-  const pickableMeshes = [stdBodyInst, aeroBodyInst, snbBodyInst, skisInst, boardInst, summerBodyInst];
+  const pickableMeshes = [
+    stdBodyInst,
+    aeroBodyInst,
+    snbBodyInst,
+    skisInst,
+    boardInst,
+    ghostStdBodyInst,
+    ghostAeroBodyInst,
+    ghostSnbBodyInst,
+    ghostSkisInst,
+    ghostBoardInst,
+    summerBodyInst,
+  ];
 
   function resolveSkierId(mesh, instanceId) {
     if (instanceId == null || instanceId < 0) return -1;
@@ -2421,6 +2731,11 @@ export function buildSkiersSimulation(
     if (mesh === snbBodyInst) return bodySlotToId.snb[instanceId] ?? -1;
     if (mesh === skisInst) return skiSlotToId[instanceId] ?? -1;
     if (mesh === boardInst) return boardSlotToId[instanceId] ?? -1;
+    if (mesh === ghostStdBodyInst) return ghostBodySlotToId.std[instanceId] ?? -1;
+    if (mesh === ghostAeroBodyInst) return ghostBodySlotToId.aero[instanceId] ?? -1;
+    if (mesh === ghostSnbBodyInst) return ghostBodySlotToId.snb[instanceId] ?? -1;
+    if (mesh === ghostSkisInst) return ghostSkiSlotToId[instanceId] ?? -1;
+    if (mesh === ghostBoardInst) return ghostBoardSlotToId[instanceId] ?? -1;
     return -1;
   }
 

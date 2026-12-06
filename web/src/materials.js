@@ -601,3 +601,107 @@ export function createOldPaintedMetalMaterial() {
     metalness: 0.38,
   });
 }
+
+export function createGhostMaterial() {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const img = ctx.createImageData(size, size);
+  const data = img.data;
+  const tau = Math.PI * 2;
+
+  for (let y = 0; y < size; y++) {
+    const v = (y / size) * tau;
+    for (let x = 0; x < size; x++) {
+      const u = (x / size) * tau;
+      const w1 = Math.sin(u * 2.0 + Math.sin(v * 2.0) * 1.1);
+      const w2 = Math.cos(u * 3.0 - v * 2.0 + 0.7);
+      const w3 = Math.sin(v * 4.0 + Math.cos(u * 2.0) * 1.3);
+      const val = 0.72 + 0.14 * w1 + 0.08 * w2 + 0.06 * w3;
+      const byte = Math.max(0, Math.min(255, Math.round(val * 255)));
+      const idx = (y * size + x) * 4;
+      data[idx] = byte;
+      data[idx + 1] = byte;
+      data[idx + 2] = byte;
+      data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const ghostTex = new THREE.CanvasTexture(canvas);
+  ghostTex.wrapS = THREE.RepeatWrapping;
+  ghostTex.wrapT = THREE.RepeatWrapping;
+  ghostTex.colorSpace = THREE.NoColorSpace;
+  ghostTex.magFilter = THREE.LinearFilter;
+  ghostTex.minFilter = THREE.LinearFilter;
+
+  const timeUniform = { value: 0 };
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.62,
+    depthWrite: false,
+    side: THREE.FrontSide,
+    fog: true,
+  });
+  mat.userData.timeUniform = timeUniform;
+  mat.customProgramCacheKey = () => 'ghost_spectral_v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uGhostTex = { value: ghostTex };
+    shader.uniforms.uGhostTime = timeUniform;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vGhostViewNormal;
+        varying vec3 vGhostViewDir;
+        varying vec3 vGhostWorldPos;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vec3 gN = normal;
+        vec4 gPos = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          gN = mat3(instanceMatrix) * gN;
+          gPos = instanceMatrix * gPos;
+        #endif
+        vec4 gWorldPos = modelMatrix * gPos;
+        vGhostWorldPos = gWorldPos.xyz;
+        vGhostViewNormal = normalize(normalMatrix * gN + vec3(0.0, 0.0, 1e-5));
+        vGhostViewDir = normalize(-(viewMatrix * gWorldPos).xyz);`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform sampler2D uGhostTex;
+        uniform float uGhostTime;
+        varying vec3 vGhostViewNormal;
+        varying vec3 vGhostViewDir;
+        varying vec3 vGhostWorldPos;`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        vec3 gN = normalize(vGhostViewNormal);
+        vec3 gV = normalize(vGhostViewDir);
+        float gFresnel = pow(1.0 - abs(dot(gN, gV)), 1.65);
+        vec2 gUv = vec2(
+          (vGhostWorldPos.x + vGhostWorldPos.z) * 0.42,
+          vGhostWorldPos.y * 0.75 - uGhostTime * 0.22
+        );
+        float gWisp = texture2D(uGhostTex, gUv).r;
+        float gPulse = 0.92 + 0.08 * sin(uGhostTime * 1.9 + vGhostWorldPos.y * 1.4);
+        vec3 gCore = vec3(0.20, 0.72, 0.88);
+        vec3 gRim = vec3(0.82, 1.05, 1.05);
+        diffuseColor.rgb = mix(gCore * (0.78 + 0.34 * gWisp), gRim, gFresnel * 0.78) * gPulse;
+        diffuseColor.a = clamp(opacity * (0.58 + 0.56 * gFresnel) * (0.76 + 0.34 * gWisp), 0.22, 0.84);`
+      );
+  };
+  return mat;
+}

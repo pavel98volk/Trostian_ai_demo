@@ -406,7 +406,7 @@ export function buildMountainDog({
     let bestD2 = maxDist * maxDist;
     for (let i = 0; i < skiers.length; i++) {
       const sk = skiers[i];
-      if (sk === excludeSkier || sk.state !== 'SKIING') continue;
+      if (sk === excludeSkier || sk.state !== 'SKIING' || sk.isGhost) continue;
       const dx = sk.pos.x - pos.x;
       const dz = sk.pos.z - pos.z;
       const d2 = dx * dx + dz * dz;

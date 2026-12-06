@@ -94,11 +94,11 @@ function addTrapezoidPortal(geos, cx, cz, fallbackY, topY, rightVec, topHalf, bo
   return { lTop, rTop };
 }
 
-export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
+export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = null) {
   const WEST_TBAR_IDS = new Set([2, 3, 4, 6]);
   const WEST_BOT_EXTEND_U = 0.55;
-  const LOW_WEST_RAMP_START_OFFSET_U = 1.20;
-  const LOW_WEST_RAMP_END_OFFSET_U = 0.30;
+  const LOW_WEST_RAMP_START_OFFSET_U = 4.55;
+  const LOW_WEST_RAMP_END_OFFSET_U = 3.65;
 
   const group = new THREE.Group();
   const blueMetalGeos = [];
@@ -108,7 +108,11 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
   const rampWoodGeos = [];
   const darkGeos = [];
   const cableGeos = [];
+  const chairCableGeos = [];
+  const ghostLiftGeos = [];
+  const ghostStationSnowGeos = [];
   const stationWheels = [];
+  const ghostStationWheels = [];
 
   const bluePillarMat = new THREE.MeshStandardMaterial({
     color: 0x2464a8,
@@ -193,7 +197,10 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        if (uRampSnow > 0.001 && vRampWorldNormal.y > 0.35) {
+        if (vRampWorldNormal.y > 0.35) {
+          diffuseColor.rgb *= 0.72;
+        }
+        if (uRampSnow > 0.001) {
           vec3 sqCell = floor(vRampWorldPos * 19.0);
           float sqH = rampHash3(sqCell);
           float isSnow = step(0.46, sqH);
@@ -211,7 +218,13 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
   for (const lift of liftsData) {
     const isChair = lift.type === 'chair_lift';
     const isRopeTow = lift.type === 'rope_tow';
+    const isGhostLift = lift.id === 4;
     const isWestTbar = !isChair && !isRopeTow && WEST_TBAR_IDS.has(lift.id);
+    const targetBlueGeos = isGhostLift ? ghostLiftGeos : blueMetalGeos;
+    const targetWoodGeos = isGhostLift ? ghostLiftGeos : stationWoodGeos;
+    const targetSnowGeos = isGhostLift ? ghostStationSnowGeos : stationSnowGeos;
+    const targetDarkGeos = isGhostLift ? ghostLiftGeos : darkGeos;
+    const targetWheelList = isGhostLift ? ghostStationWheels : stationWheels;
     const poleH = isChair ? 1.85 : isRopeTow ? 0.95 : 1.50;
     const crossHalf = isChair ? 0.27 : isRopeTow ? 0.14 : 0.22;
     const rBot = isChair ? 0.085 : 0.062;
@@ -239,7 +252,20 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
     for (let i = 0; i < pylons.length; i++) {
       const p = pylons[i];
       const isMidChair = isChair && Boolean(p.is_mid_station);
-      const effPoleH = isMidChair ? 0.88 : poleH;
+      const isTopChair = isChair && i === pylons.length - 1;
+      const isTbar = !isChair && !isRopeTow;
+      const isTbarStation = isTbar && Boolean(p.is_station);
+      const effPoleH = isMidChair
+        ? 0.88
+        : isTopChair
+        ? poleH * 0.5
+        : isTbarStation
+        ? isWestTbar
+          ? (poleH / 1.5) * 0.7
+          : poleH / 1.5
+        : isTbar
+        ? poleH * 0.9
+        : poleH;
       const top = new THREE.Vector3(p.pos[0], p.pos[1] + effPoleH, p.pos[2]);
       if (isChair) {
         powerCablePts.push(new THREE.Vector3(top.x, top.y + 0.035, top.z));
@@ -280,7 +306,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
         const topLegHalf = crossHalf + 0.13;
         const botLegHalf = topLegHalf + 0.12;
         const fwd = addTrapezoidPortal(
-          blueMetalGeos,
+          targetBlueGeos,
           p.pos[0] + tVec.x * spanHalf,
           p.pos[2] + tVec.z * spanHalf,
           p.pos[1],
@@ -292,7 +318,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
           false
         );
         const bck = addTrapezoidPortal(
-          blueMetalGeos,
+          targetBlueGeos,
           p.pos[0] - tVec.x * spanHalf,
           p.pos[2] - tVec.z * spanHalf,
           p.pos[1],
@@ -303,8 +329,8 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
           sampleTerrainY,
           false
         );
-        addCylinderBetween(blueMetalGeos, fwd.lTop, bck.lTop, 0.040, 0.040, 4);
-        addCylinderBetween(blueMetalGeos, fwd.rTop, bck.rTop, 0.040, 0.040, 4);
+        addCylinderBetween(targetBlueGeos, fwd.lTop, bck.lTop, 0.040, 0.040, 4);
+        addCylinderBetween(targetBlueGeos, fwd.rTop, bck.rTop, 0.040, 0.040, 4);
 
         // Minimal pitched gable hut roof mounted atop the 4-leg blue frame (open ends for cable clearance)
         frameRotMat.makeBasis(rightVec.clone().negate(), yUp, tVec);
@@ -315,65 +341,73 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
         const roofLen = spanHalf * 2.0 + 0.30;
         const slopeOffX = Math.cos(pitch) * slopeRun * 0.5;
         const halfRise = Math.sin(pitch) * slopeRun * 0.5;
-        addBoxInFrame(stationWoodGeos, roofMat, -slopeOffX, halfRise, 0, slopeRun, 0.028, roofLen, pitch);
-        addBoxInFrame(stationWoodGeos, roofMat, slopeOffX, halfRise, 0, slopeRun, 0.028, roofLen, -pitch);
-        addBoxInFrame(stationSnowGeos, roofMat, -slopeOffX, halfRise + 0.036, 0, slopeRun * 1.04, 0.052, roofLen + 0.03, pitch);
-        addBoxInFrame(stationSnowGeos, roofMat, slopeOffX, halfRise + 0.036, 0, slopeRun * 1.04, 0.052, roofLen + 0.03, -pitch);
-        addBoxInFrame(stationSnowGeos, roofMat, 0, halfRise * 2.0 + 0.044, 0, 0.09, 0.048, roofLen + 0.03, 0);
+        addBoxInFrame(targetWoodGeos, roofMat, -slopeOffX, halfRise, 0, slopeRun, 0.028, roofLen, pitch);
+        addBoxInFrame(targetWoodGeos, roofMat, slopeOffX, halfRise, 0, slopeRun, 0.028, roofLen, -pitch);
+        addBoxInFrame(targetSnowGeos, roofMat, -slopeOffX, halfRise + 0.036, 0, slopeRun * 1.04, 0.052, roofLen + 0.03, pitch);
+        addBoxInFrame(targetSnowGeos, roofMat, slopeOffX, halfRise + 0.036, 0, slopeRun * 1.04, 0.052, roofLen + 0.03, -pitch);
+        addBoxInFrame(targetSnowGeos, roofMat, 0, halfRise * 2.0 + 0.044, 0, 0.09, 0.048, roofLen + 0.03, 0);
 
         if (lift.id === 3 && i === pylons.length - 1) {
-          // Low West top exit wooden ramp directly before the upper rotating station
-          const startX = p.pos[0] - tVec.x * LOW_WEST_RAMP_START_OFFSET_U + rightVec.x * crossHalf;
-          const startZ = p.pos[2] - tVec.z * LOW_WEST_RAMP_START_OFFSET_U + rightVec.z * crossHalf;
-          const endX = p.pos[0] - tVec.x * LOW_WEST_RAMP_END_OFFSET_U + rightVec.x * crossHalf;
-          const endZ = p.pos[2] - tVec.z * LOW_WEST_RAMP_END_OFFSET_U + rightVec.z * crossHalf;
-          const yStart = (sampleTerrainY ? sampleTerrainY(startX, startZ) : p.pos[1]) + 0.018;
-          const yEnd = (sampleTerrainY ? sampleTerrainY(endX, endZ) : p.pos[1]) + 0.34;
-          const startPt = new THREE.Vector3(startX, yStart, startZ);
-          const endPt = new THREE.Vector3(endX, yEnd, endZ);
-          const rampLen = startPt.distanceTo(endPt);
-          const rampFwd = endPt.clone().sub(startPt).normalize();
-          const rampX = rightVec.clone().negate().normalize();
-          const rampUp = new THREE.Vector3().crossVectors(rampFwd, rampX).normalize();
-          if (rampUp.y < 0) rampUp.negate();
-          const rampMid = startPt.clone().add(endPt).multiplyScalar(0.5);
-          frameRotMat.makeBasis(rampX, rampUp, rampFwd);
-          frameTransMat.makeTranslation(rampMid.x, rampMid.y, rampMid.z);
-          const rampMat = frameTransMat.clone().multiply(frameRotMat);
+          // Simple wide retro triangular-prism exit ramp spanning both directions of the Low West бугель
+          const startX = p.pos[0] - tVec.x * LOW_WEST_RAMP_START_OFFSET_U;
+          const startZ = p.pos[2] - tVec.z * LOW_WEST_RAMP_START_OFFSET_U;
+          const endX = p.pos[0] - tVec.x * LOW_WEST_RAMP_END_OFFSET_U;
+          const endZ = p.pos[2] - tVec.z * LOW_WEST_RAMP_END_OFFSET_U;
+          const halfW = crossHalf + 0.18; // covers both downCable (-crossHalf) and upCable (+crossHalf)
 
-          const rampW = 0.44;
-          addBoxInFrame(rampWoodGeos, rampMat, 0, -0.021, 0, rampW, 0.042, rampLen);
-          addBoxInFrame(rampWoodGeos, rampMat, -(rampW * 0.5 - 0.016), 0.008, 0, 0.032, 0.055, rampLen);
-          addBoxInFrame(rampWoodGeos, rampMat, rampW * 0.5 - 0.016, 0.008, 0, 0.032, 0.055, rampLen);
+          const sLx = startX - rightVec.x * halfW;
+          const sLz = startZ - rightVec.z * halfW;
+          const sRx = startX + rightVec.x * halfW;
+          const sRz = startZ + rightVec.z * halfW;
+          const eLx = endX - rightVec.x * halfW;
+          const eLz = endZ - rightVec.z * halfW;
+          const eRx = endX + rightVec.x * halfW;
+          const eRz = endZ + rightVec.z * halfW;
 
-          const postLat = rampW * 0.5 - 0.045;
-          const bracePts = [];
-          for (const tFrac of [0.50, 0.93]) {
-            const cx = THREE.MathUtils.lerp(startPt.x, endPt.x, tFrac);
-            const cy = THREE.MathUtils.lerp(startPt.y, endPt.y, tFrac);
-            const cz = THREE.MathUtils.lerp(startPt.z, endPt.z, tFrac);
-            for (const side of [-1, 1]) {
-              const px = cx + rampX.x * (side * postLat);
-              const pz = cz + rampX.z * (side * postLat);
-              const gY = sampleTerrainY ? sampleTerrainY(px, pz) : cy - 0.25;
-              const postBot = new THREE.Vector3(px, gY - 0.25, pz);
-              const postTop = new THREE.Vector3(px, cy - 0.03, pz);
-              addCylinderBetween(rampWoodGeos, postBot, postTop, 0.026, 0.026, 4);
-              if (tFrac > 0.9) {
-                bracePts.push(new THREE.Vector3(px, gY + (cy - gY) * 0.55, pz));
-              }
-            }
-          }
-          if (bracePts.length === 2) {
-            addCylinderBetween(rampWoodGeos, bracePts[0], bracePts[1], 0.022, 0.022, 4);
-          }
+          const ySL = sampleTerrainY ? sampleTerrainY(sLx, sLz) : p.pos[1];
+          const ySR = sampleTerrainY ? sampleTerrainY(sRx, sRz) : p.pos[1];
+          const yEL = sampleTerrainY ? sampleTerrainY(eLx, eLz) : p.pos[1];
+          const yER = sampleTerrainY ? sampleTerrainY(eRx, eRz) : p.pos[1];
+
+          const yStart = Math.min(ySL, ySR) - 0.02;
+          const yEndTop = 0.5 * (yEL + yER) + 0.36;
+          const yEndBot = Math.min(yEL, yER) - 0.26;
+
+          const sL = [sLx, yStart, sLz];
+          const sR = [sRx, yStart, sRz];
+          const eTopL = [eLx, yEndTop, eLz];
+          const eTopR = [eRx, yEndTop, eRz];
+          const eBotL = [eLx, yEndBot, eLz];
+          const eBotR = [eRx, yEndBot, eRz];
+
+          // 8 triangles (24 vertices, non-indexed for crisp per-face flat normals)
+          const prismPos = new Float32Array([
+            // Sloped trampoline top face (+Y, -tVec)
+            ...sL, ...sR, ...eTopR,
+            ...sL, ...eTopR, ...eTopL,
+            // Vertical uphill back face (+tVec)
+            ...eBotL, ...eTopL, ...eTopR,
+            ...eBotL, ...eTopR, ...eBotR,
+            // Left triangular side face (-rightVec)
+            ...sL, ...eTopL, ...eBotL,
+            // Right triangular side face (+rightVec)
+            ...sR, ...eBotR, ...eTopR,
+            // Bottom face (-Y)
+            ...sL, ...eBotR, ...sR,
+            ...sL, ...eBotL, ...eBotR,
+          ]);
+          const prismGeo = new THREE.BufferGeometry();
+          prismGeo.setAttribute('position', new THREE.BufferAttribute(prismPos, 3));
+          prismGeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(24 * 2), 2));
+          prismGeo.computeVertexNormals();
+          rampWoodGeos.push(prismGeo);
         }
       } else if (!isRopeTow) {
-        // Intermediate бугель (T-bar) pillars: slightly trapezoidal blue П-shaped portal frames
-        const topLegHalf = crossHalf + 0.12;
-        const botLegHalf = topLegHalf + 0.12;
+        // Intermediate бугель (T-bar) pillars: slightly trapezoidal blue П-shaped portal frames (1.2x wider)
+        const topLegHalf = (crossHalf + 0.12) * 1.2;
+        const botLegHalf = topLegHalf + 0.12 * 1.2;
         addTrapezoidPortal(
-          blueMetalGeos,
+          targetBlueGeos,
           p.pos[0],
           p.pos[2],
           p.pos[1],
@@ -387,12 +421,12 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
       } else {
         // Rope tow T-pole in matching blue
         const base = new THREE.Vector3(p.pos[0], p.pos[1] - 0.18, p.pos[2]);
-        addCylinderBetween(blueMetalGeos, base, top, rBot, rTop, 6);
-        addCylinderBetween(blueMetalGeos, cLeft, cRight, 0.026, 0.026, 5);
+        addCylinderBetween(targetBlueGeos, base, top, rBot, rTop, 6);
+        addCylinderBetween(targetBlueGeos, cLeft, cRight, 0.026, 0.026, 5);
       }
 
       if (p.is_station) {
-        stationWheels.push({
+        targetWheelList.push({
           liftIdx: liftSimData.length,
           pos: new THREE.Vector3(top.x, top.y - 0.07, top.z),
           radius: crossHalf * 0.95,
@@ -452,7 +486,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
           const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), rightVec);
           sheave.applyQuaternion(q);
           sheave.translate(endPt.x, isChair || isRopeTow ? endPt.y : endPt.y - 0.04, endPt.z);
-          darkGeos.push(sheave);
+          targetDarkGeos.push(sheave);
         }
       }
 
@@ -463,7 +497,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
       }
     }
 
-    const buildCableSamples = (pts, cableR = 0.013) => {
+    const buildCableSamples = (pts, cableR = 0.013, targetGeos = cableGeos) => {
       const samples = [];
       let totalLen = 0;
       const cumLens = [0];
@@ -482,7 +516,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
           const sag1 = sagScale * Math.sin(Math.PI * t1);
           pA.y -= sag0;
           pB.y -= sag1;
-          addCylinderBetween(cableGeos, pA, pB, cableR, cableR, 4);
+          addCylinderBetween(targetGeos, pA, pB, cableR, cableR, 4);
           if (samples.length === 0) samples.push(pA.clone());
           totalLen += pA.distanceTo(pB);
           samples.push(pB.clone());
@@ -493,8 +527,9 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
     };
 
     const haulCableR = isChair ? 0.013 / 1.5 : 0.013;
-    const upCable = buildCableSamples(upCablePts, haulCableR);
-    const downCable = buildCableSamples(downCablePts.slice().reverse(), haulCableR);
+    const targetCableGeos = isChair ? chairCableGeos : isGhostLift ? ghostLiftGeos : cableGeos;
+    const upCable = buildCableSamples(upCablePts, haulCableR, targetCableGeos);
+    const downCable = buildCableSamples(downCablePts.slice().reverse(), haulCableR, targetCableGeos);
 
     if (isChair && powerCablePts.length >= 2) {
       const powerSubSegs = 6;
@@ -511,7 +546,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
           const pB = new THREE.Vector3().lerpVectors(a, b, t1);
           pA.y -= sagScale * Math.sin(Math.PI * t0);
           pB.y -= sagScale * Math.sin(Math.PI * t1);
-          addCylinderBetween(cableGeos, pA, pB, powerCableR, powerCableR, 4);
+          addCylinderBetween(chairCableGeos, pA, pB, powerCableR, powerCableR, 4);
         }
       }
     }
@@ -521,7 +556,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
     for (const p of downCable.samples) bounds.expandByPoint(p);
     bounds.expandByScalar(isChair ? 4.0 : 1.8);
 
-    const spacing = isChair ? 2.55 : isRopeTow ? 1.55 : 1.65;
+    const spacing = isChair ? 2.55 : isRopeTow ? 1.55 : 1.65 * 1.5;
     const nCarriers = Math.max(4, Math.floor(upCable.totalLen / spacing));
 
     const activeSpeedU = isChair ? 0.62 : isRopeTow ? 0.55 : 0.72;
@@ -530,6 +565,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
       name: lift.name,
       type: lift.type,
       isChair,
+      isGhost: isGhostLift,
       active: !isRopeTow,
       activeSpeedU,
       poleH,
@@ -592,17 +628,41 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
     new THREE.BoxGeometry(0.14, 0.024, 1.92),
     new THREE.CylinderGeometry(0.24, 0.24, 0.075, 8),
   ];
-  const stationWheelInst = new THREE.InstancedMesh(mergeGeometriesSimple(wheelParts), darkWheelMat, Math.max(1, stationWheels.length));
+  const wheelMergedGeo = mergeGeometriesSimple(wheelParts);
+  const stationWheelInst = new THREE.InstancedMesh(wheelMergedGeo, darkWheelMat, Math.max(1, stationWheels.length));
   stationWheelInst.count = stationWheels.length;
   group.add(stationWheelInst);
 
-  const cableMesh = new THREE.Mesh(mergeGeometriesSimple(cableGeos), cableMat);
-  group.add(cableMesh);
+  const effGhostMat = ghostMat || bluePillarMat;
+  if (ghostLiftGeos.length > 0) {
+    const ghostLiftMesh = new THREE.Mesh(mergeGeometriesSimple(ghostLiftGeos), effGhostMat);
+    group.add(ghostLiftMesh);
+  }
+  let ghostStationSnowMesh = null;
+  if (ghostStationSnowGeos.length > 0) {
+    ghostStationSnowMesh = new THREE.Mesh(mergeGeometriesSimple(ghostStationSnowGeos), effGhostMat);
+    group.add(ghostStationSnowMesh);
+  }
+  const ghostStationWheelInst = new THREE.InstancedMesh(wheelMergedGeo, effGhostMat, Math.max(1, ghostStationWheels.length));
+  ghostStationWheelInst.count = ghostStationWheels.length;
+  group.add(ghostStationWheelInst);
+
+  if (cableGeos.length > 0) {
+    const cableMesh = new THREE.Mesh(mergeGeometriesSimple(cableGeos), cableMat);
+    group.add(cableMesh);
+  }
+  if (chairCableGeos.length > 0) {
+    const chairCableMesh = new THREE.Mesh(mergeGeometriesSimple(chairCableGeos), cableMat);
+    chairCableMesh.castShadow = true;
+    group.add(chairCableMesh);
+  }
 
   let totalTbars = 0;
+  let totalGhostTbars = 0;
   let totalChairs = 0;
   for (const ls of liftSimData) {
     if (ls.isChair) totalChairs += ls.nCarriers * 2;
+    else if (ls.isGhost) totalGhostTbars += ls.nCarriers * 2;
     else totalTbars += ls.nCarriers * 2;
   }
 
@@ -610,17 +670,26 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
   // 1) Retractable dark rope: unit cylinder Y in [0, 1] from orange stem top up to cable
   const cordGeo = new THREE.CylinderGeometry(0.0085, 0.0085, 1.0, 4);
   cordGeo.translate(0, 0.5, 0);
-  const tbarCordInst = new THREE.InstancedMesh(cordGeo, darkWheelMat, totalTbars);
+  const tbarCordInst = new THREE.InstancedMesh(cordGeo, darkWheelMat, Math.max(1, totalTbars));
+  tbarCordInst.count = totalTbars;
+  const ghostTbarCordInst = new THREE.InstancedMesh(cordGeo, effGhostMat, Math.max(1, totalGhostTbars));
+  ghostTbarCordInst.count = totalGhostTbars;
 
   // 2) Orange central handle stem: unit cylinder Y in [0, 1] rising from sitting bar
   const stemGeo = new THREE.CylinderGeometry(0.0145, 0.0145, 1.0, 5);
   stemGeo.translate(0, 0.5, 0);
-  const tbarStemInst = new THREE.InstancedMesh(stemGeo, tbarStemMat, totalTbars);
+  const tbarStemInst = new THREE.InstancedMesh(stemGeo, tbarStemMat, Math.max(1, totalTbars));
+  tbarStemInst.count = totalTbars;
+  const ghostTbarStemInst = new THREE.InstancedMesh(stemGeo, effGhostMat, Math.max(1, totalGhostTbars));
+  ghostTbarStemInst.count = totalGhostTbars;
 
   // 3) Dark horizontal T-bar sitting stick: 0.30 units wide along X
   const stickGeo = new THREE.CylinderGeometry(0.015, 0.015, 0.30, 5);
   stickGeo.rotateZ(Math.PI * 0.5);
-  const tbarStickInst = new THREE.InstancedMesh(stickGeo, darkWheelMat, totalTbars);
+  const tbarStickInst = new THREE.InstancedMesh(stickGeo, darkWheelMat, Math.max(1, totalTbars));
+  tbarStickInst.count = totalTbars;
+  const ghostTbarStickInst = new THREE.InstancedMesh(stickGeo, effGhostMat, Math.max(1, totalGhostTbars));
+  ghostTbarStickInst.count = totalGhostTbars;
 
   // Authentic Trostian single-chair prototype:
   // Part A: Curved S-shaped metal hanger bar + grip + armrest frame
@@ -710,19 +779,40 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
   }
   if (chairInst.instanceColor) chairInst.instanceColor.needsUpdate = true;
 
-  group.add(tbarCordInst, tbarStemInst, tbarStickInst, chairInst, chairShadowInst);
-  for (const inst of [stationWheelInst, tbarCordInst, tbarStemInst, tbarStickInst, chairInst, chairShadowInst]) {
+  group.add(
+    tbarCordInst,
+    tbarStemInst,
+    tbarStickInst,
+    ghostTbarCordInst,
+    ghostTbarStemInst,
+    ghostTbarStickInst,
+    chairInst,
+    chairShadowInst
+  );
+  for (const inst of [
+    stationWheelInst,
+    ghostStationWheelInst,
+    tbarCordInst,
+    tbarStemInst,
+    tbarStickInst,
+    ghostTbarCordInst,
+    ghostTbarStemInst,
+    ghostTbarStickInst,
+    chairInst,
+    chairShadowInst,
+  ]) {
     inst.frustumCulled = false;
   }
 
   let tIdx = 0;
+  let gTIdx = 0;
   let cIdx = 0;
   for (const ls of liftSimData) {
     for (let k = 0; k < ls.nCarriers; k++) {
       ls.carriers.push({
         baseU: k / ls.nCarriers,
         side: 'up',
-        instIdx: ls.isChair ? cIdx++ : tIdx++,
+        instIdx: ls.isChair ? cIdx++ : ls.isGhost ? gTIdx++ : tIdx++,
         riders: [],
         isOccupied: false,
         barPos: new THREE.Vector3(),
@@ -732,7 +822,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
       ls.carriers.push({
         baseU: k / ls.nCarriers,
         side: 'down',
-        instIdx: ls.isChair ? cIdx++ : tIdx++,
+        instIdx: ls.isChair ? cIdx++ : ls.isGhost ? gTIdx++ : tIdx++,
         riders: [],
         isOccupied: false,
         barPos: new THREE.Vector3(),
@@ -772,7 +862,9 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
   // Initialize inactive lifts (e.g. deactivated rope tow) so they can be skipped every frame
   {
     let initWheelsDirty = false;
+    let initGhostWheelsDirty = false;
     let initTbarsDirty = false;
+    let initGhostTbarsDirty = false;
     let initChairsDirty = false;
     for (let li = 0; li < liftSimData.length; li++) {
       const ls = liftSimData[li];
@@ -782,6 +874,11 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
         if (ls.isChair) {
           setChairMatrix(car.instIdx, HIDDEN_MATRIX);
           initChairsDirty = true;
+        } else if (ls.isGhost) {
+          ghostTbarCordInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+          ghostTbarStemInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+          ghostTbarStickInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+          initGhostTbarsDirty = true;
         } else {
           tbarCordInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
           tbarStemInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
@@ -789,21 +886,33 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
           initTbarsDirty = true;
         }
       }
-      for (let i = 0; i < stationWheels.length; i++) {
-        const sw = stationWheels[i];
-        if (sw.liftIdx !== li) continue;
-        sQuat.setFromAxisAngle(yAxis, 0);
-        sScale.set(sw.radius, 1, sw.radius);
-        sMat.compose(sw.pos, sQuat, sScale);
-        stationWheelInst.setMatrixAt(i, sMat);
-        initWheelsDirty = true;
-      }
+      const initWheelSet = (wheels, inst) => {
+        let dirty = false;
+        for (let i = 0; i < wheels.length; i++) {
+          const sw = wheels[i];
+          if (sw.liftIdx !== li) continue;
+          sQuat.setFromAxisAngle(yAxis, 0);
+          sScale.set(sw.radius, 1, sw.radius);
+          sMat.compose(sw.pos, sQuat, sScale);
+          inst.setMatrixAt(i, sMat);
+          dirty = true;
+        }
+        return dirty;
+      };
+      if (initWheelSet(stationWheels, stationWheelInst)) initWheelsDirty = true;
+      if (initWheelSet(ghostStationWheels, ghostStationWheelInst)) initGhostWheelsDirty = true;
     }
     if (initWheelsDirty) stationWheelInst.instanceMatrix.needsUpdate = true;
+    if (initGhostWheelsDirty) ghostStationWheelInst.instanceMatrix.needsUpdate = true;
     if (initTbarsDirty) {
       tbarCordInst.instanceMatrix.needsUpdate = true;
       tbarStemInst.instanceMatrix.needsUpdate = true;
       tbarStickInst.instanceMatrix.needsUpdate = true;
+    }
+    if (initGhostTbarsDirty) {
+      ghostTbarCordInst.instanceMatrix.needsUpdate = true;
+      ghostTbarStemInst.instanceMatrix.needsUpdate = true;
+      ghostTbarStickInst.instanceMatrix.needsUpdate = true;
     }
     if (initChairsDirty) flushChairMatrices();
   }
@@ -839,20 +948,24 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
     const ropeLen = Math.max(0.02, totalLen - stemLen);
     sQuat.setFromUnitVectors(yAxis, sDiff);
 
+    const cordInst = ls.isGhost ? ghostTbarCordInst : tbarCordInst;
+    const stemInst = ls.isGhost ? ghostTbarStemInst : tbarStemInst;
+    const stickInst = ls.isGhost ? ghostTbarStickInst : tbarStickInst;
+
     sScale.set(1, stemLen, 1);
     sMat.compose(sBar, sQuat, sScale);
-    tbarStemInst.setMatrixAt(car.instIdx, sMat);
+    stemInst.setMatrixAt(car.instIdx, sMat);
 
     sStemTop.copy(sBar).addScaledVector(sDiff, stemLen);
     sScale.set(1, ropeLen, 1);
     sMat.compose(sStemTop, sQuat, sScale);
-    tbarCordInst.setMatrixAt(car.instIdx, sMat);
+    cordInst.setMatrixAt(car.instIdx, sMat);
 
     sQuat.setFromAxisAngle(yAxis, yaw);
     sScale.set(1, 1, 1);
     sMat.compose(sBar, sQuat, sScale);
-    tbarStickInst.setMatrixAt(car.instIdx, sMat);
-    return 'tbar';
+    stickInst.setMatrixAt(car.instIdx, sMat);
+    return ls.isGhost ? 'ghostTbar' : 'tbar';
   }
 
   function advanceLifts(dt) {
@@ -871,6 +984,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
     ls.speedU = nextActive ? ls.activeSpeedU : 0;
     let chairsDirty = false;
     let tbarsDirty = false;
+    let ghostTbarsDirty = false;
     for (const car of ls.carriers) {
       if (!nextActive) {
         car.isOccupied = false;
@@ -880,6 +994,11 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
           if (ls.isChair) {
             setChairMatrix(car.instIdx, HIDDEN_MATRIX);
             chairsDirty = true;
+          } else if (ls.isGhost) {
+            ghostTbarCordInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+            ghostTbarStemInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+            ghostTbarStickInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+            ghostTbarsDirty = true;
           } else {
             tbarCordInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
             tbarStemInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
@@ -890,6 +1009,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
           car.wasVisible = true;
           const kind = writeCarrierPose(ls, car, sPos, sDir);
           if (kind === 'chair') chairsDirty = true;
+          else if (kind === 'ghostTbar') ghostTbarsDirty = true;
           else tbarsDirty = true;
         }
       } else {
@@ -902,12 +1022,18 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
       tbarStemInst.instanceMatrix.needsUpdate = true;
       tbarStickInst.instanceMatrix.needsUpdate = true;
     }
+    if (ghostTbarsDirty) {
+      ghostTbarCordInst.instanceMatrix.needsUpdate = true;
+      ghostTbarStemInst.instanceMatrix.needsUpdate = true;
+      ghostTbarStickInst.instanceMatrix.needsUpdate = true;
+    }
     return nextActive;
   }
 
   function setSnowVisible(visible) {
     const show = Boolean(visible);
     if (stationSnowMesh) stationSnowMesh.visible = show;
+    if (ghostStationSnowMesh) ghostStationSnowMesh.visible = show;
     rampSnowUniform.value = show ? 1.0 : 0.0;
   }
 
@@ -927,13 +1053,21 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
   function updateCarrierVisuals(culler = null) {
     let chairsDirty = false;
     let tbarsDirty = false;
+    let ghostTbarsDirty = false;
     let wheelsDirty = false;
+    let ghostWheelsDirty = false;
     let visibleChairCount = 0;
+    let visibleGhostTbarCount = 0;
 
     const hideCarrier = (ls, car) => {
       if (ls.isChair) {
         setChairMatrix(car.instIdx, HIDDEN_MATRIX);
         chairsDirty = true;
+      } else if (ls.isGhost) {
+        ghostTbarCordInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+        ghostTbarStemInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+        ghostTbarStickInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+        ghostTbarsDirty = true;
       } else {
         tbarCordInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
         tbarStemInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
@@ -944,9 +1078,12 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
 
     for (const ls of liftSimData) {
       if (!ls.active) {
-        if (ls.isChair) {
+        if (ls.isChair || ls.isGhost) {
           for (const car of ls.carriers) {
-            if (car.wasVisible) visibleChairCount++;
+            if (car.wasVisible) {
+              if (ls.isChair) visibleChairCount++;
+              else visibleGhostTbarCount++;
+            }
           }
         }
         continue;
@@ -980,10 +1117,12 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
 
         car.wasVisible = true;
         if (ls.isChair) visibleChairCount++;
+        else if (ls.isGhost) visibleGhostTbarCount++;
         if (culler) culler.stats.carriersVisible++;
 
         const kind = writeCarrierPose(ls, car, sPos, sDir);
         if (kind === 'chair') chairsDirty = true;
+        else if (kind === 'ghostTbar') ghostTbarsDirty = true;
         else tbarsDirty = true;
       }
     }
@@ -992,36 +1131,53 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
     chairInst.visible = showChairs;
     chairShadowInst.visible = showChairs;
 
-    for (let i = 0; i < stationWheels.length; i++) {
-      const sw = stationWheels[i];
-      const ls = liftSimData[sw.liftIdx];
-      if (!ls || !ls.active) continue;
-      const visible = !culler || culler.isInVisualView(sw.pos, 1.0);
-      if (!visible) {
-        if (sw.wasVisible) {
-          stationWheelInst.setMatrixAt(i, HIDDEN_MATRIX);
-          wheelsDirty = true;
-          sw.wasVisible = false;
-        }
-        if (culler) culler.stats.wheelsCulled++;
-        continue;
-      }
+    const showGhostTbars = visibleGhostTbarCount > 0;
+    ghostTbarCordInst.visible = showGhostTbars;
+    ghostTbarStemInst.visible = showGhostTbars;
+    ghostTbarStickInst.visible = showGhostTbars;
 
-      sw.wasVisible = true;
-      if (culler) culler.stats.wheelsVisible++;
-      const angle = (ls.phase * ls.upCable.totalLen) / sw.radius;
-      sQuat.setFromAxisAngle(yAxis, angle);
-      sScale.set(sw.radius, 1, sw.radius);
-      sMat.compose(sw.pos, sQuat, sScale);
-      stationWheelInst.setMatrixAt(i, sMat);
-      wheelsDirty = true;
-    }
+    const updateWheelsList = (wheels, inst) => {
+      let dirty = false;
+      for (let i = 0; i < wheels.length; i++) {
+        const sw = wheels[i];
+        const ls = liftSimData[sw.liftIdx];
+        if (!ls || !ls.active) continue;
+        const visible = !culler || culler.isInVisualView(sw.pos, 1.0);
+        if (!visible) {
+          if (sw.wasVisible) {
+            inst.setMatrixAt(i, HIDDEN_MATRIX);
+            dirty = true;
+            sw.wasVisible = false;
+          }
+          if (culler) culler.stats.wheelsCulled++;
+          continue;
+        }
+
+        sw.wasVisible = true;
+        if (culler) culler.stats.wheelsVisible++;
+        const angle = (ls.phase * ls.upCable.totalLen) / sw.radius;
+        sQuat.setFromAxisAngle(yAxis, angle);
+        sScale.set(sw.radius, 1, sw.radius);
+        sMat.compose(sw.pos, sQuat, sScale);
+        inst.setMatrixAt(i, sMat);
+        dirty = true;
+      }
+      return dirty;
+    };
+    wheelsDirty = updateWheelsList(stationWheels, stationWheelInst);
+    ghostWheelsDirty = updateWheelsList(ghostStationWheels, ghostStationWheelInst);
 
     if (wheelsDirty) stationWheelInst.instanceMatrix.needsUpdate = true;
+    if (ghostWheelsDirty) ghostStationWheelInst.instanceMatrix.needsUpdate = true;
     if (tbarsDirty) {
       tbarCordInst.instanceMatrix.needsUpdate = true;
       tbarStemInst.instanceMatrix.needsUpdate = true;
       tbarStickInst.instanceMatrix.needsUpdate = true;
+    }
+    if (ghostTbarsDirty) {
+      ghostTbarCordInst.instanceMatrix.needsUpdate = true;
+      ghostTbarStemInst.instanceMatrix.needsUpdate = true;
+      ghostTbarStickInst.instanceMatrix.needsUpdate = true;
     }
     if (chairsDirty) flushChairMatrices();
   }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
+  createGhostMaterial,
   createHorizonMaterial,
   createOldPaintedMetalMaterial,
   createSnowTerrainMaterial,
@@ -528,9 +529,10 @@ async function init() {
   const forestCtrl = buildChunkedForest({ chunksMeta, treesU16, isMobile });
   scene.add(forestCtrl.group);
 
-  // 4. Blue/Red Chairlift, S-Bar Seats & Blue П-Shaped Bugels
+  // 4. Blue/Red Chairlift, S-Bar Seats & Blue П-Shaped Bugels (with Far West ghost lift)
   const metalMat = createOldPaintedMetalMaterial();
-  const liftsCtrl = buildSkiLifts(liftsData, metalMat, sampleTerrainY);
+  const ghostMat = createGhostMaterial();
+  const liftsCtrl = buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat);
   scene.add(liftsCtrl.group);
 
   // 4b. Landmarks: Summit Huts, Grey 50m Radio Tower, 12-та станція Mid-Station, Wooden Bridge & Spring
@@ -549,7 +551,9 @@ async function init() {
     sampleTerrainNormal,
     trailsCtrl,
     isMobile,
-    sprayCtrl
+    sprayCtrl,
+    landmarksData,
+    ghostMat
   );
   scene.add(skiersCtrl.group);
 
@@ -576,14 +580,20 @@ async function init() {
   });
 
   // --- 7. Permanent View Mode Slider, Time-of-Day Slider & Skier Click-to-Follow ---
+  const topBar = document.getElementById('top-bar');
   const modeSlider = document.getElementById('mode-slider');
   const modeThumb = document.getElementById('mode-thumb');
   const modeButtons = Array.from(document.querySelectorAll('#mode-slider .mode-btn'));
+  const westModeBtn = document.querySelector('#mode-slider .mode-btn[data-mode="west"]');
+  const westDropdown = document.getElementById('west-dropdown');
+  const westMenuItems = Array.from(document.querySelectorAll('#west-dropdown [data-west]'));
   const dofToggleBtn = document.getElementById('dof-toggle-btn');
   const menuWrap = document.getElementById('menu-wrap');
   const menuToggleBtn = document.getElementById('menu-toggle-btn');
   const menuFollowDogBtn = document.querySelector('#menu-dropdown [data-action="follow-dog"]');
   const menuSwitchSeasonBtn = document.querySelector('#menu-dropdown [data-action="switch-season"]');
+  const menuLowGraphicsBtn = document.querySelector('#menu-dropdown [data-action="low-graphics"]');
+  const menuFpsEl = document.getElementById('menu-fps');
   const seasonMenuLabelEl = document.getElementById('season-menu-label');
   const timeSliderWrap = document.getElementById('time-slider-wrap');
   const timeKnob = document.getElementById('time-knob');
@@ -604,6 +614,7 @@ async function init() {
   let seasonProgress = 0.0;
   let savedSeasonTimeH = DEFAULT_TIME_H;
   let shrubsCtrl = null;
+  let lowGraphics = false;
 
   function ensureShrubs() {
     if (shrubsCtrl) return shrubsCtrl;
@@ -679,7 +690,7 @@ async function init() {
     sprayCtrl.setTimeColors(tod.fogColor, sEffectTint);
     landmarksCtrl.setTimeColors(tod.fogColor, sEffectTint);
     landmarksCtrl.setNightGlow(tod.windowEmissive);
-    shadowCtrl.setStaticShadowStrength(tod.staticShadowStrength);
+    shadowCtrl.setStaticShadowStrength(lowGraphics ? 0.0 : tod.staticShadowStrength);
 
     const pct = (currentTimeH - TIME_MIN_H) / (TIME_MAX_H - TIME_MIN_H);
     if (timeKnob) timeKnob.style.left = `${pct * 100}%`;
@@ -691,7 +702,7 @@ async function init() {
 
     // Update light direction immediately for dynamic shadows/glints, and coalesce static tree bake to 1/frame while dragging
     shadowCtrl.setSunDirection(tod.lightDir, { forestCtrl: null, skyDome: null, terrainMat: terrMat });
-    if (skipForestBake) return;
+    if (skipForestBake || lowGraphics) return;
 
     if (immediateBake) {
       if (pendingBakeRaf) {
@@ -823,9 +834,27 @@ async function init() {
     if (followPill) followPill.style.display = visible ? 'inline-flex' : 'none';
   }
 
+  let activeWest = 'high';
+  let westMenuOpen = false;
+  function setWestMenuOpen(open) {
+    westMenuOpen = Boolean(open);
+    if (westMenuOpen) setMenuOpen(false);
+    if (westDropdown && westModeBtn && topBar && westMenuOpen) {
+      const topRect = topBar.getBoundingClientRect();
+      const btnRect = westModeBtn.getBoundingClientRect();
+      const dropW = westDropdown.offsetWidth || 130;
+      const rawLeft = btnRect.left - topRect.left + (btnRect.width - dropW) * 0.5;
+      const maxLeft = Math.max(0, topRect.width - dropW);
+      westDropdown.style.left = `${THREE.MathUtils.clamp(rawLeft, 0, maxLeft)}px`;
+    }
+    if (westDropdown) westDropdown.classList.toggle('is-open', westMenuOpen);
+    if (westModeBtn) westModeBtn.setAttribute('aria-expanded', westMenuOpen ? 'true' : 'false');
+  }
+
   let menuOpen = false;
   function setMenuOpen(open) {
     menuOpen = Boolean(open);
+    if (menuOpen && westMenuOpen) setWestMenuOpen(false);
     if (menuWrap) menuWrap.classList.toggle('is-open', menuOpen);
     if (menuToggleBtn) {
       menuToggleBtn.classList.toggle('is-active', menuOpen);
@@ -836,6 +865,9 @@ async function init() {
   function syncMenuSelection() {
     if (menuFollowDogBtn) {
       menuFollowDogBtn.classList.toggle('is-active', followingDog);
+    }
+    for (const item of westMenuItems) {
+      item.classList.toggle('is-active', activeMode === 'west' && item.dataset.west === activeWest);
     }
   }
 
@@ -1036,8 +1068,9 @@ async function init() {
     computeMountViewQuaternion(savedMountCamPos, transEndQuat);
   }
 
-  function selectViewMode(mode) {
+  function selectViewMode(mode, westVariant = 'high') {
     setMenuOpen(false);
+    setWestMenuOpen(false);
     if (mode === 'mount') {
       returnToMountView();
     } else if (mode === 'top') {
@@ -1054,8 +1087,17 @@ async function init() {
       const ny = sampleTerrainY(-24.5, -47.5);
       enterInspectLandmark('north', 'North Бугель Base Huts', -24.5, ny + 0.5, -47.5, 10, 7, -11);
     } else if (mode === 'west') {
-      const wy = sampleTerrainY(-122.0, -49.5);
-      enterInspectLandmark('west', 'West Бугель Base Huts', -122.0, wy + 0.5, -49.5, 11, 8, -12);
+      activeWest = westVariant === 'mid' || westVariant === 'low' ? westVariant : 'high';
+      if (activeWest === 'mid') {
+        const my = sampleTerrainY(-149.2, -80.4);
+        enterInspectLandmark('west', 'Mid West Бугель', -149.2, my + 0.5, -80.4, 11, 8, -12);
+      } else if (activeWest === 'low') {
+        const ly = sampleTerrainY(-131.6, -128.3);
+        enterInspectLandmark('west', 'Low West Бугель', -131.6, ly + 0.5, -128.3, 11, 8, -12);
+      } else {
+        const wy = sampleTerrainY(-122.0, -49.5);
+        enterInspectLandmark('west', 'High West Бугель', -122.0, wy + 0.5, -49.5, 11, 8, -12);
+      }
     } else if (mode === 'follow') {
       const nextId = pickRandomPersonId(followedSkierId);
       if (nextId >= 0) enterFollowMode(nextId);
@@ -1069,7 +1111,21 @@ async function init() {
   for (const btn of modeButtons) {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (btn.dataset.mode === 'west') {
+        setWestMenuOpen(!westMenuOpen);
+        return;
+      }
       selectViewMode(btn.dataset.mode);
+    });
+  }
+  if (westDropdown) {
+    westDropdown.addEventListener('pointerdown', (e) => e.stopPropagation());
+    westDropdown.addEventListener('pointerup', (e) => e.stopPropagation());
+  }
+  for (const item of westMenuItems) {
+    item.addEventListener('click', (e) => {
+      e.stopPropagation();
+      selectViewMode('west', item.dataset.west);
     });
   }
 
@@ -1127,15 +1183,36 @@ async function init() {
       triggerSeasonSwitch();
     });
   }
+  function setLowGraphics(enabled) {
+    lowGraphics = Boolean(enabled);
+    renderer.shadowMap.enabled = !lowGraphics;
+    sun.castShadow = !lowGraphics;
+    if (menuLowGraphicsBtn) {
+      menuLowGraphicsBtn.classList.toggle('is-active', lowGraphics);
+      menuLowGraphicsBtn.setAttribute('aria-checked', lowGraphics ? 'true' : 'false');
+    }
+    applyTimeOfDay(currentTimeH, { immediateBake: !lowGraphics, skipForestBake: lowGraphics });
+  }
+  if (menuLowGraphicsBtn) {
+    menuLowGraphicsBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setMenuOpen(false);
+      setLowGraphics(!lowGraphics);
+    });
+  }
   window.addEventListener('pointerdown', (e) => {
     if (menuOpen && menuWrap && !menuWrap.contains(e.target)) {
       setMenuOpen(false);
     }
+    if (westMenuOpen && westDropdown && !westDropdown.contains(e.target) && !westModeBtn?.contains(e.target)) {
+      setWestMenuOpen(false);
+    }
   });
 
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && menuOpen) {
+    if (e.key === 'Escape' && (menuOpen || westMenuOpen)) {
       setMenuOpen(false);
+      setWestMenuOpen(false);
       return;
     }
     if (e.key === 'Escape' || e.key === '1') {
@@ -1329,6 +1406,8 @@ async function init() {
     getMacroDofState: () => macroDof.getState(),
     setDofEnabled,
     isDofEnabled: () => dofEnabled,
+    setLowGraphics,
+    isLowGraphics: () => lowGraphics,
     getCustomFocusPoint: () => (customFocusPoint ? customFocusPoint.toArray() : null),
     setTimeOfDay: (h) => applyTimeOfDay(h, { immediateBake: true }),
     getTimeOfDay: () => currentTimeH,
@@ -1417,10 +1496,22 @@ async function init() {
   const sFollowGoal = new THREE.Vector3();
 
   let lastT = performance.now();
+  let fpsFrameCount = 0;
+  let fpsLastTime = lastT;
   function animate(now) {
     requestAnimationFrame(animate);
     const dt = Math.min(0.05, (now - lastT) / 1000);
     lastT = now;
+
+    fpsFrameCount++;
+    const fpsElapsed = now - fpsLastTime;
+    if (fpsElapsed >= 1000) {
+      if (menuFpsEl) {
+        menuFpsEl.textContent = `${Math.round((fpsFrameCount * 1000) / fpsElapsed)} fps`;
+      }
+      fpsFrameCount = 0;
+      fpsLastTime = now;
+    }
 
     viewCuller.updateFromCamera(camera);
     forestCtrl.updateVisibility(viewCuller);
@@ -1456,6 +1547,7 @@ async function init() {
       }
     }
 
+    ghostMat.userData.timeUniform.value = now * 0.001;
     liftsCtrl.advanceLifts(dt);
     skiersCtrl.updateSkiers(dt, now * 0.001, camera.position, viewCuller, followedSkierId);
     if (currentSeason === 'winter') {
@@ -1563,7 +1655,9 @@ async function init() {
       computeMountViewQuaternion(camera.position, camera.quaternion);
     }
 
-    shadowCtrl.updateDynamicShadow(camera, controls.target);
+    if (!lowGraphics) {
+      shadowCtrl.updateDynamicShadow(camera, controls.target);
+    }
 
     if (followedSkierId !== null) {
       const sk = skiersCtrl.getActivePeople()[followedSkierId];
