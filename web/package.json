@@ -4,7 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "chunk-trees": "node scripts/chunk-trees.mjs",
+    "predev": "npm run chunk-trees",
     "dev": "vite",
+    "prebuild": "npm run chunk-trees",
     "build": "vite build",
     "preview": "vite preview",
     "predeploy": "npm run build",

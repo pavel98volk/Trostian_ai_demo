@@ -93,5 +93,11 @@ export function buildWinterAtmosphere(widthU, heightU, isMobile = false) {
     snowGeo.attributes.position.needsUpdate = true;
   }
 
-  return { group, updateAtmosphere };
+  function setTimeColors(mistColor, snowColor, mistOpacity) {
+    if (mistColor) mistMat.color.copy(mistColor);
+    if (typeof mistOpacity === 'number') mistMat.opacity = mistOpacity;
+    if (snowColor) snowMat.color.copy(snowColor);
+  }
+
+  return { group, updateAtmosphere, setTimeColors };
 }

@@ -700,8 +700,9 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY) {
     group.add(snowRoofMesh);
   }
 
+  let windowMat = null;
   if (windowGeos.length > 0) {
-    const windowMat = new THREE.MeshStandardMaterial({
+    windowMat = new THREE.MeshStandardMaterial({
       color: 0xffd794,
       emissive: 0xe89b2d,
       emissiveIntensity: 0.45,
@@ -778,5 +779,11 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY) {
     }
   }
 
-  return { group, updateLandmarks };
+  function setNightGlow(intensity) {
+    if (windowMat) {
+      windowMat.emissiveIntensity = intensity;
+    }
+  }
+
+  return { group, updateLandmarks, setNightGlow };
 }

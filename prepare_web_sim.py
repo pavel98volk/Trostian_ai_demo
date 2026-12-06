@@ -1181,6 +1181,8 @@ def main() -> None:
         np.round(np.clip((a - mn) / max(mx - mn, 1e-5), 0.0, 1.0) * 65535.0).astype(np.uint16)
         for a, (mn, mx) in zip(tree_cols, tree_ranges)
     ]).astype(np.uint16)
+    # Note: separated base_trees / extra_trees layers are managed via generate_tree_layers.py
+    # and spatially chunked at web build time (web/scripts/chunk-trees.mjs).
     tree_u16.tofile(out_dir / "trees_sim_u16.bin")
     print(f"[WEB-PREP] trees_sim_u16.bin: {len(tx_m):,} trees ({tree_u16.nbytes/1024:.0f} KB), h=[{th_m.min():.1f}, {th_m.max():.1f}] m")
 

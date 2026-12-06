@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { HIDDEN_MATRIX } from './culling.js';
 
 function mergeGeometriesSimple(geos) {
   let totalVerts = 0;
@@ -268,6 +269,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
           liftIdx: liftSimData.length,
           pos: new THREE.Vector3(top.x, top.y - 0.07, top.z),
           radius: crossHalf * 0.95,
+          wasVisible: true,
         });
       } else {
         for (const endPt of [cLeft, cRight]) {
@@ -316,6 +318,11 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
     const upCable = buildCableSamples(upCablePts);
     const downCable = buildCableSamples(downCablePts.slice().reverse());
 
+    const bounds = new THREE.Box3();
+    for (const p of upCable.samples) bounds.expandByPoint(p);
+    for (const p of downCable.samples) bounds.expandByPoint(p);
+    bounds.expandByScalar(1.8);
+
     const spacing = isChair ? 2.55 : isRopeTow ? 1.55 : 1.65;
     const nCarriers = Math.max(4, Math.floor(upCable.totalLen / spacing));
 
@@ -328,6 +335,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
       crossHalf,
       upCable,
       downCable,
+      bounds,
       nCarriers,
       speedU: isRopeTow ? 0 : isChair ? 0.62 : 0.72,
       phase: 0,
@@ -449,6 +457,9 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
   if (chairInst.instanceColor) chairInst.instanceColor.needsUpdate = true;
 
   group.add(tbarCordInst, tbarStemInst, tbarStickInst, chairInst);
+  for (const inst of [stationWheelInst, tbarCordInst, tbarStemInst, tbarStickInst, chairInst]) {
+    inst.frustumCulled = false;
+  }
 
   let tIdx = 0;
   let cIdx = 0;
@@ -462,6 +473,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
         isOccupied: false,
         barPos: new THREE.Vector3(),
         barYaw: 0,
+        wasVisible: true,
       });
       ls.carriers.push({
         baseU: k / ls.nCarriers,
@@ -471,6 +483,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
         isOccupied: false,
         barPos: new THREE.Vector3(),
         barYaw: 0,
+        wasVisible: true,
       });
     }
   }
@@ -508,12 +521,53 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
     }
   }
 
-  function updateCarrierVisuals() {
+  function updateCarrierVisuals(culler = null) {
+    let chairsDirty = false;
+    let tbarsDirty = false;
+    let wheelsDirty = false;
+
+    const hideCarrier = (ls, car) => {
+      if (ls.isChair) {
+        chairInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+        chairsDirty = true;
+      } else {
+        tbarCordInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+        tbarStemInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+        tbarStickInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+        tbarsDirty = true;
+      }
+    };
+
     for (const ls of liftSimData) {
+      const liftVisible = !culler || culler.isBoxInVisualView(ls.bounds);
+      if (!liftVisible) {
+        for (const car of ls.carriers) {
+          if (car.wasVisible) {
+            hideCarrier(ls, car);
+            car.wasVisible = false;
+          }
+          if (culler) culler.stats.carriersCulled++;
+        }
+        continue;
+      }
+
       for (const car of ls.carriers) {
         const u = (car.baseU + ls.phase) % 1.0;
         const cable = car.side === 'up' ? ls.upCable : ls.downCable;
         sampleCableInto(cable, u, sPos, sDir);
+
+        const visible = !culler || culler.isInVisualView(sPos, 1.4);
+        if (!visible) {
+          if (car.wasVisible) {
+            hideCarrier(ls, car);
+            car.wasVisible = false;
+          }
+          if (culler) culler.stats.carriersCulled++;
+          continue;
+        }
+
+        car.wasVisible = true;
+        if (culler) culler.stats.carriersVisible++;
 
         if (ls.isChair) {
           const yaw = Math.atan2(sDir.x, sDir.z);
@@ -521,6 +575,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
           sScale.set(1, 1, 1);
           sMat.compose(sPos, sQuat, sScale);
           chairInst.setMatrixAt(car.instIdx, sMat);
+          chairsDirty = true;
         } else {
           let yaw;
           if (car.isOccupied) {
@@ -552,23 +607,42 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
           sScale.set(1, 1, 1);
           sMat.compose(sBar, sQuat, sScale);
           tbarStickInst.setMatrixAt(car.instIdx, sMat);
+          tbarsDirty = true;
         }
       }
     }
+
     for (let i = 0; i < stationWheels.length; i++) {
       const sw = stationWheels[i];
+      const visible = !culler || culler.isInVisualView(sw.pos, 1.0);
+      if (!visible) {
+        if (sw.wasVisible) {
+          stationWheelInst.setMatrixAt(i, HIDDEN_MATRIX);
+          wheelsDirty = true;
+          sw.wasVisible = false;
+        }
+        if (culler) culler.stats.wheelsCulled++;
+        continue;
+      }
+
+      sw.wasVisible = true;
+      if (culler) culler.stats.wheelsVisible++;
       const ls = liftSimData[sw.liftIdx];
       const angle = ls ? (ls.phase * ls.upCable.totalLen) / sw.radius : 0;
       sQuat.setFromAxisAngle(yAxis, -angle);
       sScale.set(sw.radius, 1, sw.radius);
       sMat.compose(sw.pos, sQuat, sScale);
       stationWheelInst.setMatrixAt(i, sMat);
+      wheelsDirty = true;
     }
-    stationWheelInst.instanceMatrix.needsUpdate = true;
-    tbarCordInst.instanceMatrix.needsUpdate = true;
-    tbarStemInst.instanceMatrix.needsUpdate = true;
-    tbarStickInst.instanceMatrix.needsUpdate = true;
-    chairInst.instanceMatrix.needsUpdate = true;
+
+    if (wheelsDirty) stationWheelInst.instanceMatrix.needsUpdate = true;
+    if (tbarsDirty) {
+      tbarCordInst.instanceMatrix.needsUpdate = true;
+      tbarStemInst.instanceMatrix.needsUpdate = true;
+      tbarStickInst.instanceMatrix.needsUpdate = true;
+    }
+    if (chairsDirty) chairInst.instanceMatrix.needsUpdate = true;
   }
 
   function getCarrierPoseInto(liftState, car, outPos, outDir) {

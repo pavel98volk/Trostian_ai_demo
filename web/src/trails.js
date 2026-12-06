@@ -31,6 +31,7 @@ const TRAIL_FRAGMENT_SHADER = /* glsl */ `
   uniform float uLife;
   uniform vec3 uFogColor;
   uniform float uFogDensity;
+  uniform vec3 uTint;
 
   varying vec2 vUv;
   varying float vBirth;
@@ -72,7 +73,7 @@ const TRAIL_FRAGMENT_SHADER = /* glsl */ `
     }
 
     // Cool blue-grey shadow in compacted snow grooves
-    vec3 grooveColor = mix(vec3(0.83, 0.89, 0.96), vec3(0.45, 0.60, 0.78), tracks);
+    vec3 grooveColor = mix(vec3(0.83, 0.89, 0.96), vec3(0.45, 0.60, 0.78), tracks) * uTint;
     float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vViewDist * vViewDist);
     vec3 color = mix(grooveColor, uFogColor, clamp(fogFactor, 0.0, 1.0));
 
@@ -136,6 +137,7 @@ export function buildSkiTrails(isMobile = false) {
       uLife: { value: 6.5 },
       uFogColor: { value: new THREE.Color('#d6e3ef') },
       uFogDensity: { value: 0.00072 },
+      uTint: { value: new THREE.Color('#ffffff') },
     },
     transparent: true,
     depthWrite: false,
@@ -235,5 +237,10 @@ export function buildSkiTrails(isMobile = false) {
     }
   }
 
-  return { mesh, addTrailSegment, update };
+  function setTimeColors(fogColor, tintColor) {
+    if (fogColor) mat.uniforms.uFogColor.value.copy(fogColor);
+    if (tintColor) mat.uniforms.uTint.value.copy(tintColor);
+  }
+
+  return { mesh, addTrailSegment, update, setTimeColors };
 }

@@ -1,0 +1,162 @@
+import * as THREE from 'three';
+import { createSpruceMaterial } from './materials.js';
+
+function createSpruceGeometry(isMobile) {
+  if (isMobile) {
+    // Lean 5-sided open-bottom spruce cone (5 tris/tree) for smartphone GPU speed
+    const cone = new THREE.ConeGeometry(1.0, 1.0, 5, 1, true);
+    cone.translate(0, 0.5, 0);
+    return cone;
+  }
+  // 2-tier 5-sided open-bottom spruce (10 tris/tree); base flush at y=0.0
+  const lower = new THREE.ConeGeometry(1.0, 0.72, 5, 1, true);
+  lower.translate(0, 0.36, 0);
+  const upper = new THREE.ConeGeometry(0.68, 0.56, 5, 1, true);
+  upper.translate(0, 0.72, 0);
+
+  const p1 = lower.attributes.position.array;
+  const n1 = lower.attributes.normal.array;
+  const i1 = lower.index.array;
+  const p2 = upper.attributes.position.array;
+  const n2 = upper.attributes.normal.array;
+  const i2 = upper.index.array;
+
+  const v1 = lower.attributes.position.count;
+  const pos = new Float32Array(p1.length + p2.length);
+  const norm = new Float32Array(n1.length + n2.length);
+  const idx = new Uint32Array(i1.length + i2.length);
+
+  pos.set(p1, 0);
+  pos.set(p2, p1.length);
+  norm.set(n1, 0);
+  norm.set(n2, n1.length);
+  idx.set(i1, 0);
+  for (let k = 0; k < i2.length; k++) idx[i1.length + k] = i2[k] + v1;
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  return geo;
+}
+
+const frac = (v) => v - Math.floor(v);
+
+/**
+ * Builds the spatially chunked Carpathian spruce forest (`base_trees` + `extra_trees`)
+ * with shared geometry/material, zero LOD, consistent shadow casting on every chunk,
+ * and pre-expanded shadow-aware bounding boxes for widened-frustum culling.
+ */
+export function buildChunkedForest({ chunksMeta, treesU16, isMobile }) {
+  const group = new THREE.Group();
+  group.name = 'ChunkedForest';
+
+  const treeGeo = createSpruceGeometry(isMobile);
+  const treeMat = createSpruceMaterial();
+  const ranges = chunksMeta.ranges;
+  const dec = (valU16, k) => ranges[k][0] + (valU16 / 65535.0) * (ranges[k][1] - ranges[k][0]);
+
+  const treeObstacles = new Float32Array(chunksMeta.totalTrees * 3);
+  const dummy = new THREE.Object3D();
+  const cTree = new THREE.Color();
+  const forestBounds = new THREE.Box3();
+
+  const chunks = [];
+  for (const ch of chunksMeta.chunks) {
+    const mesh = new THREE.InstancedMesh(treeGeo, treeMat, ch.count);
+    mesh.name = ch.id;
+    // Tree shadows come from the semi-baked static tree shadow map (re-baked only on sun/time-of-day change)
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+    // Visibility is driven cleanly per-chunk via viewCuller.isBoxInForestView(cullBounds)
+    mesh.frustumCulled = false;
+
+    for (let j = 0; j < ch.count; j++) {
+      const globalIdx = ch.offset + j;
+      const b = globalIdx * 6;
+      const x = dec(treesU16[b + 0], 0);
+      const y = dec(treesU16[b + 1], 1);
+      const z = dec(treesU16[b + 2], 2);
+      const h = dec(treesU16[b + 3], 3);
+      const r = dec(treesU16[b + 4], 4);
+      const seed = dec(treesU16[b + 5], 5);
+
+      const hRand = frac(Math.sin(x * 12.9898 + z * 78.233 + seed * 37.719) * 43758.5453);
+      const wRand = frac(Math.sin(x * 39.3467 + z * 11.135 + seed * 83.155) * 24634.6345);
+      const cRand = frac(Math.sin(x * 73.156 + z * 52.235 + seed * 19.417) * 61293.1234);
+      const sRand = frac(Math.sin(x * 27.482 + z * 91.714 + seed * 61.903) * 19283.7465);
+
+      // Lower bases slightly deeper into steep terrain while adding +0.08u height so crowns stay unchanged
+      const hVar = h * (0.70 + hRand * 0.62) + 0.08;
+      const rVar = r * (0.72 + wRand * 0.58);
+      const rX = rVar * (0.94 + sRand * 0.12);
+      const rZ = rVar * (1.06 - sRand * 0.12);
+
+      treeObstacles[globalIdx * 3 + 0] = x;
+      treeObstacles[globalIdx * 3 + 1] = z;
+      treeObstacles[globalIdx * 3 + 2] = rVar;
+
+      dummy.position.set(x, y - 0.16, z);
+      dummy.rotation.set(0, seed * Math.PI * 2, 0);
+      dummy.scale.set(rX, hVar, rZ);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(j, dummy.matrix);
+
+      const hue = 0.33 + cRand * 0.11;
+      const sat = 0.30 + sRand * 0.28;
+      const light = 0.075 + (0.55 * seed + 0.45 * (1.0 - cRand)) * 0.125;
+      cTree.setHSL(hue, sat, light);
+      mesh.setColorAt(j, cTree);
+    }
+
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    group.add(mesh);
+
+    const bounds = new THREE.Box3(
+      new THREE.Vector3(ch.boundsMin[0], ch.boundsMin[1] - 0.10, ch.boundsMin[2]),
+      new THREE.Vector3(ch.boundsMax[0], ch.boundsMax[1], ch.boundsMax[2])
+    );
+    forestBounds.union(bounds);
+
+    // Off-screen tree shadows are already preserved in the static shadow map, so chunks only need visual margin
+    const cullBounds = bounds.clone().expandByScalar(4.0);
+
+    chunks.push({
+      id: ch.id,
+      mesh,
+      count: ch.count,
+      baseCount: ch.baseCount,
+      extraCount: ch.extraCount,
+      bounds,
+      cullBounds,
+    });
+  }
+
+  function updateVisibility(viewCuller) {
+    for (let i = 0; i < chunks.length; i++) {
+      const ch = chunks[i];
+      const vis = viewCuller.isBoxInForestView(ch.cullBounds);
+      ch.mesh.visible = vis;
+      if (vis) {
+        viewCuller.stats.treeChunksVisible += 1;
+        viewCuller.stats.treesVisible += ch.count;
+      } else {
+        viewCuller.stats.treeChunksCulled += 1;
+        viewCuller.stats.treesCulled += ch.count;
+      }
+    }
+  }
+
+  return {
+    group,
+    treeMat,
+    chunks,
+    forestBounds,
+    treeObstacles,
+    totalTrees: chunksMeta.totalTrees,
+    baseTrees: chunksMeta.baseTrees,
+    extraTrees: chunksMeta.extraTrees,
+    updateVisibility,
+  };
+}

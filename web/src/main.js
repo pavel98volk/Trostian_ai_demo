@@ -4,7 +4,6 @@ import {
   createHorizonMaterial,
   createOldPaintedMetalMaterial,
   createSnowTerrainMaterial,
-  createSpruceMaterial,
   createWinterSkyDome,
 } from './materials.js';
 import { buildSkiLifts } from './lifts.js';
@@ -14,45 +13,15 @@ import { buildSkiTrails } from './trails.js';
 import { buildSnowSpray } from './snowSpray.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildMountainDog } from './dog.js';
-
-function createSpruceGeometry(isMobile) {
-  if (isMobile) {
-    // Lean 5-sided open-bottom spruce cone (5 tris/tree) for smartphone GPU speed
-    const cone = new THREE.ConeGeometry(1.0, 1.0, 5, 1, true);
-    cone.translate(0, 0.5, 0);
-    return cone;
-  }
-  // 2-tier 5-sided open-bottom spruce (10 tris/tree)
-  const lower = new THREE.ConeGeometry(1.0, 0.68, 5, 1, true);
-  lower.translate(0, 0.36, 0);
-  const upper = new THREE.ConeGeometry(0.68, 0.56, 5, 1, true);
-  upper.translate(0, 0.72, 0);
-
-  const p1 = lower.attributes.position.array;
-  const n1 = lower.attributes.normal.array;
-  const i1 = lower.index.array;
-  const p2 = upper.attributes.position.array;
-  const n2 = upper.attributes.normal.array;
-  const i2 = upper.index.array;
-
-  const v1 = lower.attributes.position.count;
-  const pos = new Float32Array(p1.length + p2.length);
-  const norm = new Float32Array(n1.length + n2.length);
-  const idx = new Uint32Array(i1.length + i2.length);
-
-  pos.set(p1, 0);
-  pos.set(p2, p1.length);
-  norm.set(n1, 0);
-  norm.set(n2, n1.length);
-  idx.set(i1, 0);
-  for (let k = 0; k < i2.length; k++) idx[i1.length + k] = i2[k] + v1;
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
-  geo.setIndex(new THREE.BufferAttribute(idx, 1));
-  return geo;
-}
+import { createViewCuller } from './culling.js';
+import { buildChunkedForest } from './forest.js';
+import { createShadowSystem } from './shadows.js';
+import {
+  DEFAULT_TIME_H,
+  TIME_MAX_H,
+  TIME_MIN_H,
+  evaluateTimeOfDay,
+} from './timeOfDay.js';
 
 async function fetchBin(url, TypedArrayCtor) {
   const r = await fetch(url);
@@ -76,49 +45,58 @@ async function init() {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobile ? 1.5 : 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.06;
+  renderer.toneMappingExposure = 1.02;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.FogExp2('#d6e3ef', 0.00072);
+  scene.fog = new THREE.FogExp2('#d2e2f2', 0.00068);
 
   const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.5, 4000);
 
-  const sunDir = new THREE.Vector3(-0.62, 0.40, 0.67).normalize();
-  scene.add(createWinterSkyDome(sunDir));
+  let currentTimeH = DEFAULT_TIME_H;
+  const initTod = evaluateTimeOfDay(currentTimeH);
+  const sunDir = initTod.lightDir.clone();
+  const skyDome = createWinterSkyDome(initTod.sunDir);
+  scene.add(skyDome);
 
-  const sun = new THREE.DirectionalLight('#fff2da', 2.85);
-  sun.position.copy(sunDir).multiplyScalar(340);
+  // Alpine winter sun with richer diorama ambient fill and soft shadow penumbra
+  const sun = new THREE.DirectionalLight('#ffefd6', initTod.sunIntensity);
+  sun.position.copy(sunDir).multiplyScalar(300);
   sun.castShadow = true;
   const shadowRes = isMobile ? 2048 : 4096;
   sun.shadow.mapSize.set(shadowRes, shadowRes);
-  sun.shadow.camera.near = 20;
-  sun.shadow.camera.far = 900;
-  sun.shadow.camera.left = -220;
-  sun.shadow.camera.right = 220;
-  sun.shadow.camera.top = 220;
-  sun.shadow.camera.bottom = -220;
-  sun.shadow.bias = -0.00045;
-  sun.shadow.normalBias = 0.04;
+  sun.shadow.camera.near = 25;
+  sun.shadow.camera.far = 560;
+  sun.shadow.camera.left = -215;
+  sun.shadow.camera.right = 215;
+  sun.shadow.camera.top = 215;
+  sun.shadow.camera.bottom = -215;
+  sun.shadow.bias = -0.00008;
+  sun.shadow.normalBias = 0.03;
+  sun.shadow.radius = initTod.dynamicShadowRadius;
   scene.add(sun);
+  scene.add(sun.target);
 
-  const hemi = new THREE.HemisphereLight('#92bfe8', '#c6d6e6', 0.98);
+  const hemi = new THREE.HemisphereLight('#7caee5', '#b0c7de', initTod.hemiIntensity);
   scene.add(hemi);
 
-  const fillLight = new THREE.DirectionalLight('#b9d7f5', 0.45);
+  const fillLight = new THREE.DirectionalLight('#b0cce9', initTod.fillIntensity);
   fillLight.position.set(220, 120, -210);
   scene.add(fillLight);
 
+  const shadowCtrl = createShadowSystem({ renderer, scene, sun, sunDir, isMobile });
+
   const texLoader = new THREE.TextureLoader();
   const assetUrl = (name) => `${import.meta.env.BASE_URL}assets/${name}`;
-  const [meta, terrainU16, horVerts, horIdx, treesU16, liftsData, skiGraph, landmarksData, normalTex, surfaceTex, roadTex] = await Promise.all([
+  const [meta, terrainU16, horVerts, horIdx, chunksMeta, treesU16, liftsData, skiGraph, landmarksData, normalTex, surfaceTex, roadTex] = await Promise.all([
     fetch(assetUrl('sim_meta.json')).then((r) => r.json()),
     fetchBin(assetUrl('terrain_hi_u16.bin'), Uint16Array),
     fetchBin(assetUrl('horizon_lo.bin'), Float32Array),
     fetchBin(assetUrl('horizon_lo_idx.bin'), Uint32Array),
-    fetchBin(assetUrl('trees_sim_u16.bin'), Uint16Array),
+    fetch(assetUrl('trees_chunks.json')).then((r) => r.json()),
+    fetchBin(assetUrl('trees_chunks_u16.bin'), Uint16Array),
     fetch(assetUrl('lifts_sim.json')).then((r) => r.json()),
     fetch(assetUrl('ski_graph.json')).then((r) => r.json()),
     fetch(assetUrl('landmarks.json')).then((r) => r.json()),
@@ -227,7 +205,8 @@ async function init() {
     }
   }
   terrGeo.computeVertexNormals();
-  const terrMesh = new THREE.Mesh(terrGeo, createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, sunDir));
+  const terrMat = createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, sunDir);
+  const terrMesh = new THREE.Mesh(terrGeo, terrMat);
   terrMesh.receiveShadow = true;
   scene.add(terrMesh);
 
@@ -259,58 +238,9 @@ async function init() {
   horMesh.receiveShadow = true;
   scene.add(horMesh);
 
-  // 3. Instanced Carpathian Spruce Forest (~34k uniform trees decoded from Uint16)
-  const nTrees = meta.trees.n_trees;
-  const ranges = meta.trees.ranges;
-  const dec = (valU16, k) => ranges[k][0] + (valU16 / 65535.0) * (ranges[k][1] - ranges[k][0]);
-
-  const treeGeo = createSpruceGeometry(isMobile);
-  const treeMesh = new THREE.InstancedMesh(treeGeo, createSpruceMaterial(), nTrees);
-  treeMesh.castShadow = true;
-  treeMesh.receiveShadow = true;
-
-  const dummy = new THREE.Object3D();
-  const cTree = new THREE.Color();
-  const treeObstacles = new Float32Array(nTrees * 3);
-  const frac = (v) => v - Math.floor(v);
-  for (let i = 0; i < nTrees; i++) {
-    const b = i * 6;
-    const x = dec(treesU16[b + 0], 0);
-    const y = dec(treesU16[b + 1], 1);
-    const z = dec(treesU16[b + 2], 2);
-    const h = dec(treesU16[b + 3], 3);
-    const r = dec(treesU16[b + 4], 4);
-    const seed = dec(treesU16[b + 5], 5);
-
-    const hRand = frac(Math.sin(x * 12.9898 + z * 78.233 + seed * 37.719) * 43758.5453);
-    const wRand = frac(Math.sin(x * 39.3467 + z * 11.135 + seed * 83.155) * 24634.6345);
-    const cRand = frac(Math.sin(x * 73.156 + z * 52.235 + seed * 19.417) * 61293.1234);
-    const sRand = frac(Math.sin(x * 27.482 + z * 91.714 + seed * 61.903) * 19283.7465);
-
-    const hVar = h * (0.70 + hRand * 0.62);
-    const rVar = r * (0.72 + wRand * 0.58);
-    const rX = rVar * (0.94 + sRand * 0.12);
-    const rZ = rVar * (1.06 - sRand * 0.12);
-
-    treeObstacles[i * 3 + 0] = x;
-    treeObstacles[i * 3 + 1] = z;
-    treeObstacles[i * 3 + 2] = rVar;
-
-    dummy.position.set(x, y - 0.08, z);
-    dummy.rotation.set(0, seed * Math.PI * 2, 0);
-    dummy.scale.set(rX, hVar, rZ);
-    dummy.updateMatrix();
-    treeMesh.setMatrixAt(i, dummy.matrix);
-
-    const hue = 0.33 + cRand * 0.11;
-    const sat = 0.30 + sRand * 0.28;
-    const light = 0.075 + (0.55 * seed + 0.45 * (1.0 - cRand)) * 0.125;
-    cTree.setHSL(hue, sat, light);
-    treeMesh.setColorAt(i, cTree);
-  }
-  treeMesh.instanceMatrix.needsUpdate = true;
-  if (treeMesh.instanceColor) treeMesh.instanceColor.needsUpdate = true;
-  scene.add(treeMesh);
+  // 3. Spatially Chunked Carpathian Spruce Forest (base_trees + gap-filling extra_trees)
+  const forestCtrl = buildChunkedForest({ chunksMeta, treesU16, isMobile });
+  scene.add(forestCtrl.group);
 
   // 4. Blue/Red Chairlift, S-Bar Seats & Blue П-Shaped Bugels
   const metalMat = createOldPaintedMetalMaterial();
@@ -342,7 +272,7 @@ async function init() {
     skiGraph,
     liftsData,
     landmarksData,
-    treeObstacles,
+    treeObstacles: forestCtrl.treeObstacles,
     sampleTerrainY,
     sampleTerrainNormal,
     sprayController: sprayCtrl,
@@ -353,12 +283,137 @@ async function init() {
   const atmoCtrl = buildWinterAtmosphere(widthU, heightU, isMobile);
   scene.add(atmoCtrl.group);
 
-  // --- 7. Permanent View Mode Slider & Skier Click-to-Follow ---
+  // Inject semi-baked static tree shadow lookup across scene materials
+  shadowCtrl.attachToScene(scene, {
+    skipObjects: [skyDome, horMesh, trailsCtrl.mesh, sprayCtrl.points, atmoCtrl.group],
+    spruceMat: forestCtrl.treeMat,
+  });
+
+  // --- 7. Permanent View Mode Slider, Time-of-Day Slider & Skier Click-to-Follow ---
   const modeSlider = document.getElementById('mode-slider');
   const modeThumb = document.getElementById('mode-thumb');
   const modeButtons = Array.from(document.querySelectorAll('#mode-slider .mode-btn'));
+  const timeSliderWrap = document.getElementById('time-slider-wrap');
+  const timeKnob = document.getElementById('time-knob');
+  const timeLabelEl = document.getElementById('time-label');
   const followPill = document.getElementById('follow-pill');
   const followStatusEl = document.getElementById('follow-status');
+
+  const pendingBakeLightDir = new THREE.Vector3();
+  let pendingBakeRaf = 0;
+
+  function applyTimeOfDay(hours, { immediateBake = false } = {}) {
+    currentTimeH = THREE.MathUtils.clamp(hours, TIME_MIN_H, TIME_MAX_H);
+    const tod = evaluateTimeOfDay(currentTimeH);
+
+    sun.color.copy(tod.sunColor);
+    sun.intensity = tod.sunIntensity;
+    sun.shadow.radius = tod.dynamicShadowRadius;
+
+    hemi.color.copy(tod.hemiSkyColor);
+    hemi.groundColor.copy(tod.hemiGroundColor);
+    hemi.intensity = tod.hemiIntensity;
+
+    fillLight.color.copy(tod.fillColor);
+    fillLight.intensity = tod.fillIntensity;
+
+    renderer.toneMappingExposure = tod.exposure;
+    scene.fog.color.copy(tod.fogColor);
+    document.body.style.background = `#${tod.fogColor.getHexString()}`;
+
+    const skyU = skyDome.material.uniforms;
+    skyU.uZenith.value.copy(tod.zenithColor);
+    skyU.uHorizon.value.copy(tod.horizonColor);
+    skyU.uSunGlow.value.copy(tod.sunGlowColor);
+    skyU.uStarAlpha.value = tod.starAlpha;
+    skyU.uSunDir.value.copy(tod.sunDir);
+
+    atmoCtrl.setTimeColors(tod.mistColor, tod.snowColor, tod.mistOpacity);
+    trailsCtrl.setTimeColors(tod.fogColor, tod.trailTint);
+    landmarksCtrl.setNightGlow(tod.windowEmissive);
+    shadowCtrl.setStaticShadowStrength(tod.staticShadowStrength);
+
+    const pct = (currentTimeH - TIME_MIN_H) / (TIME_MAX_H - TIME_MIN_H);
+    if (timeKnob) timeKnob.style.left = `${pct * 100}%`;
+    if (timeLabelEl) timeLabelEl.textContent = tod.formatted;
+    if (timeSliderWrap) {
+      timeSliderWrap.setAttribute('aria-valuenow', currentTimeH.toFixed(2));
+      timeSliderWrap.setAttribute('aria-valuetext', tod.formatted);
+    }
+
+    // Update light direction immediately for dynamic shadows/glints, and coalesce static tree bake to 1/frame while dragging
+    shadowCtrl.setSunDirection(tod.lightDir, { forestCtrl: null, skyDome: null, terrainMat: terrMat });
+    if (immediateBake) {
+      if (pendingBakeRaf) {
+        cancelAnimationFrame(pendingBakeRaf);
+        pendingBakeRaf = 0;
+      }
+      shadowCtrl.setSunDirection(tod.lightDir, { forestCtrl, skyDome: null, terrainMat: terrMat });
+    } else {
+      pendingBakeLightDir.copy(tod.lightDir);
+      if (!pendingBakeRaf) {
+        pendingBakeRaf = requestAnimationFrame(() => {
+          pendingBakeRaf = 0;
+          shadowCtrl.setSunDirection(pendingBakeLightDir, {
+            forestCtrl,
+            skyDome: null,
+            terrainMat: terrMat,
+          });
+        });
+      }
+    }
+  }
+
+  applyTimeOfDay(DEFAULT_TIME_H, { immediateBake: true });
+
+  if (timeSliderWrap) {
+    let draggingTime = false;
+    const updateFromClientX = (clientX) => {
+      const rect = timeSliderWrap.getBoundingClientRect();
+      if (rect.width <= 1) return;
+      const pct = THREE.MathUtils.clamp((clientX - rect.left) / rect.width, 0, 1);
+      applyTimeOfDay(TIME_MIN_H + pct * (TIME_MAX_H - TIME_MIN_H));
+    };
+
+    timeSliderWrap.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      draggingTime = true;
+      timeSliderWrap.setPointerCapture(e.pointerId);
+      timeSliderWrap.classList.add('is-dragging');
+      updateFromClientX(e.clientX);
+    });
+
+    timeSliderWrap.addEventListener('pointermove', (e) => {
+      if (!draggingTime) return;
+      e.stopPropagation();
+      updateFromClientX(e.clientX);
+    });
+
+    const endDrag = (e) => {
+      if (!draggingTime) return;
+      e.stopPropagation();
+      draggingTime = false;
+      timeSliderWrap.classList.remove('is-dragging');
+      if (timeSliderWrap.hasPointerCapture(e.pointerId)) {
+        timeSliderWrap.releasePointerCapture(e.pointerId);
+      }
+    };
+
+    timeSliderWrap.addEventListener('pointerup', endDrag);
+    timeSliderWrap.addEventListener('pointercancel', endDrag);
+
+    timeSliderWrap.addEventListener('keydown', (e) => {
+      const step = e.shiftKey ? 1.0 : 0.25;
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        applyTimeOfDay(currentTimeH - step, { immediateBake: true });
+      } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        applyTimeOfDay(currentTimeH + step, { immediateBake: true });
+      }
+    });
+  }
 
   let activeMode = 'mount';
   let followedSkierId = null;
@@ -743,13 +798,29 @@ async function init() {
     isMobile,
     camera,
     controls,
-    nTrees,
+    nTrees: forestCtrl.totalTrees,
+    forestInfo: {
+      totalTrees: forestCtrl.totalTrees,
+      baseTrees: forestCtrl.baseTrees,
+      extraTrees: forestCtrl.extraTrees,
+      chunkCount: forestCtrl.chunks.length,
+    },
     nRoutes: skiGraph.routes.length,
     nLifts: liftsData.length,
     nSkiers: skiersCtrl.skiers.length,
     landmarks: landmarksData,
     enterFollowMode,
     enterFollowDogMode,
+    getCullingStats: () => viewCuller.getStats(),
+    getShadowStats: () => shadowCtrl.getStats(),
+    setTimeOfDay: (h) => applyTimeOfDay(h, { immediateBake: true }),
+    getTimeOfDay: () => currentTimeH,
+    setSunDirection: (x, y, z) =>
+      shadowCtrl.setSunDirection(new THREE.Vector3(x, y, z), {
+        forestCtrl,
+        skyDome,
+        terrainMat: terrMat,
+      }),
     getDogState: () => dogCtrl.getStateSummary(),
     getDogScreenPos: () => {
       const v = new THREE.Vector3(dogCtrl.pos.x, dogCtrl.pos.y + 0.14, dogCtrl.pos.z).project(camera);
@@ -817,6 +888,13 @@ async function init() {
     },
   };
 
+  const viewCuller = createViewCuller({
+    fovPaddingDeg: 22,
+    trailPaddingDeg: 32,
+    forestPaddingDeg: 36,
+    forestNearDist: 16,
+  });
+
   const sSkierDelta = new THREE.Vector3();
   const sFollowGoal = new THREE.Vector3();
 
@@ -826,13 +904,15 @@ async function init() {
     const dt = Math.min(0.05, (now - lastT) / 1000);
     lastT = now;
 
+    viewCuller.updateFromCamera(camera);
+    forestCtrl.updateVisibility(viewCuller);
     liftsCtrl.advanceLifts(dt);
-    skiersCtrl.updateSkiers(dt, now * 0.001, camera.position);
+    skiersCtrl.updateSkiers(dt, now * 0.001, camera.position, viewCuller, followedSkierId);
     dogCtrl.update(dt, now * 0.001, skiersCtrl.skiers, camera.position);
     trailsCtrl.update(now * 0.001);
     sprayCtrl.update(now * 0.001, renderer.domElement.height);
     landmarksCtrl.updateLandmarks(now * 0.001);
-    liftsCtrl.updateCarrierVisuals();
+    liftsCtrl.updateCarrierVisuals(viewCuller);
     atmoCtrl.updateAtmosphere(dt);
 
     if (transMode !== 'none') {
@@ -925,6 +1005,7 @@ async function init() {
       computeMountViewQuaternion(camera.position, camera.quaternion);
     }
 
+    shadowCtrl.updateDynamicShadow(camera, controls.target);
     renderer.render(scene, camera);
   }
   requestAnimationFrame(animate);

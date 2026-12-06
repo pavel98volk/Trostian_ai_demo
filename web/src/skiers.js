@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { HIDDEN_MATRIX } from './culling.js';
 
 function mergeBodyPartsWithSit(parts, sitParts = null) {
   let totalV = 0;
@@ -677,6 +678,7 @@ export function buildSkiersSimulation(
       brakeStartYaw: 0,
       brakeTargetYaw: 0,
       queueSnap: false,
+      wasVisible: true,
       hasLastTrail: false,
       lastTrailPos: new THREE.Vector3(),
       lastTrailWidth: isSnowboarder ? 0.15 : 0.11,
@@ -950,7 +952,33 @@ export function buildSkiersSimulation(
     }
   }
 
-  function updateSkiers(dt, elapsedSec = 0, camPos = null) {
+  function updateSkiers(dt, elapsedSec = 0, camPos = null, culler = null, forceVisibleId = -1) {
+    let skisDirty = false;
+    let boardsDirty = false;
+    let stdDirty = false;
+    let aeroDirty = false;
+    let snbDirty = false;
+
+    const hideSkierVisuals = (sk) => {
+      if (sk.isSnowboarder) {
+        boardInst.setMatrixAt(sk.gearSlot, HIDDEN_MATRIX);
+        boardsDirty = true;
+      } else {
+        skisInst.setMatrixAt(sk.gearSlot, HIDDEN_MATRIX);
+        skisDirty = true;
+      }
+      if (sk.role === 'snb') {
+        snbBodyInst.setMatrixAt(sk.modelSlot, HIDDEN_MATRIX);
+        snbDirty = true;
+      } else if (sk.role === 'aero') {
+        aeroBodyInst.setMatrixAt(sk.modelSlot, HIDDEN_MATRIX);
+        aeroDirty = true;
+      } else {
+        stdBodyInst.setMatrixAt(sk.modelSlot, HIDDEN_MATRIX);
+        stdDirty = true;
+      }
+    };
+
     for (const ls of liftSimData) {
       for (const car of ls.carriers) car.isOccupied = false;
     }
@@ -1009,6 +1037,8 @@ export function buildSkiersSimulation(
     // 2. Advance every person
     for (let i = 0; i < skiers.length; i++) {
       const sk = skiers[i];
+      const forceVis = sk.id === forceVisibleId;
+      let inVisual = true;
       let bodyYOff = 0;
       let gearYaw = sk.yaw;
       let isSitting = 0;
@@ -1034,12 +1064,16 @@ export function buildSkiersSimulation(
         }
         sk.yaw = Math.atan2(sUpDir.x, sUpDir.z);
         sk.bodyYaw = sk.yaw;
-        sampleSkiSurface(sWaitPos.x, sWaitPos.z, sk.yaw);
-        sk.pos.set(sWaitPos.x, sSkiSurf.y, sWaitPos.z);
-        sk.skiPitch = sSkiSurf.pitch;
-        sk.terrainRoll = sSkiSurf.terrainRoll;
+        sk.pos.copy(sWaitPos);
         sk.roll = 0;
         sk.hasLastTrail = false;
+        inVisual = forceVis || !culler || culler.isInVisualView(sk.pos, 1.2);
+        if (inVisual) {
+          sampleSkiSurface(sWaitPos.x, sWaitPos.z, sk.yaw);
+          sk.pos.y = sSkiSurf.y;
+          sk.skiPitch = sSkiSurf.pitch;
+          sk.terrainRoll = sSkiSurf.terrainRoll;
+        }
       } else if (sk.state === 'QUEUE_MID') {
         const ls = liftSimData[sk.liftId];
         const mqIdx = Math.max(0, midQueues[sk.liftId].indexOf(sk));
@@ -1054,12 +1088,15 @@ export function buildSkiersSimulation(
           sk.yaw = lerpAngle(sk.yaw, targetYaw, stepAlpha);
         }
         sk.bodyYaw = sk.yaw;
-        sampleSkiSurface(sk.pos.x, sk.pos.z, sk.yaw);
-        sk.pos.y = sSkiSurf.y;
-        sk.skiPitch = sSkiSurf.pitch;
-        sk.terrainRoll = sSkiSurf.terrainRoll;
         sk.roll = 0;
         sk.hasLastTrail = false;
+        inVisual = forceVis || !culler || culler.isInVisualView(sk.pos, 1.2);
+        if (inVisual) {
+          sampleSkiSurface(sk.pos.x, sk.pos.z, sk.yaw);
+          sk.pos.y = sSkiSurf.y;
+          sk.skiPitch = sSkiSurf.pitch;
+          sk.terrainRoll = sSkiSurf.terrainRoll;
+        }
       } else if (sk.state === 'RIDING') {
         const ls = liftSimData[sk.liftId];
         const car = sk.carrier;
@@ -1077,53 +1114,60 @@ export function buildSkiersSimulation(
           sk.pauseCooldown = 10 + Math.random() * 20;
           sk.hasLastTrail = false;
           randomizeRunLine(sk);
-        } else if (ls.isChair) {
-          isSitting = 1;
-          const chairYaw = Math.atan2(sCarDir.x, sCarDir.z);
-          const dirHx = Math.sin(chairYaw);
-          const dirHz = Math.cos(chairYaw);
-          sk.yaw = chairYaw;
-          sk.bodyYaw = chairYaw;
-          // Both boots strapped in: board sits nearly perpendicular (~85 deg) under dangling boots
-          gearYaw = sk.isSnowboarder ? chairYaw + Math.PI * 0.47 : chairYaw;
-          sk.skiPitch = sk.isSnowboarder ? 0.05 : 0.18; // Relaxed downward dangle from bent knees
-          sk.terrainRoll = sk.isSnowboarder ? 0.22 : 0;
-          sk.roll = 0;
-          // Dangling skis/snowboard at boots below chair seat front edge
-          sk.pos.set(sCarPos.x + dirHx * 0.072, sCarPos.y - 0.635, sCarPos.z + dirHz * 0.072);
-          sChairBodyPos.set(sCarPos.x, sCarPos.y - 0.688, sCarPos.z);
-          sk.hasLastTrail = false;
+          inVisual = forceVis || !culler || culler.isInVisualView(sk.pos, 1.2);
         } else {
-          const lagFrac =
-            smoothstep(ls.boardU, ls.boardU + 0.035, uCable) *
-            (1.0 - smoothstep(ls.disembarkU - 0.015, ls.disembarkU, uCable));
-          const uLag = (TBAR_UNROLL_LAG_U * lagFrac) / ls.upCable.totalLen;
-          const uRider = Math.max(0.0, uCable - uLag);
-          sampleCableInto(ls.upCable, uRider, sRiderPos, sRiderDir);
+          inVisual = forceVis || !culler || culler.isInVisualView(sCarPos, 1.8);
+          if (!inVisual) {
+            sk.pos.copy(sCarPos);
+            sk.hasLastTrail = false;
+          } else if (ls.isChair) {
+            isSitting = 1;
+            const chairYaw = Math.atan2(sCarDir.x, sCarDir.z);
+            const dirHx = Math.sin(chairYaw);
+            const dirHz = Math.cos(chairYaw);
+            sk.yaw = chairYaw;
+            sk.bodyYaw = chairYaw;
+            // Both boots strapped in: board sits nearly perpendicular (~85 deg) under dangling boots
+            gearYaw = sk.isSnowboarder ? chairYaw + Math.PI * 0.47 : chairYaw;
+            sk.skiPitch = sk.isSnowboarder ? 0.05 : 0.18; // Relaxed downward dangle from bent knees
+            sk.terrainRoll = sk.isSnowboarder ? 0.22 : 0;
+            sk.roll = 0;
+            // Dangling skis/snowboard at boots below chair seat front edge
+            sk.pos.set(sCarPos.x + dirHx * 0.072, sCarPos.y - 0.635, sCarPos.z + dirHz * 0.072);
+            sChairBodyPos.set(sCarPos.x, sCarPos.y - 0.688, sCarPos.z);
+            sk.hasLastTrail = false;
+          } else {
+            const lagFrac =
+              smoothstep(ls.boardU, ls.boardU + 0.035, uCable) *
+              (1.0 - smoothstep(ls.disembarkU - 0.015, ls.disembarkU, uCable));
+            const uLag = (TBAR_UNROLL_LAG_U * lagFrac) / ls.upCable.totalLen;
+            const uRider = Math.max(0.0, uCable - uLag);
+            sampleCableInto(ls.upCable, uRider, sRiderPos, sRiderDir);
 
-          const hLen = Math.hypot(sRiderDir.x, sRiderDir.z) || 1.0;
-          const dirHx = sRiderDir.x / hLen;
-          const dirHz = sRiderDir.z / hLen;
-          const rx = -dirHz;
-          const rz = dirHx;
+            const hLen = Math.hypot(sRiderDir.x, sRiderDir.z) || 1.0;
+            const dirHx = sRiderDir.x / hLen;
+            const dirHz = sRiderDir.z / hLen;
+            const rx = -dirHz;
+            const rz = dirHx;
 
-          const px = sRiderPos.x + rx * sk.slotOffset;
-          const pz = sRiderPos.z + rz * sk.slotOffset;
-          sk.yaw = Math.atan2(dirHx, dirHz);
-          sk.bodyYaw = sk.yaw;
-          sampleSkiSurface(px, pz, sk.yaw);
-          sk.pos.set(px, sSkiSurf.y, pz);
-          sk.skiPitch = sSkiSurf.pitch;
-          sk.terrainRoll = sSkiSurf.terrainRoll;
-          sk.roll = 0;
+            const px = sRiderPos.x + rx * sk.slotOffset;
+            const pz = sRiderPos.z + rz * sk.slotOffset;
+            sk.yaw = Math.atan2(dirHx, dirHz);
+            sk.bodyYaw = sk.yaw;
+            sampleSkiSurface(px, pz, sk.yaw);
+            sk.pos.set(px, sSkiSurf.y, pz);
+            sk.skiPitch = sSkiSurf.pitch;
+            sk.terrainRoll = sSkiSurf.terrainRoll;
+            sk.roll = 0;
 
-          if (!car.isOccupied) {
-            const barX = sRiderPos.x - dirHx * 0.055;
-            const barZ = sRiderPos.z - dirHz * 0.055;
-            const barGroundY = sampleTerrainY(barX, barZ);
-            car.barPos.set(barX, barGroundY + 0.19, barZ);
-            car.barYaw = sk.yaw;
-            car.isOccupied = true;
+            if (!car.isOccupied) {
+              const barX = sRiderPos.x - dirHx * 0.055;
+              const barZ = sRiderPos.z - dirHz * 0.055;
+              const barGroundY = sampleTerrainY(barX, barZ);
+              car.barPos.set(barX, barGroundY + 0.19, barZ);
+              car.barYaw = sk.yaw;
+              car.isOccupied = true;
+            }
           }
         }
       } else if (sk.state === 'BRAKING') {
@@ -1145,25 +1189,38 @@ export function buildSkiersSimulation(
         const px = sRoutePos.x + sRight.x * lat;
         const pz = sRoutePos.z + sRight.z * lat;
 
-        sk.yaw = lerpAngle(sk.brakeStartYaw, sk.brakeTargetYaw, ease);
-        sk.bodyYaw = sk.yaw;
-        sampleSkiSurface(px, pz, sk.yaw);
-        sk.pos.set(px, sSkiSurf.y, pz);
-        sk.skiPitch = sSkiSurf.pitch;
-        sk.terrainRoll = sSkiSurf.terrainRoll;
-        const turnSign = Math.sign(wrapAngle(sk.brakeTargetYaw - sk.brakeStartYaw)) || 1;
-        sk.roll = -turnSign * 0.34 * Math.sin(t * Math.PI);
+        sk.pos.set(px, sRoutePos.y, pz);
+        inVisual = forceVis || !culler || culler.isInVisualView(sk.pos, 1.2);
+        const inTrail = inVisual || !culler || culler.isInTrailView(sk.pos, 1.5);
 
-        emitTrailIfMoved(sk, sk.isSnowboarder ? 0.18 : 0.14, 0.78, elapsedSec);
-        sampleTerrainNormal(px, pz, sNormal);
-        const slopeMagB = Math.hypot(sNormal.x, sNormal.z);
-        let brakeCross = 0.85;
-        if (slopeMagB > 0.04) {
-          const fx = sNormal.x / slopeMagB;
-          const fz = sNormal.z / slopeMagB;
-          brakeCross = Math.abs(Math.sin(sk.yaw) * fz - Math.cos(sk.yaw) * fx);
+        if (inVisual || inTrail) {
+          sk.yaw = lerpAngle(sk.brakeStartYaw, sk.brakeTargetYaw, ease);
+          sk.bodyYaw = sk.yaw;
+          const turnSign = Math.sign(wrapAngle(sk.brakeTargetYaw - sk.brakeStartYaw)) || 1;
+          sk.roll = -turnSign * 0.34 * Math.sin(t * Math.PI);
+          if (inVisual) {
+            sampleSkiSurface(px, pz, sk.yaw);
+            sk.pos.y = sSkiSurf.y;
+            sk.skiPitch = sSkiSurf.pitch;
+            sk.terrainRoll = sSkiSurf.terrainRoll;
+            emitTrailIfMoved(sk, sk.isSnowboarder ? 0.18 : 0.14, 0.78, elapsedSec);
+            sampleTerrainNormal(px, pz, sNormal);
+            const slopeMagB = Math.hypot(sNormal.x, sNormal.z);
+            let brakeCross = 0.85;
+            if (slopeMagB > 0.04) {
+              const fx = sNormal.x / slopeMagB;
+              const fz = sNormal.z / slopeMagB;
+              brakeCross = Math.abs(Math.sin(sk.yaw) * fz - Math.cos(sk.yaw) * fx);
+            }
+            emitSnowSpray(sk, dt, elapsedSec, camPos, sk.speed * Math.max(0.25, 1.0 - ease), brakeCross, 0.55);
+          } else {
+            sk.pos.y = sampleTerrainY(px, pz) + 0.016;
+            emitTrailIfMoved(sk, sk.isSnowboarder ? 0.18 : 0.14, 0.78, elapsedSec);
+            if (culler) culler.stats.skiersTrailOnly++;
+          }
+        } else {
+          sk.hasLastTrail = false;
         }
-        emitSnowSpray(sk, dt, elapsedSec, camPos, sk.speed * Math.max(0.25, 1.0 - ease), brakeCross, 0.55);
 
         if (sk.stateTimer <= 0) {
           sk.state = 'RESTING';
@@ -1174,13 +1231,16 @@ export function buildSkiersSimulation(
         }
       } else if (sk.state === 'RESTING') {
         sk.stateTimer -= dt;
-        sampleSkiSurface(sk.pos.x, sk.pos.z, sk.yaw);
-        sk.pos.y = sSkiSurf.y;
-        sk.skiPitch = sSkiSurf.pitch;
-        sk.terrainRoll = sSkiSurf.terrainRoll;
-        sk.roll = 0;
-        sk.bodyYaw = sk.yaw + Math.sin(elapsedSec * 1.15 + sk.slalomPhase) * 0.18;
-        if (sk.isSnowboarder) bodyYOff = -0.045; // snowboarders rest low on snow edge
+        inVisual = forceVis || !culler || culler.isInVisualView(sk.pos, 1.2);
+        if (inVisual) {
+          sampleSkiSurface(sk.pos.x, sk.pos.z, sk.yaw);
+          sk.pos.y = sSkiSurf.y;
+          sk.skiPitch = sSkiSurf.pitch;
+          sk.terrainRoll = sSkiSurf.terrainRoll;
+          sk.roll = 0;
+          sk.bodyYaw = sk.yaw + Math.sin(elapsedSec * 1.15 + sk.slalomPhase) * 0.18;
+          if (sk.isSnowboarder) bodyYOff = -0.045; // snowboarders rest low on snow edge
+        }
 
         if (sk.stateTimer <= 0) {
           sk.state = 'SKIING';
@@ -1270,67 +1330,84 @@ export function buildSkiersSimulation(
 
         const px = sRoutePos.x + sRight.x * lat;
         const pz = sRoutePos.z + sRight.z * lat;
+        sk.pos.set(px, sRoutePos.y, pz);
 
-        const dMacro =
-          sk.driftAmp *
-          sk.driftFreq *
-          Math.cos(sk.dist * sk.driftFreq + sk.driftPhase) *
-          halfSpan *
-          0.86 *
-          narrowScale *
-          edgeFade;
-        const dCarve = cWave * sk.slalomFreq * carveSpan;
-        const dLatNow = dMacro + dCarve;
-        const routeYaw = Math.atan2(sRouteDir.x, sRouteDir.z);
-        // sRight points right of sRouteDir so increasing lat (+dLat) steers motion by -atan2(dLat, 1)
-        const motionYaw = routeYaw - Math.atan2(THREE.MathUtils.clamp(dLatNow, -1.25, 1.25), 1.0);
+        inVisual = forceVis || !culler || culler.isInVisualView(sk.pos, 1.2);
+        const inTrail = inVisual || !culler || culler.isInTrailView(sk.pos, 1.5);
 
-        // Biomechanical yaw lead: ski/board rotation precedes CoM trajectory redirection by ~80-290 ms
-        const leadSec = sk.isAero
-          ? 0.08
-          : sk.isSnowboarder
-          ? 0.22
-          : 0.13 + sk.swivelTrait * 0.16;
-        const leadPhase = (sk.dist + curDownhillSpd * leadSec) * sk.slalomFreq + sk.slalomPhase;
-        const cWaveLead = Math.cos(leadPhase);
-        const sWaveLead = Math.sin(leadPhase);
-        const dCarveLead = cWaveLead * sk.slalomFreq * carveSpan;
-        const targetYaw = routeYaw - Math.atan2(THREE.MathUtils.clamp(dMacro + dCarveLead, -1.25, 1.25), 1.0);
-        if (sk.resumeBlend > 0) {
-          sk.resumeBlend = Math.max(0, sk.resumeBlend - dt);
-          const blendT = 1.0 - sk.resumeBlend / 0.9;
-          sk.yaw = lerpAngle(sk.brakeTargetYaw, targetYaw, smoothstep(0, 1, blendT));
+        if (inVisual || inTrail) {
+          const dMacro =
+            sk.driftAmp *
+            sk.driftFreq *
+            Math.cos(sk.dist * sk.driftFreq + sk.driftPhase) *
+            halfSpan *
+            0.86 *
+            narrowScale *
+            edgeFade;
+          const dCarve = cWave * sk.slalomFreq * carveSpan;
+          const dLatNow = dMacro + dCarve;
+          const routeYaw = Math.atan2(sRouteDir.x, sRouteDir.z);
+          // sRight points right of sRouteDir so increasing lat (+dLat) steers motion by -atan2(dLat, 1)
+          const motionYaw = routeYaw - Math.atan2(THREE.MathUtils.clamp(dLatNow, -1.25, 1.25), 1.0);
+
+          // Biomechanical yaw lead: ski/board rotation precedes CoM trajectory redirection by ~80-290 ms
+          const leadSec = sk.isAero
+            ? 0.08
+            : sk.isSnowboarder
+            ? 0.22
+            : 0.13 + sk.swivelTrait * 0.16;
+          const leadPhase = (sk.dist + curDownhillSpd * leadSec) * sk.slalomFreq + sk.slalomPhase;
+          const cWaveLead = Math.cos(leadPhase);
+          const sWaveLead = Math.sin(leadPhase);
+          const dCarveLead = cWaveLead * sk.slalomFreq * carveSpan;
+          const targetYaw = routeYaw - Math.atan2(THREE.MathUtils.clamp(dMacro + dCarveLead, -1.25, 1.25), 1.0);
+          if (sk.resumeBlend > 0) {
+            sk.resumeBlend = Math.max(0, sk.resumeBlend - dt);
+            const blendT = 1.0 - sk.resumeBlend / 0.9;
+            sk.yaw = lerpAngle(sk.brakeTargetYaw, targetYaw, smoothstep(0, 1, blendT));
+          } else {
+            sk.yaw = targetYaw;
+          }
+          sk.bodyYaw = sk.isSnowboarder ? sk.yaw : lerpAngle(motionYaw, sk.yaw, 0.58);
+          sk.roll = -sWaveLead * sk.rollGain * edgeFade * narrowScale;
+
+          const slipAngle = Math.abs(wrapAngle(sk.yaw - motionYaw));
+          const carveIntensity = Math.min(1.0, Math.sin(Math.min(slipAngle, Math.PI * 0.5)) * 1.4 + Math.abs(sk.roll) * 1.6);
+
+          if (inVisual) {
+            if (halfSpan < 0.10) {
+              const groundY = sampleTerrainY(px, pz);
+              sk.pos.y = Math.max(groundY + 0.014, sRoutePos.y);
+              sk.skiPitch = -Math.asin(THREE.MathUtils.clamp(sRouteDir.y, -0.5, 0.5));
+              sk.terrainRoll = 0;
+            } else {
+              sampleSkiSurface(px, pz, sk.yaw);
+              sk.pos.y = sSkiSurf.y;
+              sk.skiPitch = sSkiSurf.pitch;
+              sk.terrainRoll = sSkiSurf.terrainRoll;
+            }
+            emitTrailIfMoved(sk, sk.isSnowboarder ? 0.15 : 0.11, 0.34 + carveIntensity * 0.35, elapsedSec);
+
+            sampleTerrainNormal(px, pz, sNormal);
+            const slopeMagS = Math.hypot(sNormal.x, sNormal.z);
+            let crossSlope = Math.abs(cWave) * 0.55;
+            if (slopeMagS > 0.04) {
+              const fx = sNormal.x / slopeMagS;
+              const fz = sNormal.z / slopeMagS;
+              crossSlope = Math.abs(Math.sin(sk.yaw) * fz - Math.cos(sk.yaw) * fx);
+            }
+            const downhillDrop = Math.max(0, -sRouteDir.y);
+            emitSnowSpray(sk, dt, elapsedSec, camPos, curDownhillSpd, crossSlope, 0.0, downhillDrop);
+          } else {
+            if (sk.resumeBlend > 0) sk.resumeBlend = Math.max(0, sk.resumeBlend - dt);
+            sk.pos.y = halfSpan < 0.10 ? Math.max(sampleTerrainY(px, pz) + 0.014, sRoutePos.y) : sampleTerrainY(px, pz) + 0.016;
+            emitTrailIfMoved(sk, sk.isSnowboarder ? 0.15 : 0.11, 0.34 + carveIntensity * 0.35, elapsedSec);
+            if (culler) culler.stats.skiersTrailOnly++;
+          }
         } else {
-          sk.yaw = targetYaw;
+          if (sk.resumeBlend > 0) sk.resumeBlend = Math.max(0, sk.resumeBlend - dt);
+          sk.hasLastTrail = false;
         }
-        sk.bodyYaw = sk.isSnowboarder ? sk.yaw : lerpAngle(motionYaw, sk.yaw, 0.58);
-        if (halfSpan < 0.10) {
-          const groundY = sampleTerrainY(px, pz);
-          sk.pos.set(px, Math.max(groundY + 0.014, sRoutePos.y), pz);
-          sk.skiPitch = -Math.asin(THREE.MathUtils.clamp(sRouteDir.y, -0.5, 0.5));
-          sk.terrainRoll = 0;
-        } else {
-          sampleSkiSurface(px, pz, sk.yaw);
-          sk.pos.set(px, sSkiSurf.y, pz);
-          sk.skiPitch = sSkiSurf.pitch;
-          sk.terrainRoll = sSkiSurf.terrainRoll;
-        }
-        sk.roll = -sWaveLead * sk.rollGain * edgeFade * narrowScale;
-
-        const slipAngle = Math.abs(wrapAngle(sk.yaw - motionYaw));
-        const carveIntensity = Math.min(1.0, Math.sin(Math.min(slipAngle, Math.PI * 0.5)) * 1.4 + Math.abs(sk.roll) * 1.6);
-        emitTrailIfMoved(sk, sk.isSnowboarder ? 0.15 : 0.11, 0.34 + carveIntensity * 0.35, elapsedSec);
-
-        sampleTerrainNormal(px, pz, sNormal);
-        const slopeMagS = Math.hypot(sNormal.x, sNormal.z);
-        let crossSlope = Math.abs(cWave) * 0.55;
-        if (slopeMagS > 0.04) {
-          const fx = sNormal.x / slopeMagS;
-          const fz = sNormal.z / slopeMagS;
-          crossSlope = Math.abs(Math.sin(sk.yaw) * fz - Math.cos(sk.yaw) * fx);
-        }
-        const downhillDrop = Math.max(0, -sRouteDir.y);
-        emitSnowSpray(sk, dt, elapsedSec, camPos, curDownhillSpd, crossSlope, 0.0, downhillDrop);
 
         sk.pauseCooldown -= dt;
         if (
@@ -1358,14 +1435,28 @@ export function buildSkiersSimulation(
         }
       }
 
+      if (!inVisual) {
+        if (sk.wasVisible) {
+          hideSkierVisuals(sk);
+          sk.wasVisible = false;
+        }
+        if (culler) culler.stats.skiersCulled++;
+        continue;
+      }
+
+      sk.wasVisible = true;
+      if (culler) culler.stats.skiersVisible++;
+
       // 1) Skis or Snowboard matrix: rotated by skiPitch + terrainRoll so both tips and edges stay above snow
       euler.set(sk.skiPitch, isSitting ? gearYaw : sk.yaw, sk.terrainRoll + sk.roll * 0.25, 'YXZ');
       dummyQuat.setFromEuler(euler);
       dummyMat.compose(sk.pos, dummyQuat, dummyScale);
       if (sk.isSnowboarder) {
         boardInst.setMatrixAt(sk.gearSlot, dummyMat);
+        boardsDirty = true;
       } else {
         skisInst.setMatrixAt(sk.gearSlot, dummyMat);
+        skisDirty = true;
       }
 
       // 2) Body matrix: kept upright (pitch = 0), morphing to seated pose when on chairlift
@@ -1380,21 +1471,32 @@ export function buildSkiersSimulation(
       if (sk.role === 'snb') {
         snbBodyInst.setMatrixAt(sk.modelSlot, dummyMat);
         snbSitBuf[sk.modelSlot] = isSitting;
+        snbDirty = true;
       } else if (sk.role === 'aero') {
         aeroBodyInst.setMatrixAt(sk.modelSlot, dummyMat);
         aeroSitBuf[sk.modelSlot] = isSitting;
+        aeroDirty = true;
       } else {
         stdBodyInst.setMatrixAt(sk.modelSlot, dummyMat);
         stdSitBuf[sk.modelSlot] = isSitting;
+        stdDirty = true;
       }
     }
 
-    for (const inst of [skisInst, boardInst, stdBodyInst, aeroBodyInst, snbBodyInst]) {
-      inst.instanceMatrix.needsUpdate = true;
+    if (skisDirty) skisInst.instanceMatrix.needsUpdate = true;
+    if (boardsDirty) boardInst.instanceMatrix.needsUpdate = true;
+    if (stdDirty) {
+      stdBodyInst.instanceMatrix.needsUpdate = true;
+      stdSitAttr.needsUpdate = true;
     }
-    stdSitAttr.needsUpdate = true;
-    aeroSitAttr.needsUpdate = true;
-    snbSitAttr.needsUpdate = true;
+    if (aeroDirty) {
+      aeroBodyInst.instanceMatrix.needsUpdate = true;
+      aeroSitAttr.needsUpdate = true;
+    }
+    if (snbDirty) {
+      snbBodyInst.instanceMatrix.needsUpdate = true;
+      snbSitAttr.needsUpdate = true;
+    }
   }
 
   const worldBounds = new THREE.Sphere(new THREE.Vector3(0, 35, 0), 320);

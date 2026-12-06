@@ -8,9 +8,10 @@ export function createWinterSkyDome(sunDir) {
     fog: false,
     uniforms: {
       uSunDir: { value: sunDir.clone().normalize() },
-      uZenith: { value: new THREE.Color('#3b6eb5') },
-      uHorizon: { value: new THREE.Color('#d6e3ef') },
-      uSunGlow: { value: new THREE.Color('#fff1d4') },
+      uZenith: { value: new THREE.Color('#2e61ad') },
+      uHorizon: { value: new THREE.Color('#d2e2f2') },
+      uSunGlow: { value: new THREE.Color('#fff5df') },
+      uStarAlpha: { value: 0.0 },
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -24,7 +25,15 @@ export function createWinterSkyDome(sunDir) {
       uniform vec3 uZenith;
       uniform vec3 uHorizon;
       uniform vec3 uSunGlow;
+      uniform float uStarAlpha;
       varying vec3 vDir;
+
+      float starHash(vec3 p) {
+        p = fract(p * 0.3183099 + vec3(0.11, 0.17, 0.13));
+        p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      }
+
       void main() {
         vec3 d = normalize(vDir);
         float h = clamp(d.y, 0.0, 1.0);
@@ -32,6 +41,16 @@ export function createWinterSkyDome(sunDir) {
         float sunAmt = max(dot(d, uSunDir), 0.0);
         sky += uSunGlow * pow(sunAmt, 10.0) * 0.34;
         sky += vec3(1.0, 0.97, 0.9) * smoothstep(0.9985, 0.9997, sunAmt) * 1.4;
+        if (uStarAlpha > 0.01 && d.y > 0.06) {
+          vec3 sc = floor(d * 210.0);
+          float sh = starHash(sc);
+          float star = smoothstep(0.994, 0.9995, sh);
+          vec3 center = (sc + 0.5) / 210.0;
+          float dist = length(d - normalize(center)) * 210.0;
+          float dotMask = smoothstep(0.42, 0.12, dist);
+          float elevFade = smoothstep(0.06, 0.28, d.y);
+          sky += vec3(0.88, 0.93, 1.0) * star * dotMask * elevFade * uStarAlpha * 0.95;
+        }
         gl_FragColor = vec4(sky, 1.0);
       }
     `,
@@ -65,6 +84,7 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, sunDir
     shader.uniforms.uSurfaceMap = { value: surfaceTex };
     shader.uniforms.uRoadMap = { value: roadTex };
     shader.uniforms.uSunDir = { value: sunDir.clone().normalize() };
+    mat.userData.sunDirUniform = shader.uniforms.uSunDir;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -211,6 +231,7 @@ export function createSpruceMaterial() {
     roughness: 0.78,
     metalness: 0.02,
     flatShading: true,
+    shadowSide: THREE.FrontSide,
   });
 
   mat.onBeforeCompile = (shader) => {
@@ -263,7 +284,8 @@ export function createSpruceMaterial() {
         float alphaExp = mix(0.50, 0.333, elevT);
         float sqAlpha = pow(max(spruceHash3(sqCell + vec3(19.3, 7.1, 31.7)), 0.0001), alphaExp);
         vec3 snowSqCol = mix(vec3(0.84, 0.91, 0.98), vec3(0.98, 0.99, 1.0), fract(sqH * 11.3));
-        diffuseColor.rgb = mix(diffuseColor.rgb, snowSqCol, isSnow * sqAlpha);`
+        diffuseColor.rgb = mix(diffuseColor.rgb, snowSqCol, isSnow * sqAlpha);
+        diffuseColor.rgb *= mix(0.84, 1.0, smoothstep(0.0, 0.12, vTreeLocal.y));`
       );
   };
 
