@@ -366,8 +366,9 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
     group.add(stationWoodMesh);
   }
 
+  let stationSnowMesh = null;
   if (stationSnowGeos.length > 0) {
-    const stationSnowMesh = new THREE.Mesh(mergeGeometriesSimple(stationSnowGeos), stationSnowMat);
+    stationSnowMesh = new THREE.Mesh(mergeGeometriesSimple(stationSnowGeos), stationSnowMat);
     stationSnowMesh.castShadow = true;
     stationSnowMesh.receiveShadow = true;
     group.add(stationSnowMesh);
@@ -557,6 +558,53 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
     if (initChairsDirty) chairInst.instanceMatrix.needsUpdate = true;
   }
 
+  function writeCarrierPose(ls, car, sPosOut, sDirOut) {
+    const u = (car.baseU + ls.phase) % 1.0;
+    const cable = car.side === 'up' ? ls.upCable : ls.downCable;
+    sampleCableInto(cable, u, sPosOut, sDirOut);
+
+    if (ls.isChair) {
+      const yaw = Math.atan2(sDirOut.x, sDirOut.z);
+      sQuat.setFromAxisAngle(yAxis, yaw);
+      sScale.set(1, 1, 1);
+      sMat.compose(sPosOut, sQuat, sScale);
+      chairInst.setMatrixAt(car.instIdx, sMat);
+      return 'chair';
+    }
+
+    let yaw;
+    if (car.isOccupied) {
+      sBar.copy(car.barPos);
+      yaw = car.barYaw;
+    } else {
+      // Empty T-bar: spring-reel retracted neatly beneath cable
+      sBar.set(sPosOut.x, sPosOut.y - 0.32, sPosOut.z);
+      yaw = Math.atan2(sDirOut.x, sDirOut.z);
+    }
+
+    sDiff.subVectors(sPosOut, sBar);
+    const totalLen = Math.max(0.05, sDiff.length());
+    sDiff.multiplyScalar(1.0 / totalLen);
+    const stemLen = car.isOccupied ? Math.min(0.28, totalLen * 0.40) : Math.min(0.18, totalLen * 0.55);
+    const ropeLen = Math.max(0.02, totalLen - stemLen);
+    sQuat.setFromUnitVectors(yAxis, sDiff);
+
+    sScale.set(1, stemLen, 1);
+    sMat.compose(sBar, sQuat, sScale);
+    tbarStemInst.setMatrixAt(car.instIdx, sMat);
+
+    sStemTop.copy(sBar).addScaledVector(sDiff, stemLen);
+    sScale.set(1, ropeLen, 1);
+    sMat.compose(sStemTop, sQuat, sScale);
+    tbarCordInst.setMatrixAt(car.instIdx, sMat);
+
+    sQuat.setFromAxisAngle(yAxis, yaw);
+    sScale.set(1, 1, 1);
+    sMat.compose(sBar, sQuat, sScale);
+    tbarStickInst.setMatrixAt(car.instIdx, sMat);
+    return 'tbar';
+  }
+
   function advanceLifts(dt) {
     for (const ls of liftSimData) {
       if (!ls.active || ls.speedU === 0) continue;
@@ -564,27 +612,38 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
     }
   }
 
-  function setLiftActive(liftId, active) {
+  function setLiftActive(liftId, active, { hideCarriers = true } = {}) {
     const ls = liftSimData.find((l) => l.id === liftId);
     if (!ls) return false;
     const nextActive = Boolean(active);
-    if (ls.active === nextActive) return nextActive;
+    if (ls.active === nextActive && (nextActive || !hideCarriers)) return nextActive;
     ls.active = nextActive;
     ls.speedU = nextActive ? ls.activeSpeedU : 0;
     let chairsDirty = false;
     let tbarsDirty = false;
     for (const car of ls.carriers) {
-      car.wasVisible = false;
       if (!nextActive) {
-        if (ls.isChair) {
-          chairInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
-          chairsDirty = true;
+        car.isOccupied = false;
+        car.riders.length = 0;
+        if (hideCarriers) {
+          car.wasVisible = false;
+          if (ls.isChair) {
+            chairInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+            chairsDirty = true;
+          } else {
+            tbarCordInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+            tbarStemInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+            tbarStickInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+            tbarsDirty = true;
+          }
         } else {
-          tbarCordInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
-          tbarStemInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
-          tbarStickInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
-          tbarsDirty = true;
+          car.wasVisible = true;
+          const kind = writeCarrierPose(ls, car, sPos, sDir);
+          if (kind === 'chair') chairsDirty = true;
+          else tbarsDirty = true;
         }
+      } else {
+        car.wasVisible = false;
       }
     }
     if (chairsDirty) chairInst.instanceMatrix.needsUpdate = true;
@@ -594,6 +653,23 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
       tbarStickInst.instanceMatrix.needsUpdate = true;
     }
     return nextActive;
+  }
+
+  function setSnowVisible(visible) {
+    if (stationSnowMesh) stationSnowMesh.visible = Boolean(visible);
+  }
+
+  function setSeason(season) {
+    const isSummer = season === 'summer';
+    for (const ls of liftSimData) {
+      if (ls.type === 't-bar') {
+        if (isSummer) {
+          setLiftActive(ls.id, false, { hideCarriers: false });
+        } else {
+          setLiftActive(ls.id, true);
+        }
+      }
+    }
   }
 
   function updateCarrierVisuals(culler = null) {
@@ -645,46 +721,9 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
         car.wasVisible = true;
         if (culler) culler.stats.carriersVisible++;
 
-        if (ls.isChair) {
-          const yaw = Math.atan2(sDir.x, sDir.z);
-          sQuat.setFromAxisAngle(yAxis, yaw);
-          sScale.set(1, 1, 1);
-          sMat.compose(sPos, sQuat, sScale);
-          chairInst.setMatrixAt(car.instIdx, sMat);
-          chairsDirty = true;
-        } else {
-          let yaw;
-          if (car.isOccupied) {
-            sBar.copy(car.barPos);
-            yaw = car.barYaw;
-          } else {
-            // Empty T-bar: spring-reel retracted neatly beneath cable
-            sBar.set(sPos.x, sPos.y - 0.32, sPos.z);
-            yaw = Math.atan2(sDir.x, sDir.z);
-          }
-
-          sDiff.subVectors(sPos, sBar);
-          const totalLen = Math.max(0.05, sDiff.length());
-          sDiff.multiplyScalar(1.0 / totalLen);
-          const stemLen = car.isOccupied ? Math.min(0.28, totalLen * 0.40) : Math.min(0.18, totalLen * 0.55);
-          const ropeLen = Math.max(0.02, totalLen - stemLen);
-          sQuat.setFromUnitVectors(yAxis, sDiff);
-
-          sScale.set(1, stemLen, 1);
-          sMat.compose(sBar, sQuat, sScale);
-          tbarStemInst.setMatrixAt(car.instIdx, sMat);
-
-          sStemTop.copy(sBar).addScaledVector(sDiff, stemLen);
-          sScale.set(1, ropeLen, 1);
-          sMat.compose(sStemTop, sQuat, sScale);
-          tbarCordInst.setMatrixAt(car.instIdx, sMat);
-
-          sQuat.setFromAxisAngle(yAxis, yaw);
-          sScale.set(1, 1, 1);
-          sMat.compose(sBar, sQuat, sScale);
-          tbarStickInst.setMatrixAt(car.instIdx, sMat);
-          tbarsDirty = true;
-        }
+        const kind = writeCarrierPose(ls, car, sPos, sDir);
+        if (kind === 'chair') chairsDirty = true;
+        else tbarsDirty = true;
       }
     }
 
@@ -737,5 +776,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY) {
     getCarrierPoseInto,
     sampleCableInto,
     setLiftActive,
+    setSnowVisible,
+    setSeason,
   };
 }

@@ -13,6 +13,7 @@ import { buildSkiTrails } from './trails.js';
 import { buildSnowSpray } from './snowSpray.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildMountainDog } from './dog.js';
+import { buildBilberryShrubs } from './shrubs.js';
 import { createViewCuller } from './culling.js';
 import { buildChunkedForest } from './forest.js';
 import { createShadowSystem } from './shadows.js';
@@ -21,6 +22,7 @@ import {
   DEFAULT_TIME_H,
   TIME_MAX_H,
   TIME_MIN_H,
+  evaluateDayLoop,
   evaluateTimeOfDay,
 } from './timeOfDay.js';
 
@@ -95,7 +97,7 @@ async function init() {
 
   const texLoader = new THREE.TextureLoader();
   const assetUrl = (name) => `${import.meta.env.BASE_URL}assets/${name}`;
-  const [meta, terrainU16, horVerts, horIdx, chunksMeta, treesU16, liftsData, skiGraph, landmarksData, normalTex, surfaceTex, roadTex] = await Promise.all([
+  const [meta, terrainU16, horVerts, horIdx, chunksMeta, treesU16, liftsData, skiGraph, landmarksData, normalTex, surfaceTex, roadTex, summerTex] = await Promise.all([
     fetch(assetUrl('sim_meta.json')).then((r) => r.json()),
     fetchBin(assetUrl('terrain_hi_u16.bin'), Uint16Array),
     fetchBin(assetUrl('horizon_lo.bin'), Float32Array),
@@ -108,6 +110,7 @@ async function init() {
     texLoader.loadAsync(assetUrl('terrain_normal_3m.png')),
     texLoader.loadAsync(assetUrl('terrain_surface_3m.png')),
     texLoader.loadAsync(assetUrl('terrain_road_3m.png')),
+    texLoader.loadAsync(assetUrl('terrain_summer_3m.jpg')),
   ]);
 
   const { width_u: widthU, height_u: heightU, rows, cols, z_min_u: zMinU, z_max_u: zMaxU } = meta.terrain;
@@ -210,7 +213,7 @@ async function init() {
     }
   }
   terrGeo.computeVertexNormals();
-  const terrMat = createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, sunDir);
+  const terrMat = createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summerTex, sunDir);
   const terrMesh = new THREE.Mesh(terrGeo, terrMat);
   terrMesh.receiveShadow = true;
   scene.add(terrMesh);
@@ -219,8 +222,11 @@ async function init() {
   const nHorV = meta.horizon.n_verts;
   const hPos = new Float32Array(nHorV * 3);
   const hCol = new Float32Array(nHorV * 3);
+  const hSumCol = new Float32Array(nHorV * 3);
   const cSnow = new THREE.Color('#eef4fb');
   const cForest = new THREE.Color('#395047');
+  const cSumMeadow = new THREE.Color('#4f7039');
+  const cSumForest = new THREE.Color('#28402d');
   const tmpC = new THREE.Color();
   for (let i = 0; i < nHorV; i++) {
     const b = i * 4;
@@ -233,13 +239,20 @@ async function init() {
     hCol[i * 3 + 0] = tmpC.r;
     hCol[i * 3 + 1] = tmpC.g;
     hCol[i * 3 + 2] = tmpC.b;
+
+    tmpC.copy(cSumMeadow).lerp(cSumForest, Math.min(1, forestF * 1.15));
+    hSumCol[i * 3 + 0] = tmpC.r;
+    hSumCol[i * 3 + 1] = tmpC.g;
+    hSumCol[i * 3 + 2] = tmpC.b;
   }
   const horGeo = new THREE.BufferGeometry();
   horGeo.setAttribute('position', new THREE.BufferAttribute(hPos, 3));
   horGeo.setAttribute('color', new THREE.BufferAttribute(hCol, 3));
+  horGeo.setAttribute('aSummerColor', new THREE.BufferAttribute(hSumCol, 3));
   horGeo.setIndex(new THREE.BufferAttribute(horIdx, 1));
   horGeo.computeVertexNormals();
-  const horMesh = new THREE.Mesh(horGeo, createHorizonMaterial());
+  const horMat = createHorizonMaterial();
+  const horMesh = new THREE.Mesh(horGeo, horMat);
   horMesh.receiveShadow = true;
   scene.add(horMesh);
 
@@ -302,6 +315,8 @@ async function init() {
   const menuWrap = document.getElementById('menu-wrap');
   const menuToggleBtn = document.getElementById('menu-toggle-btn');
   const menuFollowDogBtn = document.querySelector('#menu-dropdown [data-action="follow-dog"]');
+  const menuSwitchSeasonBtn = document.querySelector('#menu-dropdown [data-action="switch-season"]');
+  const seasonMenuLabelEl = document.getElementById('season-menu-label');
   const timeSliderWrap = document.getElementById('time-slider-wrap');
   const timeKnob = document.getElementById('time-knob');
   const timeLabelEl = document.getElementById('time-label');
@@ -312,9 +327,59 @@ async function init() {
   const sEffectTint = new THREE.Color();
   let pendingBakeRaf = 0;
 
-  function applyTimeOfDay(hours, { immediateBake = false } = {}) {
+  let currentSeason = 'winter';
+  let targetSeason = 'winter';
+  let seasonAnimActive = false;
+  let seasonAnimElapsed = 0;
+  const SEASON_ANIM_DURATION = 2.2;
+  const SEASON_DAY_LOOPS = 9;
+  let seasonProgress = 0.0;
+  let savedSeasonTimeH = DEFAULT_TIME_H;
+  let shrubsCtrl = null;
+
+  function ensureShrubs() {
+    if (shrubsCtrl) return shrubsCtrl;
+    shrubsCtrl = buildBilberryShrubs({
+      summerImg: summerTex.image,
+      surfaceImg: surfaceTex.image,
+      roadImg: roadTex.image,
+      landmarksData,
+      widthU,
+      heightU,
+      sampleTerrainY,
+      sampleTerrainNormal,
+      isMobile,
+    });
+    shadowCtrl.attachToMaterial(shrubsCtrl.shrubMat, { normalBias: 0.02, depthBias: -0.00015 });
+    scene.add(shrubsCtrl.group);
+    return shrubsCtrl;
+  }
+
+  function applySeasonVisuals(progress) {
+    const p = THREE.MathUtils.clamp(progress, 0, 1);
+    const snowMix = 1.0 - p;
+    terrMat.userData.snowMixUniform.value = snowMix;
+    forestCtrl.treeMat.userData.treeSnowUniform.value = snowMix;
+    forestCtrl.treeMat.userData.treeScaleUniform.value = 1.0 + 0.10 * p;
+    horMat.userData.summerTUniform.value = p;
+
+    const snowFade = THREE.MathUtils.smoothstep(p, 0.0, 0.55);
+    atmoCtrl.setSnowOpacity(1.0 - snowFade);
+
+    const showRoofSnow = snowMix > 0.35;
+    landmarksCtrl.setSnowVisible(showRoofSnow);
+    liftsCtrl.setSnowVisible(showRoofSnow);
+
+    if (shrubsCtrl || p > 0.74) {
+      const sh = ensureShrubs();
+      const shrubT = THREE.MathUtils.smoothstep(p, 0.74, 1.0);
+      sh.setGrowth(shrubT);
+    }
+  }
+
+  function applyTimeOfDay(hours, { immediateBake = false, skipForestBake = false, todOverride = null } = {}) {
     currentTimeH = THREE.MathUtils.clamp(hours, TIME_MIN_H, TIME_MAX_H);
-    const tod = evaluateTimeOfDay(currentTimeH);
+    const tod = todOverride || evaluateTimeOfDay(currentTimeH, seasonProgress);
 
     sun.color.copy(tod.sunColor);
     sun.intensity = tod.sunIntensity;
@@ -358,6 +423,8 @@ async function init() {
 
     // Update light direction immediately for dynamic shadows/glints, and coalesce static tree bake to 1/frame while dragging
     shadowCtrl.setSunDirection(tod.lightDir, { forestCtrl: null, skyDome: null, terrainMat: terrMat });
+    if (skipForestBake) return;
+
     if (immediateBake) {
       if (pendingBakeRaf) {
         cancelAnimationFrame(pendingBakeRaf);
@@ -532,24 +599,24 @@ async function init() {
   }
 
   function pickRandomPersonId(excludeId) {
-    const skiers = skiersCtrl.skiers;
-    if (skiers.length === 0) return -1;
+    const people = skiersCtrl.getActivePeople();
+    if (people.length === 0) return -1;
     const activeCandidates = [];
     const fallbackCandidates = [];
-    for (let i = 0; i < skiers.length; i++) {
-      if (skiers[i].id === excludeId) continue;
-      fallbackCandidates.push(skiers[i].id);
-      if (skiers[i].state === 'SKIING' || skiers[i].state === 'RIDING') {
-        activeCandidates.push(skiers[i].id);
+    for (let i = 0; i < people.length; i++) {
+      if (people[i].id === excludeId) continue;
+      fallbackCandidates.push(people[i].id);
+      if (people[i].state === 'SKIING' || people[i].state === 'RIDING') {
+        activeCandidates.push(people[i].id);
       }
     }
     const pool = activeCandidates.length > 0 ? activeCandidates : fallbackCandidates;
-    if (pool.length === 0) return skiers[0].id;
+    if (pool.length === 0) return people[0].id;
     return pool[Math.floor(Math.random() * pool.length)];
   }
 
   function enterFollowMode(skierId) {
-    const sk = skiersCtrl.skiers[skierId];
+    const sk = skiersCtrl.getActivePeople()[skierId];
     if (!sk) return;
 
     if (followedSkierId === null && !followingDog && inspectTarget === null && transMode !== 'to_mount') {
@@ -599,6 +666,7 @@ async function init() {
   }
 
   function enterFollowDogMode() {
+    if (currentSeason === 'summer') return;
     if (followedSkierId === null && !followingDog && inspectTarget === null && transMode !== 'to_mount') {
       savedMountCamPos.copy(camera.position);
       savedMountTarget.copy(mountPivot);
@@ -747,11 +815,48 @@ async function init() {
       setMenuOpen(!menuOpen);
     });
   }
+  function triggerSeasonSwitch() {
+    if (seasonAnimActive) return;
+    targetSeason = currentSeason === 'winter' ? 'summer' : 'winter';
+    savedSeasonTimeH = currentTimeH;
+    seasonAnimActive = true;
+    seasonAnimElapsed = 0;
+
+    if (targetSeason === 'summer') {
+      ensureShrubs();
+      currentSeason = 'summer';
+      liftsCtrl.setSeason('summer');
+      skiersCtrl.setSeason('summer');
+      landmarksCtrl.setSeason('summer');
+      dogCtrl.group.visible = false;
+      trailsCtrl.mesh.visible = false;
+      if (menuFollowDogBtn) menuFollowDogBtn.style.display = 'none';
+      if (followingDog || followedSkierId !== null) {
+        returnToMountView();
+      }
+    } else {
+      if (followedSkierId !== null) {
+        returnToMountView();
+      }
+    }
+
+    if (seasonMenuLabelEl) {
+      seasonMenuLabelEl.textContent = targetSeason === 'summer' ? 'Switch to Winter' : 'Switch to Summer';
+    }
+  }
+
   if (menuFollowDogBtn) {
     menuFollowDogBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       setMenuOpen(false);
       enterFollowDogMode();
+    });
+  }
+  if (menuSwitchSeasonBtn) {
+    menuSwitchSeasonBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setMenuOpen(false);
+      triggerSeasonSwitch();
     });
   }
   window.addEventListener('pointerdown', (e) => {
@@ -802,9 +907,11 @@ async function init() {
     pointerNdc.set((xPx / rect.width) * 2 - 1, -(yPx / rect.height) * 2 + 1);
 
     raycaster.setFromCamera(pointerNdc, camera);
-    const dogHits = raycaster.intersectObjects(dogMeshes, false);
-    if (dogHits.length > 0) {
-      return { type: 'dog' };
+    if (currentSeason === 'winter' && !seasonAnimActive) {
+      const dogHits = raycaster.intersectObjects(dogMeshes, false);
+      if (dogHits.length > 0) {
+        return { type: 'dog' };
+      }
     }
     const hits = raycaster.intersectObjects(skierMeshes, false);
     if (hits.length > 0 && hits[0].instanceId !== undefined) {
@@ -816,20 +923,22 @@ async function init() {
     let bestTarget = null;
     let bestScore = Infinity;
 
-    projVec.set(dogCtrl.pos.x, dogCtrl.pos.y + 0.14, dogCtrl.pos.z).project(camera);
-    if (projVec.z >= -1 && projVec.z <= 1) {
-      const dsx = (projVec.x * 0.5 + 0.5) * rect.width;
-      const dsy = (-projVec.y * 0.5 + 0.5) * rect.height;
-      const ddPx = Math.hypot(dsx - xPx, dsy - yPx);
-      if (ddPx <= maxScreenPx) {
-        bestScore = ddPx + projVec.z * 2.0;
-        bestTarget = { type: 'dog' };
+    if (currentSeason === 'winter' && !seasonAnimActive) {
+      projVec.set(dogCtrl.pos.x, dogCtrl.pos.y + 0.14, dogCtrl.pos.z).project(camera);
+      if (projVec.z >= -1 && projVec.z <= 1) {
+        const dsx = (projVec.x * 0.5 + 0.5) * rect.width;
+        const dsy = (-projVec.y * 0.5 + 0.5) * rect.height;
+        const ddPx = Math.hypot(dsx - xPx, dsy - yPx);
+        if (ddPx <= maxScreenPx) {
+          bestScore = ddPx + projVec.z * 2.0;
+          bestTarget = { type: 'dog' };
+        }
       }
     }
 
-    const skiers = skiersCtrl.skiers;
-    for (let i = 0; i < skiers.length; i++) {
-      const p = skiers[i].pos;
+    const people = skiersCtrl.getActivePeople();
+    for (let i = 0; i < people.length; i++) {
+      const p = people[i].pos;
       projVec.set(p.x, p.y + 0.22, p.z).project(camera);
       if (projVec.z < -1 || projVec.z > 1) continue;
       const sx = (projVec.x * 0.5 + 0.5) * rect.width;
@@ -939,6 +1048,9 @@ async function init() {
     nRoutes: skiGraph.routes.length,
     nLifts: liftsData.length,
     setLiftActive: liftsCtrl.setLiftActive,
+    switchSeason: triggerSeasonSwitch,
+    getSeason: () => currentSeason,
+    getShrubCount: () => shrubsCtrl?.totalShrubs ?? 0,
     nSkiers: skiersCtrl.skiers.length,
     landmarks: landmarksData,
     enterFollowMode,
@@ -973,10 +1085,10 @@ async function init() {
     getActiveMode: () => activeMode,
     focusPoint,
     getSkierSummary: (id) => {
-      const sk = skiersCtrl.skiers[id];
+      const sk = skiersCtrl.getActivePeople()[id];
       return sk ? { id: sk.id, isAero: sk.isAero, state: sk.state, yaw: sk.yaw, skiPitch: sk.skiPitch } : null;
     },
-    findSkierByFilter: (pred) => skiersCtrl.skiers.find(pred)?.id ?? -1,
+    findSkierByFilter: (pred) => skiersCtrl.getActivePeople().find(pred)?.id ?? -1,
     getMountAngles: () => {
       const dx = camera.position.x - mountPivot.x;
       const dy = camera.position.y - mountPivot.y;
@@ -994,7 +1106,7 @@ async function init() {
     },
     getFollowedSkierId: () => followedSkierId,
     getSkierScreenPos: (id) => {
-      const sk = skiersCtrl.skiers[id];
+      const sk = skiersCtrl.getActivePeople()[id];
       if (!sk) return null;
       const v = new THREE.Vector3(sk.pos.x, sk.pos.y + 0.22, sk.pos.z).project(camera);
       const r = renderer.domElement.getBoundingClientRect();
@@ -1007,8 +1119,9 @@ async function init() {
     getVisibleSkiers: () => {
       const r = renderer.domElement.getBoundingClientRect();
       const out = [];
-      for (let i = 0; i < skiersCtrl.skiers.length; i++) {
-        const sk = skiersCtrl.skiers[i];
+      const people = skiersCtrl.getActivePeople();
+      for (let i = 0; i < people.length; i++) {
+        const sk = people[i];
         const v = new THREE.Vector3(sk.pos.x, sk.pos.y + 0.22, sk.pos.z).project(camera);
         if (v.z >= -1 && v.z <= 1 && Math.abs(v.x) <= 0.85 && Math.abs(v.y) <= 0.85) {
           out.push({
@@ -1042,11 +1155,45 @@ async function init() {
 
     viewCuller.updateFromCamera(camera);
     forestCtrl.updateVisibility(viewCuller);
+    if (shrubsCtrl && shrubsCtrl.group.visible) {
+      shrubsCtrl.updateVisibility(viewCuller);
+    }
+
+    if (seasonAnimActive) {
+      seasonAnimElapsed += dt;
+      const rawT = Math.min(1, seasonAnimElapsed / SEASON_ANIM_DURATION);
+      const easeT = rawT * rawT * (3.0 - 2.0 * rawT);
+      seasonProgress = targetSeason === 'summer' ? easeT : 1.0 - easeT;
+      applySeasonVisuals(seasonProgress);
+
+      const cycleFrac = (rawT * SEASON_DAY_LOOPS) % 1.0;
+      const todLoop = evaluateDayLoop(cycleFrac, seasonProgress);
+      applyTimeOfDay(todLoop.hours, { skipForestBake: true, todOverride: todLoop });
+
+      if (rawT >= 1.0) {
+        seasonAnimActive = false;
+        seasonProgress = targetSeason === 'summer' ? 1.0 : 0.0;
+        applySeasonVisuals(seasonProgress);
+        if (targetSeason === 'winter') {
+          currentSeason = 'winter';
+          liftsCtrl.setSeason('winter');
+          skiersCtrl.setSeason('winter');
+          landmarksCtrl.setSeason('winter');
+          dogCtrl.group.visible = true;
+          trailsCtrl.mesh.visible = true;
+          if (menuFollowDogBtn) menuFollowDogBtn.style.display = '';
+        }
+        applyTimeOfDay(savedSeasonTimeH, { immediateBake: true });
+      }
+    }
+
     liftsCtrl.advanceLifts(dt);
     skiersCtrl.updateSkiers(dt, now * 0.001, camera.position, viewCuller, followedSkierId);
-    dogCtrl.update(dt, now * 0.001, skiersCtrl.skiers, camera.position);
-    trailsCtrl.update(now * 0.001);
-    sprayCtrl.update(now * 0.001, renderer.domElement.height);
+    if (currentSeason === 'winter') {
+      dogCtrl.update(dt, now * 0.001, skiersCtrl.skiers, camera.position);
+      trailsCtrl.update(now * 0.001);
+      sprayCtrl.update(now * 0.001, renderer.domElement.height);
+    }
     landmarksCtrl.updateLandmarks(now * 0.001);
     liftsCtrl.updateCarrierVisuals(viewCuller);
     atmoCtrl.updateAtmosphere(dt);
@@ -1057,11 +1204,13 @@ async function init() {
       const ease = 1 - Math.pow(1 - rawT, 3);
 
       if (transMode === 'to_follow' && followedSkierId !== null) {
-        const sk = skiersCtrl.skiers[followedSkierId];
-        sSkierDelta.subVectors(sk.pos, prevSkierPos);
-        transEndTgt.add(sSkierDelta);
-        transEndCam.add(sSkierDelta);
-        prevSkierPos.copy(sk.pos);
+        const sk = skiersCtrl.getActivePeople()[followedSkierId];
+        if (sk) {
+          sSkierDelta.subVectors(sk.pos, prevSkierPos);
+          transEndTgt.add(sSkierDelta);
+          transEndCam.add(sSkierDelta);
+          prevSkierPos.copy(sk.pos);
+        }
       } else if (transMode === 'to_follow_dog' && followingDog) {
         sSkierDelta.subVectors(dogCtrl.pos, prevSkierPos);
         transEndTgt.add(sSkierDelta);
@@ -1086,23 +1235,27 @@ async function init() {
         transMode = 'none';
       }
     } else if (followedSkierId !== null) {
-      const sk = skiersCtrl.skiers[followedSkierId];
-      sFollowGoal.set(sk.pos.x, sk.pos.y + 0.25, sk.pos.z);
-      sSkierDelta.subVectors(sFollowGoal, controls.target);
-      controls.target.addScaledVector(sSkierDelta, Math.min(1, dt * 12));
-      camera.position.addScaledVector(sSkierDelta, Math.min(1, dt * 12));
-      prevSkierPos.copy(sk.pos);
-      controls.update();
+      const sk = skiersCtrl.getActivePeople()[followedSkierId];
+      if (!sk) {
+        returnToMountView();
+      } else {
+        sFollowGoal.set(sk.pos.x, sk.pos.y + 0.25, sk.pos.z);
+        sSkierDelta.subVectors(sFollowGoal, controls.target);
+        controls.target.addScaledVector(sSkierDelta, Math.min(1, dt * 12));
+        camera.position.addScaledVector(sSkierDelta, Math.min(1, dt * 12));
+        prevSkierPos.copy(sk.pos);
+        controls.update();
 
-      const camGroundY = sampleTerrainY(camera.position.x, camera.position.z);
-      if (camera.position.y < camGroundY + 1.1) {
-        camera.position.y = camGroundY + 1.1;
-        camera.lookAt(controls.target);
-      }
+        const camGroundY = sampleTerrainY(camera.position.x, camera.position.z);
+        if (camera.position.y < camGroundY + 1.1) {
+          camera.position.y = camGroundY + 1.1;
+          camera.lookAt(controls.target);
+        }
 
-      if (now - lastStatusUpdate > 180 && followStatusEl) {
-        lastStatusUpdate = now;
-        followStatusEl.textContent = `Following #${followedSkierId + 1} - ${skiersCtrl.getSkierStatus(followedSkierId)}`;
+        if (now - lastStatusUpdate > 180 && followStatusEl) {
+          lastStatusUpdate = now;
+          followStatusEl.textContent = `Following #${followedSkierId + 1} - ${skiersCtrl.getSkierStatus(followedSkierId)}`;
+        }
       }
     } else if (followingDog) {
       sFollowGoal.set(dogCtrl.pos.x, dogCtrl.pos.y + 0.16, dogCtrl.pos.z);
@@ -1144,7 +1297,7 @@ async function init() {
     shadowCtrl.updateDynamicShadow(camera, controls.target);
 
     if (followedSkierId !== null) {
-      const sk = skiersCtrl.skiers[followedSkierId];
+      const sk = skiersCtrl.getActivePeople()[followedSkierId];
       if (sk) {
         sFollowGoal.set(sk.pos.x, sk.pos.y + 0.25, sk.pos.z);
       } else {

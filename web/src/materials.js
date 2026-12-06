@@ -58,7 +58,7 @@ export function createWinterSkyDome(sunDir) {
   return new THREE.Mesh(geo, mat);
 }
 
-export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, sunDir) {
+export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summerTex, sunDir) {
   normalTex.colorSpace = THREE.NoColorSpace;
   normalTex.wrapS = THREE.ClampToEdgeWrapping;
   normalTex.wrapT = THREE.ClampToEdgeWrapping;
@@ -70,6 +70,14 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, sunDir
     roadTex.wrapS = THREE.ClampToEdgeWrapping;
     roadTex.wrapT = THREE.ClampToEdgeWrapping;
   }
+  if (summerTex) {
+    summerTex.colorSpace = THREE.SRGBColorSpace;
+    summerTex.wrapS = THREE.ClampToEdgeWrapping;
+    summerTex.wrapT = THREE.ClampToEdgeWrapping;
+  }
+
+  const sunDirUniform = { value: sunDir.clone().normalize() };
+  const snowMixUniform = { value: 1.0 };
 
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -79,12 +87,16 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, sunDir
     roughness: 0.58,
     metalness: 0.02,
   });
+  mat.userData.sunDirUniform = sunDirUniform;
+  mat.userData.snowMixUniform = snowMixUniform;
+  mat.customProgramCacheKey = () => 'snow_terrain_season_v1';
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSurfaceMap = { value: surfaceTex };
     shader.uniforms.uRoadMap = { value: roadTex };
-    shader.uniforms.uSunDir = { value: sunDir.clone().normalize() };
-    mat.userData.sunDirUniform = shader.uniforms.uSunDir;
+    shader.uniforms.uSummerMap = { value: summerTex };
+    shader.uniforms.uSunDir = sunDirUniform;
+    shader.uniforms.uSnowMix = snowMixUniform;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -109,6 +121,8 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, sunDir
         `#include <common>
         uniform sampler2D uSurfaceMap;
         uniform sampler2D uRoadMap;
+        uniform sampler2D uSummerMap;
+        uniform float uSnowMix;
         varying vec3 vSnowWorldPos;
         varying vec3 vSunDirView;
         varying vec2 vSurfUv;
@@ -117,69 +131,205 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, sunDir
           p = fract(p * 0.3183099 + 0.1);
           p *= 17.0;
           return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+        }
+
+        vec2 perlinGrad(vec2 p) {
+          float h = fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453) * 6.2831853;
+          return vec2(cos(h), sin(h));
+        }
+
+        float perlinNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          float a = dot(perlinGrad(i), f);
+          float b = dot(perlinGrad(i + vec2(1.0, 0.0)), f - vec2(1.0, 0.0));
+          float c = dot(perlinGrad(i + vec2(0.0, 1.0)), f - vec2(0.0, 1.0));
+          float d = dot(perlinGrad(i + vec2(1.0, 1.0)), f - vec2(1.0, 1.0));
+          return mix(mix(a, b, u.x), mix(c, d, u.x), u.y) * 0.5 + 0.5;
+        }
+
+        float perlinFbm(vec2 p) {
+          return perlinNoise(p) * 0.65 + perlinNoise(p * 2.13 + vec2(17.3, 9.1)) * 0.35;
+        }
+
+        vec2 cellHash2(vec2 p) {
+          vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+          p3 += dot(p3, p3.yzx + 33.33);
+          return fract((p3.xx + p3.yz) * p3.zy);
+        }
+
+        // Returns vec3(moundHeight [0..1], dHdx, dHdz) for packed bilberry cushions
+        vec3 bilberryCells(vec2 p) {
+          vec2 ip = floor(p);
+          vec2 fp = fract(p);
+          float minD2 = 4.0;
+          vec2 minDelta = vec2(0.0);
+          for (int j = -1; j <= 1; j++) {
+            for (int i = -1; i <= 1; i++) {
+              vec2 g = vec2(float(i), float(j));
+              vec2 o = 0.18 + 0.64 * cellHash2(ip + g);
+              vec2 d = g + o - fp;
+              float d2 = dot(d, d);
+              if (d2 < minD2) {
+                minD2 = d2;
+                minDelta = d;
+              }
+            }
+          }
+          float h = clamp(1.0 - minD2 * 1.45, 0.0, 1.0);
+          vec2 grad = (minD2 < 0.689) ? (2.90 * minDelta) : vec2(0.0);
+          return vec3(h, grad);
+        }
+
+        // Value noise with analytical derivatives -> vec3(h [0..1], dHdx, dHdz)
+        vec3 valueNoiseGrad(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          vec2 du = 6.0 * f * (1.0 - f);
+          float a = cellHash2(i).x;
+          float b = cellHash2(i + vec2(1.0, 0.0)).x;
+          float c = cellHash2(i + vec2(0.0, 1.0)).x;
+          float d = cellHash2(i + vec2(1.0, 1.0)).x;
+          float k0 = a;
+          float k1 = b - a;
+          float k2 = c - a;
+          float k3 = a - b - c + d;
+          float h = k0 + k1 * u.x + k2 * u.y + k3 * u.x * u.y;
+          vec2 grad = du * vec2(k1 + k3 * u.y, k2 + k3 * u.x);
+          return vec3(h, grad);
+        }
+
+        // Anisotropic fibrous grass + gritty soil micro-grain -> vec3(height [0..1], dHdx, dHdz)
+        vec3 grassSoilGrain(vec2 p, float grassFactor) {
+          vec2 pGrass = vec2(p.x * 1.45 + p.y * 0.35, p.y * 1.45 - p.x * 0.35);
+          vec3 g1 = valueNoiseGrad(pGrass);
+          vec3 g2 = valueNoiseGrad(p * 2.15 + vec2(11.3, 5.7));
+          float h = mix(g2.x, g1.x * 0.58 + g2.x * 0.42, grassFactor);
+          float hSharp = smoothstep(0.18, 0.86, h);
+          vec2 grad = mix(g2.yz * 2.15, g1.yz * 0.85 + g2.yz * 1.05, grassFactor);
+          return vec3(hSharp, grad);
         }`
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
+        float snowCoverage = uSnowMix;
+        if (uSnowMix > 0.001 && uSnowMix < 0.999) {
+          float nMelt = perlinFbm(vSnowWorldPos.xz * 0.045);
+          float elevBias = smoothstep(5.0, 58.0, vSnowWorldPos.y) * 0.22;
+          float meltField = clamp(nMelt + elevBias - 0.11, 0.0, 1.0);
+          float thresh = mix(1.18, -0.18, uSnowMix);
+          snowCoverage = smoothstep(thresh - 0.14, thresh + 0.14, meltField);
+        }
+
         vec4 surf = texture2D(uSurfaceMap, vSurfUv);
         float roadSdf = texture2D(uRoadMap, vSurfUv).r;
         float roadActive = smoothstep(0.01, 0.05, roadSdf);
         float roadDistM = (1.0 - roadSdf) * 6.0;
         float roadMask = smoothstep(3.8, 1.9, roadDistM) * roadActive;
-        float tireRut = exp(-pow((roadDistM - 1.1) / 0.52, 2.0)) * roadActive;
-        float roadCenter = exp(-pow(roadDistM / 0.62, 2.0)) * roadActive;
+        float tbarTrack = 0.0;
+        vec3 winterCol = vec3(0.0);
 
-        float pisteMask = surf.r;
-        float forestFloor = surf.g;
-        float slopeAmt = surf.b;
-        float tbarSdf = clamp((surf.a - 0.502) * 2.0, 0.0, 1.0);
-        float tbarDistM = (1.0 - tbarSdf) * 4.5;
-        float tbarTrack = smoothstep(1.85, 0.95, tbarDistM) * smoothstep(0.02, 0.08, tbarSdf);
+        if (snowCoverage > 0.001) {
+          float tireRut = exp(-pow((roadDistM - 1.1) / 0.52, 2.0)) * roadActive;
+          float roadCenter = exp(-pow(roadDistM / 0.62, 2.0)) * roadActive;
 
-        // Pure crisp alpine snow with subtle cool shadow under forest, icy compacted T-bar tracks, & granite cliffs
-        vec3 snowClean = vec3(0.96, 0.98, 1.0);
-        vec3 snowForest = vec3(0.76, 0.83, 0.89);
-        vec3 rockTint = vec3(0.50, 0.54, 0.59);
-        float corduroy = 0.03 * sin((vSnowWorldPos.x * 1.4 - vSnowWorldPos.z * 0.9) * 18.0);
-        vec3 trackCol = vec3(0.56, 0.67, 0.80) + vec3(corduroy);
+          float pisteMask = surf.r;
+          float forestFloor = surf.g;
+          float slopeAmt = surf.b;
+          float tbarSdf = clamp((surf.a - 0.502) * 2.0, 0.0, 1.0);
+          float tbarDistM = (1.0 - tbarSdf) * 4.5;
+          tbarTrack = smoothstep(1.85, 0.95, tbarDistM) * smoothstep(0.02, 0.08, tbarSdf);
 
-        vec3 baseCol = mix(snowClean, snowForest, forestFloor * 0.52 * (1.0 - tbarTrack));
-        baseCol = mix(baseCol, snowClean * 1.02, pisteMask * 0.75 * (1.0 - tbarTrack));
-        baseCol = mix(baseCol, trackCol, tbarTrack * 0.92);
-        float cliff = smoothstep(0.68, 0.95, slopeAmt) * (1.0 - max(pisteMask, tbarTrack) * 0.85);
-        baseCol = mix(baseCol, rockTint, cliff * 0.55);
+          // Pure crisp alpine snow with subtle cool shadow under forest, icy compacted T-bar tracks, & granite cliffs
+          vec3 snowClean = vec3(0.96, 0.98, 1.0);
+          vec3 snowForest = vec3(0.76, 0.83, 0.89);
+          vec3 rockTint = vec3(0.50, 0.54, 0.59);
+          float corduroy = 0.03 * sin((vSnowWorldPos.x * 1.4 - vSnowWorldPos.z * 0.9) * 18.0);
+          vec3 trackCol = vec3(0.56, 0.67, 0.80) + vec3(corduroy);
 
-        // Mountain dirt & crushed gravel road (вулиця Августина Волошина toward Slavsko) with damp wheel ruts
-        float pebbleNoise = snowHash(floor(vSnowWorldPos * 26.0));
-        vec3 gravelDry = mix(vec3(0.42, 0.37, 0.32), vec3(0.52, 0.48, 0.44), pebbleNoise);
-        vec3 gravelRut = vec3(0.24, 0.20, 0.16);
-        vec3 roadCol = mix(gravelDry, gravelRut, tireRut * 0.78);
-        roadCol = mix(roadCol, vec3(0.66, 0.67, 0.68), roadCenter * (0.28 + 0.18 * pebbleNoise));
-        baseCol = mix(baseCol, roadCol, roadMask * 0.94);
+          winterCol = mix(snowClean, snowForest, forestFloor * 0.52 * (1.0 - tbarTrack));
+          winterCol = mix(winterCol, snowClean * 1.02, pisteMask * 0.75 * (1.0 - tbarTrack));
+          winterCol = mix(winterCol, trackCol, tbarTrack * 0.92);
+          float cliff = smoothstep(0.68, 0.95, slopeAmt) * (1.0 - max(pisteMask, tbarTrack) * 0.85);
+          winterCol = mix(winterCol, rockTint, cliff * 0.55);
 
+          // Mountain dirt & crushed gravel road (вулиця Августина Волошина toward Slavsko) with damp wheel ruts
+          float pebbleNoise = snowHash(floor(vSnowWorldPos * 26.0));
+          vec3 gravelDry = mix(vec3(0.42, 0.37, 0.32), vec3(0.52, 0.48, 0.44), pebbleNoise);
+          vec3 gravelRut = vec3(0.24, 0.20, 0.16);
+          vec3 roadCol = mix(gravelDry, gravelRut, tireRut * 0.78);
+          roadCol = mix(roadCol, vec3(0.66, 0.67, 0.68), roadCenter * (0.28 + 0.18 * pebbleNoise));
+          winterCol = mix(winterCol, roadCol, roadMask * 0.94);
+        }
+
+        vec3 summerCol = vec3(0.0);
+        float summerWeight = 0.0;
+        float summerReliefH = 0.5;
+        vec2 summerGrad = vec2(0.0);
+        if (snowCoverage < 0.999) {
+          summerCol = texture2D(uSummerMap, vSurfUv).rgb;
+          summerWeight = 1.0 - snowCoverage;
+          float sumSum = max(summerCol.r + summerCol.g + summerCol.b, 0.001);
+          float exg = (2.0 * summerCol.g - summerCol.r - summerCol.b) / sumSum;
+          float grassFactor = smoothstep(0.06, 0.20, exg) * (1.0 - roadMask);
+
+          float viewDist = length(vViewPosition);
+          float midFade = smoothstep(140.0, 26.0, viewDist);
+          float fineFade = smoothstep(58.0, 9.0, viewDist);
+
+          vec3 c1 = bilberryCells(vSnowWorldPos.xz * 9.5);
+          vec3 c2 = midFade > 0.01 ? bilberryCells(vSnowWorldPos.xz * 28.0 + vec2(3.7, 9.2)) : vec3(0.5, 0.0, 0.0);
+          vec3 g3 = fineFade > 0.01 ? grassSoilGrain(vSnowWorldPos.xz * 64.0, grassFactor) : vec3(0.5, 0.0, 0.0);
+
+          float bumpH = c1.x * 0.52 + mix(0.24, c2.x * 0.48, midFade);
+          summerReliefH = clamp(mix(bumpH, g3.x, 0.36 * fineFade), 0.0, 1.0);
+
+          float normalStrength = mix(0.52, 0.72, grassFactor);
+          summerGrad = (c1.yz * 0.50 + c2.yz * (0.42 * midFade) + g3.yz * (0.34 * fineFade)) * normalStrength;
+
+          float ao = mix(0.82, 1.12, summerReliefH);
+          vec3 grassVar = mix(vec3(0.92, 0.96, 0.88), vec3(1.06, 1.08, 0.94), g3.x);
+          vec3 soilVar = mix(vec3(0.88, 0.85, 0.82), vec3(1.10, 1.06, 1.00), g3.x);
+          vec3 fineTint = mix(vec3(1.0), mix(soilVar, grassVar, grassFactor), 0.55 * fineFade + 0.25);
+          summerCol *= mix(1.0, ao, summerWeight) * mix(vec3(1.0), fineTint, summerWeight);
+        }
+
+        vec3 baseCol = mix(summerCol, winterCol, snowCoverage);
         diffuseColor.rgb *= baseCol;`
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        if (summerWeight > 0.01) {
+          normal = normalize(normal + (normalMatrix * vec3(-summerGrad.x, 0.0, -summerGrad.y)) * summerWeight);
+        }`
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        vec4 surfR = surf;
-        float roadMaskR = roadMask;
-        float tbarR = tbarTrack;
-        roughnessFactor = mix(0.62, 0.34, surfR.r);
-        roughnessFactor = mix(roughnessFactor, 0.78, surfR.g * 0.4 * (1.0 - tbarR));
-        roughnessFactor = mix(roughnessFactor, 0.46, tbarR * 0.85);
-        roughnessFactor = mix(roughnessFactor, 0.90, roadMaskR);`
+        float winterRough = 0.62;
+        if (snowCoverage > 0.001) {
+          winterRough = mix(0.62, 0.34, surf.r);
+          winterRough = mix(winterRough, 0.78, surf.g * 0.4 * (1.0 - tbarTrack));
+          winterRough = mix(winterRough, 0.46, tbarTrack * 0.85);
+          winterRough = mix(winterRough, 0.90, roadMask);
+        }
+        float summerRough = mix(0.92, 0.80, summerReliefH);
+        roughnessFactor = mix(summerRough, winterRough, snowCoverage);`
       )
       .replace(
         '#include <dithering_fragment>',
         `// Subtle view-dependent snow crystal micro-sparkle glints on sunlit slopes
-        float roadMaskG = roadMask;
-        vec3 halfVecView = normalize(normalize(vSunDirView) + normalize(vViewPosition));
-        float glintCell = snowHash(floor(vSnowWorldPos * 14.0));
-        float glintMask = smoothstep(0.965, 0.998, glintCell);
-        float specAlign = pow(max(dot(normalize(normal), halfVecView), 0.0), 36.0);
-        gl_FragColor.rgb += vec3(0.32, 0.35, 0.40) * glintMask * specAlign * (1.0 - roadMaskG);
+        if (snowCoverage > 0.01) {
+          vec3 halfVecView = normalize(normalize(vSunDirView) + normalize(vViewPosition));
+          float glintCell = snowHash(floor(vSnowWorldPos * 14.0));
+          float glintMask = smoothstep(0.965, 0.998, glintCell);
+          float specAlign = pow(max(dot(normalize(normal), halfVecView), 0.0), 36.0);
+          gl_FragColor.rgb += vec3(0.32, 0.35, 0.40) * glintMask * specAlign * (1.0 - roadMask) * snowCoverage;
+        }
         #include <dithering_fragment>`
       );
   };
@@ -188,12 +338,31 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, sunDir
 }
 
 export function createHorizonMaterial() {
-  return new THREE.MeshStandardMaterial({
+  const summerTUniform = { value: 0.0 };
+  const mat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     roughness: 0.86,
     metalness: 0.02,
     flatShading: true,
   });
+  mat.userData.summerTUniform = summerTUniform;
+  mat.customProgramCacheKey = () => 'horizon_season_v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uSummerT = summerTUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <color_pars_vertex>',
+        `#include <color_pars_vertex>
+        uniform float uSummerT;
+        attribute vec3 aSummerColor;`
+      )
+      .replace(
+        '#include <color_vertex>',
+        `#include <color_vertex>
+        vColor.xyz = mix(vColor.xyz, aSummerColor, uSummerT);`
+      );
+  };
+  return mat;
 }
 
 // Backup of the triangular-facet low-poly spruce snow overlay (swap into #include <color_fragment> if desired)
@@ -223,6 +392,8 @@ export const SPRUCE_SNOW_TRIANGLES_BACKUP_GLSL = `#include <color_fragment>
         diffuseColor.rgb = mix(diffuseColor.rgb, snowFacetCol, isSnow * 0.92);`;
 
 export function createSpruceMaterial() {
+  const treeSnowUniform = { value: 1.0 };
+  const treeScaleUniform = { value: 1.0 };
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.78,
@@ -230,12 +401,19 @@ export function createSpruceMaterial() {
     flatShading: true,
     shadowSide: THREE.FrontSide,
   });
+  mat.userData.treeSnowUniform = treeSnowUniform;
+  mat.userData.treeScaleUniform = treeScaleUniform;
+  mat.customProgramCacheKey = () => 'spruce_season_v1';
 
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTreeSnow = treeSnowUniform;
+    shader.uniforms.uTreeScale = treeScaleUniform;
+
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
         `#include <common>
+        uniform float uTreeScale;
         varying vec3 vTreeLocal;
         varying vec3 vTreeWorldPos;
         varying float vTreeSeed;`
@@ -244,6 +422,7 @@ export function createSpruceMaterial() {
         '#include <begin_vertex>',
         `#include <begin_vertex>
         vTreeLocal = position;
+        transformed *= uTreeScale;
         vTreeSeed = 0.37;
         vec4 treeWorld = vec4(transformed, 1.0);
         #ifdef USE_INSTANCING
@@ -258,6 +437,7 @@ export function createSpruceMaterial() {
       .replace(
         '#include <common>',
         `#include <common>
+        uniform float uTreeSnow;
         varying vec3 vTreeLocal;
         varying vec3 vTreeWorldPos;
         varying float vTreeSeed;
@@ -272,16 +452,18 @@ export function createSpruceMaterial() {
         '#include <color_fragment>',
         `#include <color_fragment>
         // Crisp world-space white/white-ish snow squares with elevation-scaled opacity & coverage
-        vec3 sqCell = floor(vTreeWorldPos * 13.5);
-        float sqH = spruceHash3(sqCell);
-        float elevT = smoothstep(10.0, 58.0, vTreeWorldPos.y);
-        float crown = smoothstep(0.08, 0.85, vTreeLocal.y);
-        float thresh = (vTreeLocal.y > 0.88 ? 0.40 : mix(0.88, 0.58, crown)) - mix(0.04, 0.13, elevT);
-        float isSnow = step(thresh, sqH);
-        float alphaExp = mix(0.50, 0.333, elevT);
-        float sqAlpha = pow(max(spruceHash3(sqCell + vec3(19.3, 7.1, 31.7)), 0.0001), alphaExp);
-        vec3 snowSqCol = mix(vec3(0.84, 0.91, 0.98), vec3(0.98, 0.99, 1.0), fract(sqH * 11.3));
-        diffuseColor.rgb = mix(diffuseColor.rgb, snowSqCol, isSnow * sqAlpha);
+        if (uTreeSnow > 0.001) {
+          vec3 sqCell = floor(vTreeWorldPos * 13.5);
+          float sqH = spruceHash3(sqCell);
+          float elevT = smoothstep(10.0, 58.0, vTreeWorldPos.y);
+          float crown = smoothstep(0.08, 0.85, vTreeLocal.y);
+          float thresh = (vTreeLocal.y > 0.88 ? 0.40 : mix(0.88, 0.58, crown)) - mix(0.04, 0.13, elevT);
+          float isSnow = step(thresh, sqH);
+          float alphaExp = mix(0.50, 0.333, elevT);
+          float sqAlpha = pow(max(spruceHash3(sqCell + vec3(19.3, 7.1, 31.7)), 0.0001), alphaExp);
+          vec3 snowSqCol = mix(vec3(0.84, 0.91, 0.98), vec3(0.98, 0.99, 1.0), fract(sqH * 11.3));
+          diffuseColor.rgb = mix(diffuseColor.rgb, snowSqCol, isSnow * sqAlpha * uTreeSnow);
+        }
         diffuseColor.rgb *= mix(0.84, 1.0, smoothstep(0.0, 0.12, vTreeLocal.y));`
       );
   };

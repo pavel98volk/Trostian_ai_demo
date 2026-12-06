@@ -149,11 +149,11 @@ const STREAM_FRAGMENT_SHADER = /* glsl */ `
     float flow2 = sin(vUv.y * 23.0 - uTime * 7.6 + vUv.x * 5.5);
     float riffle = smoothstep(0.45, 0.95, 0.5 * flow1 + 0.5 * flow2);
 
-    vec3 deepWater = vec3(0.11, 0.34, 0.50);
-    vec3 brightWater = vec3(0.32, 0.62, 0.78);
-    vec3 foam = vec3(0.86, 0.94, 0.99);
+    vec3 deepWater = vec3(0.03, 0.11, 0.24);
+    vec3 brightWater = vec3(0.07, 0.22, 0.42);
+    vec3 foam = vec3(0.55, 0.70, 0.85);
     vec3 waterCol = mix(deepWater, brightWater, smoothstep(0.15, 0.85, sin(vUv.x * 3.14159)));
-    waterCol = mix(waterCol, foam, riffle * 0.55);
+    waterCol = mix(waterCol, foam, riffle * 0.35);
     waterCol *= uTint;
 
     float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vViewDist * vViewDist);
@@ -608,8 +608,14 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY) {
   }
 
   // --- 4. Super-Simple Waiting Cars on Slavsko Dirt/Gravel Road near Center Bottom ---
+  const winterCarGeos = [];
+  const winterCarDarkGeos = [];
+  const winterCarHeadlightGeos = [];
   const carColor = new THREE.Color();
-  for (const car of landmarksData.cars || []) {
+  const carsList = landmarksData.cars || [];
+  for (let carIdx = 0; carIdx < carsList.length; carIdx++) {
+    const car = carsList[carIdx];
+    const isWinterOnlyCar = carIdx === 1 || carIdx === 2;
     const [cx, , cz] = car.pos;
     const yaw = car.yaw || 0;
     const L = car.length_u || 0.45;
@@ -646,17 +652,21 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY) {
       }
     };
 
+    const bodyTarget = isWinterOnlyCar ? winterCarGeos : carGeos;
+    const darkTarget = isWinterOnlyCar ? winterCarDarkGeos : darkGeos;
+    const headTarget = isWinterOnlyCar ? winterCarHeadlightGeos : windowGeos;
+
     carColor.set(car.color || '#4a5d42');
     // Lower body + slightly set-back cabin along local +Z forward
-    addCarPart(carGeos, 0, H * 0.42, 0, W, H * 0.48, L, true);
-    addCarPart(carGeos, 0, H * 0.80, -L * 0.07, W * 0.88, H * 0.38, L * 0.54, true);
+    addCarPart(bodyTarget, 0, H * 0.42, 0, W, H * 0.48, L, true);
+    addCarPart(bodyTarget, 0, H * 0.80, -L * 0.07, W * 0.88, H * 0.38, L * 0.54, true);
 
     // Dark cabin glass band + 4 simple wheel blocks
-    addCarPart(darkGeos, 0, H * 0.78, -L * 0.07, W * 0.90, H * 0.24, L * 0.50);
+    addCarPart(darkTarget, 0, H * 0.78, -L * 0.07, W * 0.90, H * 0.24, L * 0.50);
     const wheelR = H * 0.36;
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        addCarPart(darkGeos, sx * (W * 0.46), wheelR * 0.44, sz * (L * 0.31), W * 0.14, wheelR, wheelR * 1.15);
+        addCarPart(darkTarget, sx * (W * 0.46), wheelR * 0.44, sz * (L * 0.31), W * 0.14, wheelR, wheelR * 1.15);
       }
     }
 
@@ -665,7 +675,7 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY) {
 
     // Tiny warm headlight dots on front (+Z) grille
     for (const sx of [-1, 1]) {
-      addCarPart(windowGeos, sx * (W * 0.32), H * 0.44, L * 0.505, W * 0.18, H * 0.14, 0.015);
+      addCarPart(headTarget, sx * (W * 0.32), H * 0.44, L * 0.505, W * 0.18, H * 0.14, 0.015);
     }
   }
 
@@ -682,8 +692,9 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY) {
     group.add(woodMesh);
   }
 
+  let darkMat = null;
   if (darkGeos.length > 0) {
-    const darkMat = new THREE.MeshStandardMaterial({
+    darkMat = new THREE.MeshStandardMaterial({
       color: 0x2d2926,
       roughness: 0.88,
       metalness: 0.12,
@@ -694,13 +705,14 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY) {
     group.add(darkMesh);
   }
 
+  let snowRoofMesh = null;
   if (snowRoofGeos.length > 0) {
     const snowRoofMat = new THREE.MeshStandardMaterial({
       color: 0xf1f6fc,
       roughness: 0.62,
       metalness: 0.02,
     });
-    const snowRoofMesh = new THREE.Mesh(mergeGeometriesList(snowRoofGeos), snowRoofMat);
+    snowRoofMesh = new THREE.Mesh(mergeGeometriesList(snowRoofGeos), snowRoofMat);
     snowRoofMesh.castShadow = true;
     snowRoofMesh.receiveShadow = true;
     group.add(snowRoofMesh);
@@ -741,8 +753,9 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY) {
     group.add(antMesh);
   }
 
+  let carMat = null;
   if (carGeos.length > 0) {
-    const carMat = new THREE.MeshStandardMaterial({
+    carMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.48,
       metalness: 0.22,
@@ -754,6 +767,26 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY) {
     group.add(carMesh);
   }
 
+  const winterCarsGroup = new THREE.Group();
+  winterCarsGroup.name = 'WinterOnlyCars';
+  if (winterCarGeos.length > 0 && carMat) {
+    const wCarMesh = new THREE.Mesh(mergeColoredGeometriesList(winterCarGeos), carMat);
+    wCarMesh.castShadow = true;
+    wCarMesh.receiveShadow = true;
+    winterCarsGroup.add(wCarMesh);
+  }
+  if (winterCarDarkGeos.length > 0 && darkMat) {
+    const wDarkMesh = new THREE.Mesh(mergeGeometriesList(winterCarDarkGeos), darkMat);
+    wDarkMesh.castShadow = true;
+    wDarkMesh.receiveShadow = true;
+    winterCarsGroup.add(wDarkMesh);
+  }
+  if (winterCarHeadlightGeos.length > 0 && windowMat) {
+    const wHeadMesh = new THREE.Mesh(mergeGeometriesList(winterCarHeadlightGeos), windowMat);
+    winterCarsGroup.add(wHeadMesh);
+  }
+  group.add(winterCarsGroup);
+
   let streamMat = null;
   if (landmarksData.stream) {
     const res = buildStreamMesh(landmarksData.stream, sampleTerrainY);
@@ -764,10 +797,12 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY) {
   }
 
   let smokeMat = null;
+  let smokeMesh = null;
   if (chimneyOrigins.length > 0) {
     const res = buildChimneySmokeMesh(chimneyOrigins);
     if (res.mesh) {
       group.add(res.mesh);
+      smokeMesh = res.mesh;
       smokeMat = res.mat;
     }
   }
@@ -802,5 +837,15 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY) {
     }
   }
 
-  return { group, updateLandmarks, setNightGlow, setTimeColors };
+  function setSnowVisible(visible) {
+    if (snowRoofMesh) snowRoofMesh.visible = Boolean(visible);
+  }
+
+  function setSeason(season) {
+    const isSummer = season === 'summer';
+    if (smokeMesh) smokeMesh.visible = !isSummer;
+    winterCarsGroup.visible = !isSummer;
+  }
+
+  return { group, updateLandmarks, setNightGlow, setTimeColors, setSnowVisible, setSeason };
 }

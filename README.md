@@ -9,7 +9,7 @@ Real-time Three.js WebGL simulation of **Mount Trostian (1,232 m)** near Slavsko
 - **3 m Alpine Terrain & 26 × 26 km Horizon:** GEM-15 terrain upscaled to 3 m (`terrain_hi_u16.bin`, world-space normals, compacted T-bar uptracks, and the Slavsko gravel road `вулиця Августина Волошина` with waiting cars).
 - **Lifts & Landmarks:** Single-chair lift (*Динамо-Тростян*, S-bar yellow/blue/red chairs, blue/red towers, `12-та станція` mid-station, mountain spring & snow bridge), 4-leg snow-roofed T-bar stations with spinning bullwheels and trapezoidal blue П-pillars, summit huts with chimney smoke, and 50 m radio tower.
 - **67,000+ Snow-Dotted Spruces:** Spatially chunked `base` + `extra` instanced spruce layers with procedural branch snow and semi-baked static tree shadows.
-- **Live Skier, Snowboarder & Dog Simulation:** Carving trails, dynamic chair/T-bar boarding & queues, wide-slope line selection, braking/resting behavior, a mountain dog patrolling and chasing skiers (selectable via the HUD menu), Time-of-Day lighting (`08:00`–`21:00`), optional Macro DoF mode, and click-to-follow / 7-mode camera switcher (`mount`, `top`, `seat`, `center`, `north`, `west`, `follow`).
+- **Live Skier, Snowboarder & Dog Simulation:** Carving trails, dynamic chair/T-bar boarding & queues, wide-slope line selection, braking/resting behavior, a mountain dog patrolling and chasing skiers (selectable via the HUD menu), Time-of-Day lighting (`06:00`–`21:00`), optional Macro DoF mode, and click-to-follow / 7-mode camera switcher (`mount`, `top`, `seat`, `center`, `north`, `west`, `follow`).
 
 ---
 

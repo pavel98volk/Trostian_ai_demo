@@ -121,5 +121,11 @@ export function buildWinterAtmosphere(widthU, heightU, isMobile = false) {
     if (snowColor) snowMat.color.copy(snowColor);
   }
 
-  return { group, updateAtmosphere, setTimeColors };
+  function setSnowOpacity(factor) {
+    const f = Math.max(0, Math.min(1, factor));
+    snowMat.opacity = 0.78 * f;
+    snowPoints.visible = f > 0.005;
+  }
+
+  return { group, updateAtmosphere, setTimeColors, setSnowOpacity };
 }

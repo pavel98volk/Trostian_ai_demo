@@ -475,8 +475,70 @@ export function buildSkiersSimulation(
     inst.castShadow = true;
   }
 
+  // Summer chairlift passengers (~20% of Chairlift 0 seats, seated with no skis or snowboards)
+  const chairLift = liftSimData[0];
+  const summerSlots = [];
+  if (chairLift) {
+    for (let ci = 0; ci < chairLift.carriers.length; ci += 5) {
+      summerSlots.push(chairLift.carriers[ci]);
+    }
+  }
+  const summerCount = Math.max(1, summerSlots.length);
+  const summerBodyGeo = geos.snbBodyGeo.clone();
+  const summerSitBuf = new Float32Array(summerCount).fill(1.0);
+  const summerHelmetBuf = new Float32Array(summerCount * 3);
+  summerBodyGeo.setAttribute('aSit', new THREE.InstancedBufferAttribute(summerSitBuf, 1));
+  summerBodyGeo.setAttribute('aHelmetColor', new THREE.InstancedBufferAttribute(summerHelmetBuf, 3));
+  const summerBodyInst = new THREE.InstancedMesh(summerBodyGeo, bodyMat, summerCount);
+  summerBodyInst.count = summerSlots.length;
+  summerBodyInst.castShadow = true;
+  summerBodyInst.visible = false;
+
+  const summerJacketPalette = [
+    new THREE.Color('#2a8c6c'),
+    new THREE.Color('#e05a2b'),
+    new THREE.Color('#2c6fb8'),
+    new THREE.Color('#d9a326'),
+    new THREE.Color('#b83b4a'),
+    new THREE.Color('#4a7c59'),
+    new THREE.Color('#5a5f6b'),
+  ];
+  const summerHeadPalette = [
+    new THREE.Color('#2b211b'),
+    new THREE.Color('#5c402c'),
+    new THREE.Color('#8c6745'),
+    new THREE.Color('#d94b38'),
+    new THREE.Color('#2e5c94'),
+  ];
+
+  const summerRiders = [];
+  for (let i = 0; i < summerSlots.length; i++) {
+    const car = summerSlots[i];
+    const jCol = summerJacketPalette[i % summerJacketPalette.length];
+    const hCol = summerHeadPalette[(i * 3) % summerHeadPalette.length];
+    summerBodyInst.setColorAt(i, jCol);
+    summerHelmetBuf[i * 3] = hCol.r;
+    summerHelmetBuf[i * 3 + 1] = hCol.g;
+    summerHelmetBuf[i * 3 + 2] = hCol.b;
+    summerRiders.push({
+      id: i,
+      slot: i,
+      liftId: 0,
+      baseU: car.baseU,
+      side: car.side,
+      prevU: (car.baseU + (chairLift?.phase || 0)) % 1.0,
+      state: 'RIDING',
+      isAero: false,
+      skiPitch: 0,
+      pos: new THREE.Vector3(),
+      yaw: 0,
+      wasVisible: true,
+    });
+  }
+  if (summerBodyInst.instanceColor) summerBodyInst.instanceColor.needsUpdate = true;
+
   const group = new THREE.Group();
-  group.add(skisInst, boardInst, stdBodyInst, aeroBodyInst, snbBodyInst);
+  group.add(skisInst, boardInst, stdBodyInst, aeroBodyInst, snbBodyInst, summerBodyInst);
 
   const jacketPalette = [
     new THREE.Color('#e21d24'),
@@ -1017,7 +1079,75 @@ export function buildSkiersSimulation(
     }
   }
 
+  let currentSeason = 'winter';
+
+  function updateSummerRiders(culler = null, forceVisibleId = -1) {
+    if (!chairLift) return;
+    let dirty = false;
+    for (let i = 0; i < summerRiders.length; i++) {
+      const r = summerRiders[i];
+      const u = (r.baseU + chairLift.phase) % 1.0;
+      if (u < r.prevU) {
+        r.side = r.side === 'up' ? 'down' : 'up';
+      }
+      r.prevU = u;
+
+      const cable = r.side === 'up' ? chairLift.upCable : chairLift.downCable;
+      sampleCableInto(cable, u, sCarPos, sCarDir);
+      r.pos.set(sCarPos.x, sCarPos.y - 0.688, sCarPos.z);
+
+      const forceVis = r.id === forceVisibleId;
+      const inVisual = forceVis || !culler || culler.isInVisualView(sCarPos, 1.8);
+      if (!inVisual) {
+        if (r.wasVisible) {
+          summerBodyInst.setMatrixAt(r.slot, HIDDEN_MATRIX);
+          r.wasVisible = false;
+          dirty = true;
+        }
+        if (culler) culler.stats.skiersCulled++;
+        continue;
+      }
+
+      r.wasVisible = true;
+      if (culler) culler.stats.skiersVisible++;
+      r.yaw = Math.atan2(sCarDir.x, sCarDir.z);
+      euler.set(0, r.yaw, 0, 'YXZ');
+      dummyQuat.setFromEuler(euler);
+      dummyMat.compose(r.pos, dummyQuat, dummyScale);
+      summerBodyInst.setMatrixAt(r.slot, dummyMat);
+      dirty = true;
+    }
+    if (dirty) summerBodyInst.instanceMatrix.needsUpdate = true;
+  }
+
+  function setSeason(season) {
+    currentSeason = season === 'summer' ? 'summer' : 'winter';
+    const isSummer = currentSeason === 'summer';
+    skisInst.visible = !isSummer;
+    boardInst.visible = !isSummer;
+    stdBodyInst.visible = !isSummer;
+    aeroBodyInst.visible = !isSummer;
+    snbBodyInst.visible = !isSummer;
+    summerBodyInst.visible = isSummer;
+
+    if (isSummer && chairLift) {
+      for (let i = 0; i < summerRiders.length; i++) {
+        summerRiders[i].wasVisible = false;
+        summerRiders[i].prevU = (summerRiders[i].baseU + chairLift.phase) % 1.0;
+      }
+    } else {
+      for (let i = 0; i < skiers.length; i++) {
+        skiers[i].wasVisible = false;
+      }
+    }
+  }
+
   function updateSkiers(dt, elapsedSec = 0, camPos = null, culler = null, forceVisibleId = -1) {
+    if (currentSeason === 'summer') {
+      updateSummerRiders(culler, forceVisibleId);
+      return;
+    }
+
     let skisDirty = false;
     let boardsDirty = false;
     let stdDirty = false;
@@ -1630,14 +1760,16 @@ export function buildSkiersSimulation(
   }
 
   const worldBounds = new THREE.Sphere(new THREE.Vector3(0, 35, 0), 320);
-  for (const inst of [skisInst, boardInst, stdBodyInst, aeroBodyInst, snbBodyInst]) {
+  for (const inst of [skisInst, boardInst, stdBodyInst, aeroBodyInst, snbBodyInst, summerBodyInst]) {
     inst.boundingSphere = worldBounds;
   }
 
-  const pickableMeshes = [stdBodyInst, aeroBodyInst, snbBodyInst, skisInst, boardInst];
+  const pickableMeshes = [stdBodyInst, aeroBodyInst, snbBodyInst, skisInst, boardInst, summerBodyInst];
 
   function resolveSkierId(mesh, instanceId) {
     if (instanceId == null || instanceId < 0) return -1;
+    if (mesh === summerBodyInst) return currentSeason === 'summer' && instanceId < summerRiders.length ? instanceId : -1;
+    if (currentSeason === 'summer') return -1;
     if (mesh === stdBodyInst) return bodySlotToId.std[instanceId] ?? -1;
     if (mesh === aeroBodyInst) return bodySlotToId.aero[instanceId] ?? -1;
     if (mesh === snbBodyInst) return bodySlotToId.snb[instanceId] ?? -1;
@@ -1646,7 +1778,15 @@ export function buildSkiersSimulation(
     return -1;
   }
 
+  function getActivePeople() {
+    return currentSeason === 'summer' ? summerRiders : skiers;
+  }
+
   function getSkierStatus(skierId) {
+    if (currentSeason === 'summer') {
+      const r = summerRiders[skierId];
+      return r ? `Riding ${liftSimData[0]?.name || 'Lift'}` : '';
+    }
     const sk = skiers[skierId];
     if (!sk) return '';
     if (sk.state === 'RIDING') {
@@ -1671,6 +1811,9 @@ export function buildSkiersSimulation(
     group,
     updateSkiers,
     skiers,
+    summerRiders,
+    getActivePeople,
+    setSeason,
     pickableMeshes,
     resolveSkierId,
     getSkierStatus,
