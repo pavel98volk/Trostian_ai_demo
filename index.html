@@ -154,6 +154,25 @@
         pointer-events: auto;
         transform: translateY(0) scale(1);
       }
+      /* EXPERIMENTAL CENTER SLEIGHER CONTEXT MENU — remove when finished */
+      #ctx-menu {
+        position: fixed;
+        z-index: 60;
+        min-width: 170px;
+        padding: 5px;
+        border-radius: 14px;
+        background: rgba(15, 25, 42, 0.88);
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        box-shadow: 0 12px 32px rgba(8, 16, 30, 0.45);
+        display: none;
+        flex-direction: column;
+        gap: 2px;
+      }
+      #ctx-menu.is-open {
+        display: flex;
+      }
       #west-dropdown {
         position: absolute;
         top: calc(100% + 8px);
@@ -749,7 +768,7 @@
         opacity: 0.8;
       }
     </style>
-    <script type="module" crossorigin src="./assets/index-C-R87XHf.js"></script>
+    <script type="module" crossorigin src="./assets/index-C9Y9TZJH.js"></script>
   </head>
   <body>
     <div id="loader" role="status" aria-live="polite">
@@ -951,7 +970,7 @@
         <span id="follow-status">Following #1</span>
       </div>
     </div>
-    <div id="fly-hint" aria-hidden="true"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><kbd>Ctrl</kbd><kbd>Space</kbd></div>
+    <div id="fly-hint" aria-hidden="true"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><kbd>Shift</kbd><kbd>Space</kbd></div>
     <div id="fly-pad" aria-hidden="true">
       <div id="fly-joy"><div id="fly-joy-knob"></div></div>
       <div id="fly-vert"><div id="fly-vert-knob"></div></div>
@@ -964,6 +983,12 @@
         <path d="M8 20H5a1 1 0 0 1-1-1v-3" />
         <circle cx="12" cy="12" r="2.2" />
       </svg>
+    </div>
+    <!-- EXPERIMENTAL CENTER SLEIGHER CONTEXT MENU — remove when finished -->
+    <div id="ctx-menu" role="menu" aria-label="Mountain Actions">
+      <button id="ctx-summon-sleigher" class="menu-item" type="button" role="menuitem">
+        Summon sleigher
+      </button>
     </div>
   </body>
 </html>
