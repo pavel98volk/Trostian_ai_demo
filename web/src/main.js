@@ -881,8 +881,220 @@ async function init() {
     }
   }
 
+  // ---- Floating camera (free-fly) mode ----
+  let flyMode = false;
+  let flyYaw = 0;
+  let flyPitch = 0;
+  const flyKeys = new Set();
+  const flyEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  const flyFwd = new THREE.Vector3();
+  const flyRight = new THREE.Vector3();
+  const flyMove = new THREE.Vector3();
+  const flyVel = new THREE.Vector3();
+  const flyDelta = new THREE.Vector3();
+  const FLY_ACCEL_TIME = 1.0; // seconds to reach full speed while holding
+  const FLY_DECEL_TIME = 0.2; // seconds to stop after release
+  const flyHintEl = document.getElementById('fly-hint');
+  const flyJoy = document.getElementById('fly-joy');
+  const flyJoyKnob = document.getElementById('fly-joy-knob');
+  const flyVert = document.getElementById('fly-vert');
+  const flyVertKnob = document.getElementById('fly-vert-knob');
+  let flyHintTimer = 0;
+  const flyPad = { jx: 0, jy: 0, v: 0 };
+  if (isMobile) document.body.classList.add('is-fly-touch');
+
+  function showFlyHint() {
+    if (isMobile || !flyHintEl || window.matchMedia('(pointer: coarse)').matches) return;
+    flyHintEl.classList.add('is-visible');
+    clearTimeout(flyHintTimer);
+    flyHintTimer = setTimeout(() => flyHintEl.classList.remove('is-visible'), 6000);
+  }
+
+  function exitFlyCleanup() {
+    flyMode = false;
+    controls.enabled = true;
+    flyKeys.clear();
+    flyPad.jx = flyPad.jy = flyPad.v = 0;
+    clearTimeout(flyHintTimer);
+    if (flyHintEl) flyHintEl.classList.remove('is-visible');
+    document.body.classList.remove('is-flying');
+    renderer.domElement.style.cursor = '';
+    if (flyJoyKnob) flyJoyKnob.style.transform = '';
+    if (flyVertKnob) flyVertKnob.style.transform = '';
+  }
+
+  function enterFlyMode() {
+    setMenuOpen(false);
+    setWestMenuOpen(false);
+    if (flyMode) {
+      showFlyHint();
+      return;
+    }
+    if (followedSkierId === null && !followingDog && inspectTarget === null && transMode !== 'to_mount') {
+      savedMountCamPos.copy(camera.position);
+      savedMountTarget.copy(mountPivot);
+    }
+    followedSkierId = null;
+    followingDog = false;
+    inspectTarget = null;
+    customFocusPoint = null;
+    transMode = 'none';
+    setFollowPillVisible(false);
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    flyEuler.setFromQuaternion(camera.quaternion, 'YXZ');
+    flyYaw = flyEuler.y;
+    flyPitch = flyEuler.x;
+    flyVel.set(0, 0, 0);
+    flyMode = true;
+    controls.enabled = false;
+    document.body.classList.add('is-flying');
+    renderer.domElement.style.cursor = 'grab';
+    updateModeSliderUI('fly');
+    showFlyHint();
+  }
+
+  function updateFlyCamera(dt) {
+    flyPitch = THREE.MathUtils.clamp(flyPitch, -1.48, 1.48);
+    flyEuler.set(flyPitch, flyYaw, 0, 'YXZ');
+    camera.quaternion.setFromEuler(flyEuler);
+    flyFwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    flyRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
+
+    let ix = (flyKeys.has('KeyD') ? 1 : 0) - (flyKeys.has('KeyA') ? 1 : 0) + flyPad.jx;
+    let iz = (flyKeys.has('KeyW') ? 1 : 0) - (flyKeys.has('KeyS') ? 1 : 0) - flyPad.jy;
+    let iy =
+      (flyKeys.has('Space') ? 1 : 0) -
+      (flyKeys.has('ControlLeft') || flyKeys.has('ControlRight') ? 1 : 0) +
+      flyPad.v;
+    const hl = Math.hypot(ix, iz);
+    if (hl > 1) {
+      ix /= hl;
+      iz /= hl;
+    }
+    iy = THREE.MathUtils.clamp(iy, -1, 1);
+
+    flyMove.set(0, 0, 0).addScaledVector(flyFwd, iz).addScaledVector(flyRight, ix);
+    flyMove.y += iy;
+    const groundY = sampleTerrainY(camera.position.x, camera.position.z);
+    // Speed scales smoothly with distance from the mountain (centre distance, or 3x height above the slope if closer)
+    const dCentre = Math.hypot(camera.position.x - mountPivot.x, camera.position.y - 30, camera.position.z - mountPivot.z);
+    const dEff = Math.min(dCentre, Math.max(0, camera.position.y - groundY) * 3 + 4);
+    const flySpeed = THREE.MathUtils.clamp(2.5 + 0.2 * dEff, 2.5, 90);
+    // Inertia: slow ramp-up while input is held, quick brake on release
+    flyDelta.subVectors(flyMove, flyVel);
+    const dLen = flyDelta.length();
+    if (dLen > 1e-6) {
+      const speeding = flyMove.length() > flyVel.length() + 1e-4;
+      const rate = 1 / (speeding ? FLY_ACCEL_TIME : FLY_DECEL_TIME);
+      flyVel.addScaledVector(flyDelta, Math.min(1, (rate * dt) / dLen));
+    }
+    camera.position.addScaledVector(flyVel, flySpeed * dt);
+    camera.position.y = THREE.MathUtils.clamp(camera.position.y, groundY + 0.8, 420);
+    controls.target.copy(camera.position).addScaledVector(flyFwd, 30);
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (!flyMode || e.metaKey || e.altKey) return;
+    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ControlLeft', 'ControlRight'].includes(e.code)) {
+      e.preventDefault();
+      flyKeys.add(e.code);
+    }
+  });
+  window.addEventListener('keyup', (e) => flyKeys.delete(e.code));
+  window.addEventListener('blur', () => flyKeys.clear());
+
+  // Drag-to-look (mouse & touch) on the canvas
+  let flyDragId = null;
+  let flyLastX = 0;
+  let flyLastY = 0;
+  renderer.domElement.addEventListener('pointerdown', (e) => {
+    if (!flyMode || flyDragId !== null) return;
+    flyDragId = e.pointerId;
+    flyLastX = e.clientX;
+    flyLastY = e.clientY;
+    try { renderer.domElement.setPointerCapture(e.pointerId); } catch (_) {}
+    renderer.domElement.style.cursor = 'grabbing';
+  });
+  renderer.domElement.addEventListener('pointermove', (e) => {
+    if (!flyMode || e.pointerId !== flyDragId) return;
+    const k = isMobile ? 0.005 : 0.0035;
+    flyYaw -= (e.clientX - flyLastX) * k;
+    flyPitch -= (e.clientY - flyLastY) * k;
+    flyLastX = e.clientX;
+    flyLastY = e.clientY;
+  });
+  const flyDragEnd = (e) => {
+    if (e.pointerId !== flyDragId) return;
+    flyDragId = null;
+    if (flyMode) renderer.domElement.style.cursor = 'grab';
+  };
+  renderer.domElement.addEventListener('pointerup', flyDragEnd);
+  renderer.domElement.addEventListener('pointercancel', flyDragEnd);
+
+  // Virtual joystick (move) and vertical slider (up/down); both spring back to center on release
+  function bindPad(el, knob, onMove, onEnd) {
+    if (!el) return;
+    let id = null;
+    const handle = (e) => {
+      const r = el.getBoundingClientRect();
+      onMove(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2), r);
+    };
+    el.addEventListener('pointerdown', (e) => {
+      if (id !== null) return;
+      id = e.pointerId;
+      el.setPointerCapture(e.pointerId);
+      el.classList.add('is-dragging');
+      e.stopPropagation();
+      handle(e);
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (e.pointerId === id) handle(e);
+    });
+    const end = (e) => {
+      if (e.pointerId !== id) return;
+      id = null;
+      el.classList.remove('is-dragging');
+      knob.style.transform = '';
+      onEnd();
+    };
+    el.addEventListener('pointerup', end);
+    el.addEventListener('pointercancel', end);
+  }
+  bindPad(
+    flyJoy,
+    flyJoyKnob,
+    (dx, dy, r) => {
+      const maxR = r.width / 2 - 23;
+      const len = Math.hypot(dx, dy);
+      const f = len > maxR ? maxR / len : 1;
+      dx *= f;
+      dy *= f;
+      flyJoyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
+      flyPad.jx = dx / maxR;
+      flyPad.jy = dy / maxR;
+    },
+    () => {
+      flyPad.jx = 0;
+      flyPad.jy = 0;
+    }
+  );
+  bindPad(
+    flyVert,
+    flyVertKnob,
+    (dx, dy, r) => {
+      const maxR = r.height / 2 - 19;
+      dy = THREE.MathUtils.clamp(dy, -maxR, maxR);
+      flyVertKnob.style.transform = `translate(0, ${dy}px)`;
+      flyPad.v = -dy / maxR;
+    },
+    () => {
+      flyPad.v = 0;
+    }
+  );
+
   function updateModeSliderUI(mode, animate = true) {
     syncMenuSelection();
+    if (mode !== 'fly' && flyMode) exitFlyCleanup();
     activeMode = mode;
     let activeBtn = null;
     for (const btn of modeButtons) {
@@ -929,7 +1141,7 @@ async function init() {
     const sk = skiersCtrl.getActivePeople()[skierId];
     if (!sk) return;
 
-    if (followedSkierId === null && !followingDog && inspectTarget === null && transMode !== 'to_mount') {
+    if (!flyMode && followedSkierId === null && !followingDog && inspectTarget === null && transMode !== 'to_mount') {
       savedMountCamPos.copy(camera.position);
       savedMountTarget.copy(mountPivot);
     }
@@ -977,7 +1189,7 @@ async function init() {
 
   function enterFollowDogMode() {
     if (currentSeason === 'summer') return;
-    if (followedSkierId === null && !followingDog && inspectTarget === null && transMode !== 'to_mount') {
+    if (!flyMode && followedSkierId === null && !followingDog && inspectTarget === null && transMode !== 'to_mount') {
       savedMountCamPos.copy(camera.position);
       savedMountTarget.copy(mountPivot);
     }
@@ -1023,7 +1235,7 @@ async function init() {
   }
 
   function enterInspectLandmark(modeKey, label, tx, ty, tz, offX, offY, offZ) {
-    if (followedSkierId === null && !followingDog && inspectTarget === null && transMode !== 'to_mount') {
+    if (!flyMode && followedSkierId === null && !followingDog && inspectTarget === null && transMode !== 'to_mount') {
       savedMountCamPos.copy(camera.position);
       savedMountTarget.copy(mountPivot);
     }
@@ -1052,9 +1264,10 @@ async function init() {
   }
 
   function returnToMountView() {
+    const wasFly = flyMode;
     setFollowPillVisible(false);
     updateModeSliderUI('mount');
-    if (followedSkierId === null && !followingDog && inspectTarget === null && transMode === 'none') return;
+    if (!wasFly && followedSkierId === null && !followingDog && inspectTarget === null && transMode === 'none') return;
     followedSkierId = null;
     followingDog = false;
     inspectTarget = null;
@@ -1108,6 +1321,8 @@ async function init() {
         const wy = sampleTerrainY(-122.0, -49.5);
         enterInspectLandmark('west', 'High West Бугель', -122.0, wy + 0.5, -49.5, 11, 8, -12);
       }
+    } else if (mode === 'fly') {
+      enterFlyMode();
     } else if (mode === 'follow') {
       const nextId = pickRandomPersonId(followedSkierId);
       if (nextId >= 0) enterFollowMode(nextId);
@@ -1239,6 +1454,8 @@ async function init() {
       selectViewMode('west');
     } else if (e.key === '7') {
       selectViewMode('follow');
+    } else if (e.key === '8') {
+      selectViewMode('fly');
     }
   });
 
@@ -1355,7 +1572,7 @@ async function init() {
     isPointerDown = false;
     const moveDist = Math.hypot(e.clientX - downX, e.clientY - downY);
     if (moveDist > 6 || e.button === 2) return;
-    const target = pickTargetAtClientXY(e.clientX, e.clientY, 28);
+    const target = flyMode ? null : pickTargetAtClientXY(e.clientX, e.clientY, 28);
     if (target?.type === 'dog') {
       enterFollowDogMode();
     } else if (target?.type === 'skier') {
@@ -1569,7 +1786,9 @@ async function init() {
     liftsCtrl.updateCarrierVisuals(viewCuller);
     atmoCtrl.updateAtmosphere(dt);
 
-    if (transMode !== 'none') {
+    if (flyMode) {
+      updateFlyCamera(dt);
+    } else if (transMode !== 'none') {
       transElapsed += dt;
       const rawT = Math.min(1, transElapsed / transDuration);
       const ease = 1 - Math.pow(1 - rawT, 3);
@@ -1682,6 +1901,8 @@ async function init() {
       sFollowGoal.copy(customFocusPoint);
     } else if (inspectTarget !== null) {
       sFollowGoal.copy(controls.target);
+    } else if (flyMode) {
+      sFollowGoal.copy(camera.position).addScaledVector(flyFwd, 20);
     } else {
       sFollowGoal.set(mountPivot.x, 38.0, mountPivot.z);
     }

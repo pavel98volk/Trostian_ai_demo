@@ -361,14 +361,14 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
       const effPoleH = isMidChair
         ? 0.88
         : isTopChair
-        ? poleH * 0.5
+        ? poleH * 0.5 * 1.16
         : isTiltedGreen
         ? isTbarStation
           ? i === 0
-            ? 1.00
+            ? (lift.id === 8 ? 0.60 : 1.00)
             : 0.95
           : p.is_entry
-          ? 1.08
+          ? (lift.id === 8 ? 1.08 * 0.8 : 1.08)
           : poleH * 0.9
         : isTbarStation
         ? isWestTbar
