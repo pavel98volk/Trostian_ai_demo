@@ -99,22 +99,25 @@ async function init() {
 
   const texLoader = new THREE.TextureLoader();
   const assetUrl = (name) => `${import.meta.env.BASE_URL}assets/${name}`;
+  const loaderTotal = 15;
+  let loaderDone = 0;
+  const tick = (pr) => Promise.resolve(pr).then((v) => { window.__loader?.progress(++loaderDone / loaderTotal); return v; });
   const [meta, terrainU16, horVerts, horIdx, chunksMeta, treesU16, liftsData, skiGraph, landmarksData, normalTex, surfaceTex, roadTex, summerTex, valleyU16, valleyNormalTex] = await Promise.all([
-    fetch(assetUrl('sim_meta.json')).then((r) => r.json()),
-    fetchBin(assetUrl('terrain_hi_u16.bin'), Uint16Array),
-    fetchBin(assetUrl('horizon_lo.bin'), Float32Array),
-    fetchBin(assetUrl('horizon_lo_idx.bin'), Uint32Array),
-    fetch(assetUrl('trees_chunks.json')).then((r) => r.json()),
-    fetchBin(assetUrl('trees_chunks_u16.bin'), Uint16Array),
-    fetch(assetUrl('lifts_sim.json')).then((r) => r.json()),
-    fetch(assetUrl('ski_graph.json')).then((r) => r.json()),
-    fetch(assetUrl('landmarks.json')).then((r) => r.json()),
-    texLoader.loadAsync(assetUrl('terrain_normal_3m.png')),
-    texLoader.loadAsync(assetUrl('terrain_surface_3m.png')),
-    texLoader.loadAsync(assetUrl('terrain_road_3m.png')),
-    texLoader.loadAsync(assetUrl('terrain_summer_3m.jpg')),
-    fetchBin(assetUrl('valley_hi_u16.bin'), Uint16Array).catch(() => null),
-    texLoader.loadAsync(assetUrl('valley_normal_1m.png')).catch(() => null),
+    tick(fetch(assetUrl('sim_meta.json')).then((r) => r.json())),
+    tick(fetchBin(assetUrl('terrain_hi_u16.bin'), Uint16Array)),
+    tick(fetchBin(assetUrl('horizon_lo.bin'), Float32Array)),
+    tick(fetchBin(assetUrl('horizon_lo_idx.bin'), Uint32Array)),
+    tick(fetch(assetUrl('trees_chunks.json')).then((r) => r.json())),
+    tick(fetchBin(assetUrl('trees_chunks_u16.bin'), Uint16Array)),
+    tick(fetch(assetUrl('lifts_sim.json')).then((r) => r.json())),
+    tick(fetch(assetUrl('ski_graph.json')).then((r) => r.json())),
+    tick(fetch(assetUrl('landmarks.json')).then((r) => r.json())),
+    tick(texLoader.loadAsync(assetUrl('terrain_normal_3m.png'))),
+    tick(texLoader.loadAsync(assetUrl('terrain_surface_3m.png'))),
+    tick(texLoader.loadAsync(assetUrl('terrain_road_3m.png'))),
+    tick(texLoader.loadAsync(assetUrl('terrain_summer_3m.jpg'))),
+    tick(fetchBin(assetUrl('valley_hi_u16.bin'), Uint16Array).catch(() => null)),
+    tick(texLoader.loadAsync(assetUrl('valley_normal_1m.png')).catch(() => null)),
   ]);
 
   const { width_u: widthU, height_u: heightU, rows, cols, z_min_u: zMinU, z_max_u: zMaxU } = meta.terrain;
@@ -1697,8 +1700,11 @@ async function init() {
     });
   }
   requestAnimationFrame(animate);
+  // Hide the loading screen after the first rendered frame
+  requestAnimationFrame(() => requestAnimationFrame(() => window.__loader?.finish()));
 }
 
 init().catch((err) => {
   console.error('Trostian 3D init failed:', err);
+  window.__loader?.finish();
 });

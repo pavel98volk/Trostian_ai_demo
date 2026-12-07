@@ -2,6 +2,60 @@ import * as THREE from 'three';
 import { HIDDEN_MATRIX } from './culling.js';
 import { createTbarTrackMaterial } from './materials.js';
 
+export const CENTER_LIFT_CONFIG = {
+  CENTER_1: false,
+  CENTER_2: true,
+};
+
+function addExitRampPrism(rampWoodGeos, p, tVec, rightVec, crossHalf, startOffsetU, endOffsetU, sampleTerrainY) {
+  const startX = p.pos[0] - tVec.x * startOffsetU;
+  const startZ = p.pos[2] - tVec.z * startOffsetU;
+  const endX = p.pos[0] - tVec.x * endOffsetU;
+  const endZ = p.pos[2] - tVec.z * endOffsetU;
+  const halfW = crossHalf + 0.18;
+
+  const sLx = startX - rightVec.x * halfW;
+  const sLz = startZ - rightVec.z * halfW;
+  const sRx = startX + rightVec.x * halfW;
+  const sRz = startZ + rightVec.z * halfW;
+  const eLx = endX - rightVec.x * halfW;
+  const eLz = endZ - rightVec.z * halfW;
+  const eRx = endX + rightVec.x * halfW;
+  const eRz = endZ + rightVec.z * halfW;
+
+  const ySL = sampleTerrainY ? sampleTerrainY(sLx, sLz) : p.pos[1];
+  const ySR = sampleTerrainY ? sampleTerrainY(sRx, sRz) : p.pos[1];
+  const yEL = sampleTerrainY ? sampleTerrainY(eLx, eLz) : p.pos[1];
+  const yER = sampleTerrainY ? sampleTerrainY(eRx, eRz) : p.pos[1];
+
+  const yStart = Math.min(ySL, ySR) - 0.02;
+  const yEndTop = 0.5 * (yEL + yER) + 0.36;
+  const yEndBot = Math.min(yEL, yER) - 0.26;
+
+  const sL = [sLx, yStart, sLz];
+  const sR = [sRx, yStart, sRz];
+  const eTopL = [eLx, yEndTop, eLz];
+  const eTopR = [eRx, yEndTop, eRz];
+  const eBotL = [eLx, yEndBot, eLz];
+  const eBotR = [eRx, yEndBot, eRz];
+
+  const prismPos = new Float32Array([
+    ...sL, ...sR, ...eTopR,
+    ...sL, ...eTopR, ...eTopL,
+    ...eBotL, ...eTopL, ...eTopR,
+    ...eBotL, ...eTopR, ...eBotR,
+    ...sL, ...eTopL, ...eBotL,
+    ...sR, ...eBotR, ...eTopR,
+    ...sL, ...eBotR, ...sR,
+    ...sL, ...eBotL, ...eBotR,
+  ]);
+  const prismGeo = new THREE.BufferGeometry();
+  prismGeo.setAttribute('position', new THREE.BufferAttribute(prismPos, 3));
+  prismGeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(24 * 2), 2));
+  prismGeo.computeVertexNormals();
+  rampWoodGeos.push(prismGeo);
+}
+
 function mergeGeometriesSimple(geos) {
   let totalVerts = 0;
   let totalIdx = 0;
@@ -62,6 +116,24 @@ function addBoxInFrame(geos, frameMat, lx, ly, lz, w, h, d, rz = 0) {
   geos.push(g);
 }
 
+function addRectBeamBetween(geos, a, b, wAcross, dAlong, alongHint) {
+  const dir = new THREE.Vector3().subVectors(b, a);
+  const len = dir.length();
+  if (len < 1e-4) return;
+  const yAxis = dir.normalize();
+  const zAxis = alongHint.clone().addScaledVector(yAxis, -alongHint.dot(yAxis));
+  if (zAxis.lengthSq() < 1e-6) zAxis.set(0, 0, 1);
+  zAxis.normalize();
+  const xAxis = new THREE.Vector3().crossVectors(yAxis, zAxis).normalize();
+  zAxis.crossVectors(xAxis, yAxis).normalize();
+  const mid = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
+  const basis = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis);
+  basis.setPosition(mid);
+  const g = new THREE.BoxGeometry(wAcross, len, dAlong);
+  g.applyMatrix4(basis);
+  geos.push(g);
+}
+
 function addTrapezoidPortal(geos, cx, cz, fallbackY, topY, rightVec, topHalf, botHalf, sampleTerrainY, withBraces = true) {
   const lxTop = cx - rightVec.x * topHalf;
   const lzTop = cz - rightVec.z * topHalf;
@@ -96,15 +168,24 @@ function addTrapezoidPortal(geos, cx, cz, fallbackY, topY, rightVec, topHalf, bo
 }
 
 export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = null, trackOpts = {}) {
-  const { sampleTerrainNormal = null, snowMixUniform = null, sunDirUniform = null } = trackOpts;
+  const {
+    sampleTerrainNormal = null,
+    snowMixUniform = null,
+    sunDirUniform = null,
+    centerConfig = CENTER_LIFT_CONFIG,
+  } = trackOpts;
   const WEST_TBAR_IDS = new Set([2, 3, 4, 6]);
   const WEST_BOT_EXTEND_U = 0.55;
   const LOW_WEST_RAMP_START_OFFSET_U = 4.55;
   const LOW_WEST_RAMP_END_OFFSET_U = 3.65;
+  const CENTER2_RAMP_START_OFFSET_U = 1.60;
+  const CENTER2_RAMP_END_OFFSET_U = 0.70;
 
   const group = new THREE.Group();
   const blueMetalGeos = [];
   const redMetalGeos = [];
+  const greenMetalGeos = [];
+  const silverMetalGeos = [];
   const stationWoodGeos = [];
   const stationSnowGeos = [];
   const rampWoodGeos = [];
@@ -114,6 +195,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
   const ghostLiftGeos = [];
   const ghostStationSnowGeos = [];
   const stationWheels = [];
+  const silverStationWheels = [];
   const ghostStationWheels = [];
 
   const bluePillarMat = new THREE.MeshStandardMaterial({
@@ -126,6 +208,18 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     color: 0xc42b26,
     roughness: 0.56,
     metalness: 0.32,
+    roughnessMap: metalMat?.roughnessMap || null,
+  });
+  const greenPillarMat = new THREE.MeshStandardMaterial({
+    color: 0x44664a,
+    roughness: 0.64,
+    metalness: 0.28,
+    roughnessMap: metalMat?.roughnessMap || null,
+  });
+  const silverArmMat = new THREE.MeshStandardMaterial({
+    color: 0x949f9a,
+    roughness: 0.50,
+    metalness: 0.48,
     roughnessMap: metalMat?.roughnessMap || null,
   });
   const cableMat = new THREE.MeshStandardMaterial({
@@ -220,6 +314,13 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
   for (const lift of liftsData) {
     const isChair = lift.type === 'chair_lift';
     const isRopeTow = lift.type === 'rope_tow';
+    const isTiltedGreen = lift.style === 'tilted_green';
+    const isInactiveLift =
+      lift.id === 1
+        ? !centerConfig.CENTER_1
+        : lift.id === 8
+        ? !centerConfig.CENTER_2
+        : Boolean(lift.inactive);
     const isGhostLift = lift.id === 4;
     const isWestTbar = !isChair && !isRopeTow && WEST_TBAR_IDS.has(lift.id);
     const targetBlueGeos = isGhostLift ? ghostLiftGeos : blueMetalGeos;
@@ -228,7 +329,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     const targetDarkGeos = isGhostLift ? ghostLiftGeos : darkGeos;
     const targetWheelList = isGhostLift ? ghostStationWheels : stationWheels;
     const poleH = isChair ? 1.85 : isRopeTow ? 0.95 : 1.50;
-    const crossHalf = isChair ? 0.27 : isRopeTow ? 0.14 : 0.22;
+    const crossHalf = isChair ? 0.27 : isRopeTow ? 0.14 : isTiltedGreen ? 0.21 : 0.22;
     const rBot = isChair ? 0.085 : 0.062;
     const rTop = isChair ? 0.055 : 0.040;
 
@@ -261,6 +362,14 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
         ? 0.88
         : isTopChair
         ? poleH * 0.5
+        : isTiltedGreen
+        ? isTbarStation
+          ? i === 0
+            ? 1.00
+            : 0.95
+          : p.is_entry
+          ? 1.08
+          : poleH * 0.9
         : isTbarStation
         ? isWestTbar
           ? (poleH / 1.5) * 0.7
@@ -301,6 +410,56 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
         const braceR = isMidChair ? 0.015 : 0.019;
         addCylinderBetween(redMetalGeos, neck, cLeft.clone().lerp(top, 0.25), braceR, braceR, 4);
         addCylinderBetween(redMetalGeos, neck, cRight.clone().lerp(top, 0.25), braceR, braceR, 4);
+      } else if (isTiltedGreen && p.is_station) {
+        // Single-post olive-green drive/return terminal (rotating silver bullwheel handled via InstancedMesh)
+        const yBase = sampleTerrainY ? sampleTerrainY(p.pos[0], p.pos[2]) : p.pos[1];
+        const colBot = new THREE.Vector3(p.pos[0], yBase - 0.32, p.pos[2]);
+        const colTop = new THREE.Vector3(p.pos[0], top.y - 0.10, p.pos[2]);
+        addRectBeamBetween(greenMetalGeos, colBot, colTop, 0.14, 0.14, tVec);
+
+        frameRotMat.makeBasis(rightVec.clone().negate(), yUp, tVec);
+        frameTransMat.makeTranslation(p.pos[0], top.y - 0.17, p.pos[2]);
+        const stFrame = frameTransMat.clone().multiply(frameRotMat);
+        addBoxInFrame(greenMetalGeos, stFrame, 0, 0, 0, 0.26, 0.16, 0.28);
+
+        if (lift.id === 8 && i === pylons.length - 1) {
+          addExitRampPrism(
+            rampWoodGeos,
+            p,
+            tVec,
+            rightVec,
+            crossHalf,
+            CENTER2_RAMP_START_OFFSET_U,
+            CENTER2_RAMP_END_OFFSET_U,
+            sampleTerrainY
+          );
+        }
+      } else if (isTiltedGreen) {
+        // Tilted green rectangular T-pole + silver-grey horizontal crossarm (Photo 3)
+        const baseOff = 0.21;
+        const topOff = -0.11;
+        const bx = p.pos[0] + rightVec.x * baseOff;
+        const bz = p.pos[2] + rightVec.z * baseOff;
+        const yBase = sampleTerrainY ? sampleTerrainY(bx, bz) : p.pos[1];
+        const basePt = new THREE.Vector3(bx, yBase - 0.30, bz);
+        const topAttachPt = new THREE.Vector3(
+          p.pos[0] + rightVec.x * topOff,
+          top.y - 0.03,
+          p.pos[2] + rightVec.z * topOff
+        );
+        addRectBeamBetween(greenMetalGeos, basePt, topAttachPt, 0.095, 0.125, tVec);
+
+        frameRotMat.makeBasis(rightVec.clone().negate(), yUp, tVec);
+        frameTransMat.makeTranslation(bx, yBase + 0.02, bz);
+        addBoxInFrame(darkGeos, frameTransMat.clone().multiply(frameRotMat), 0, 0, 0, 0.14, 0.12, 0.16);
+
+        const armExt = crossHalf + 0.055;
+        const cArmL = top.clone().addScaledVector(rightVec, -armExt);
+        const cArmR = top.clone().addScaledVector(rightVec, armExt);
+        addRectBeamBetween(silverMetalGeos, cArmL, cArmR, 0.052, 0.064, tVec);
+
+        frameTransMat.makeTranslation(topAttachPt.x, top.y + 0.025, topAttachPt.z);
+        addBoxInFrame(silverMetalGeos, frameTransMat.clone().multiply(frameRotMat), 0, 0, 0, 0.15, 0.048, 0.088);
       } else if (!isRopeTow && p.is_station) {
         // Ultra-low-poly 4-leg trapezoidal double-П бугель station with hut-like snow roof
         const stTopY = top.y + 0.06;
@@ -350,59 +509,16 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
         addBoxInFrame(targetSnowGeos, roofMat, 0, halfRise * 2.0 + 0.044, 0, 0.09, 0.048, roofLen + 0.03, 0);
 
         if (lift.id === 3 && i === pylons.length - 1) {
-          // Simple wide retro triangular-prism exit ramp spanning both directions of the Low West бугель
-          const startX = p.pos[0] - tVec.x * LOW_WEST_RAMP_START_OFFSET_U;
-          const startZ = p.pos[2] - tVec.z * LOW_WEST_RAMP_START_OFFSET_U;
-          const endX = p.pos[0] - tVec.x * LOW_WEST_RAMP_END_OFFSET_U;
-          const endZ = p.pos[2] - tVec.z * LOW_WEST_RAMP_END_OFFSET_U;
-          const halfW = crossHalf + 0.18; // covers both downCable (-crossHalf) and upCable (+crossHalf)
-
-          const sLx = startX - rightVec.x * halfW;
-          const sLz = startZ - rightVec.z * halfW;
-          const sRx = startX + rightVec.x * halfW;
-          const sRz = startZ + rightVec.z * halfW;
-          const eLx = endX - rightVec.x * halfW;
-          const eLz = endZ - rightVec.z * halfW;
-          const eRx = endX + rightVec.x * halfW;
-          const eRz = endZ + rightVec.z * halfW;
-
-          const ySL = sampleTerrainY ? sampleTerrainY(sLx, sLz) : p.pos[1];
-          const ySR = sampleTerrainY ? sampleTerrainY(sRx, sRz) : p.pos[1];
-          const yEL = sampleTerrainY ? sampleTerrainY(eLx, eLz) : p.pos[1];
-          const yER = sampleTerrainY ? sampleTerrainY(eRx, eRz) : p.pos[1];
-
-          const yStart = Math.min(ySL, ySR) - 0.02;
-          const yEndTop = 0.5 * (yEL + yER) + 0.36;
-          const yEndBot = Math.min(yEL, yER) - 0.26;
-
-          const sL = [sLx, yStart, sLz];
-          const sR = [sRx, yStart, sRz];
-          const eTopL = [eLx, yEndTop, eLz];
-          const eTopR = [eRx, yEndTop, eRz];
-          const eBotL = [eLx, yEndBot, eLz];
-          const eBotR = [eRx, yEndBot, eRz];
-
-          // 8 triangles (24 vertices, non-indexed for crisp per-face flat normals)
-          const prismPos = new Float32Array([
-            // Sloped trampoline top face (+Y, -tVec)
-            ...sL, ...sR, ...eTopR,
-            ...sL, ...eTopR, ...eTopL,
-            // Vertical uphill back face (+tVec)
-            ...eBotL, ...eTopL, ...eTopR,
-            ...eBotL, ...eTopR, ...eBotR,
-            // Left triangular side face (-rightVec)
-            ...sL, ...eTopL, ...eBotL,
-            // Right triangular side face (+rightVec)
-            ...sR, ...eBotR, ...eTopR,
-            // Bottom face (-Y)
-            ...sL, ...eBotR, ...sR,
-            ...sL, ...eBotL, ...eBotR,
-          ]);
-          const prismGeo = new THREE.BufferGeometry();
-          prismGeo.setAttribute('position', new THREE.BufferAttribute(prismPos, 3));
-          prismGeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(24 * 2), 2));
-          prismGeo.computeVertexNormals();
-          rampWoodGeos.push(prismGeo);
+          addExitRampPrism(
+            rampWoodGeos,
+            p,
+            tVec,
+            rightVec,
+            crossHalf,
+            LOW_WEST_RAMP_START_OFFSET_U,
+            LOW_WEST_RAMP_END_OFFSET_U,
+            sampleTerrainY
+          );
         }
       } else if (!isRopeTow) {
         // Intermediate бугель (T-bar) pillars: slightly trapezoidal blue П-shaped portal frames (1.2x wider)
@@ -427,7 +543,14 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
         addCylinderBetween(targetBlueGeos, cLeft, cRight, 0.026, 0.026, 5);
       }
 
-      if (p.is_station) {
+      if (p.is_station && isTiltedGreen) {
+        silverStationWheels.push({
+          liftIdx: liftSimData.length,
+          pos: new THREE.Vector3(top.x, top.y - 0.04, top.z),
+          radius: crossHalf * 0.98,
+          wasVisible: true,
+        });
+      } else if (p.is_station) {
         targetWheelList.push({
           liftIdx: liftSimData.length,
           pos: new THREE.Vector3(top.x, top.y - 0.07, top.z),
@@ -494,8 +617,10 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
 
       if (!isMidChair) {
         const cableYOff = isChair || isRopeTow ? 0.02 : -0.02;
-        upCablePts.push(cRight.clone().add(new THREE.Vector3(0, cableYOff, 0)));
-        downCablePts.push(cLeft.clone().add(new THREE.Vector3(0, cableYOff, 0)));
+        const upPt = isTiltedGreen ? cLeft : cRight;
+        const downPt = isTiltedGreen ? cRight : cLeft;
+        upCablePts.push(upPt.clone().add(new THREE.Vector3(0, cableYOff, 0)));
+        downCablePts.push(downPt.clone().add(new THREE.Vector3(0, cableYOff, 0)));
       }
     }
 
@@ -566,9 +691,12 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
       id: lift.id,
       name: lift.name,
       type: lift.type,
+      style: lift.style || null,
       isChair,
       isGhost: isGhostLift,
-      active: !isRopeTow,
+      isInactive: isInactiveLift,
+      isReversed: isTiltedGreen,
+      active: !isRopeTow && !isInactiveLift,
       activeSpeedU,
       poleH,
       crossHalf,
@@ -576,12 +704,17 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
       downCable,
       bounds,
       nCarriers,
-      speedU: isRopeTow ? 0 : activeSpeedU,
-      phase: 0,
+      speedU: isRopeTow || isInactiveLift ? 0 : activeSpeedU,
+      phase: isTiltedGreen ? 0.29 / nCarriers : 0,
       carriers: [],
       midStation: lift.mid_station || null,
       botExtendU,
-      rampStartOffsetU: lift.id === 3 ? LOW_WEST_RAMP_START_OFFSET_U : 0,
+      rampStartOffsetU:
+        lift.id === 3
+          ? LOW_WEST_RAMP_START_OFFSET_U
+          : lift.id === 8
+          ? CENTER2_RAMP_START_OFFSET_U
+          : 0,
     });
   }
 
@@ -595,6 +728,20 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     redMetalMesh.castShadow = true;
     redMetalMesh.receiveShadow = true;
     group.add(redMetalMesh);
+  }
+
+  if (greenMetalGeos.length > 0) {
+    const greenMetalMesh = new THREE.Mesh(mergeGeometriesSimple(greenMetalGeos), greenPillarMat);
+    greenMetalMesh.castShadow = true;
+    greenMetalMesh.receiveShadow = true;
+    group.add(greenMetalMesh);
+  }
+
+  if (silverMetalGeos.length > 0) {
+    const silverMetalMesh = new THREE.Mesh(mergeGeometriesSimple(silverMetalGeos), silverArmMat);
+    silverMetalMesh.castShadow = true;
+    silverMetalMesh.receiveShadow = true;
+    group.add(silverMetalMesh);
   }
 
   if (stationWoodGeos.length > 0) {
@@ -634,6 +781,14 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
   const stationWheelInst = new THREE.InstancedMesh(wheelMergedGeo, darkWheelMat, Math.max(1, stationWheels.length));
   stationWheelInst.count = stationWheels.length;
   group.add(stationWheelInst);
+
+  const silverStationWheelInst = new THREE.InstancedMesh(
+    wheelMergedGeo,
+    silverArmMat,
+    Math.max(1, silverStationWheels.length)
+  );
+  silverStationWheelInst.count = silverStationWheels.length;
+  group.add(silverStationWheelInst);
 
   const effGhostMat = ghostMat || bluePillarMat;
   if (ghostLiftGeos.length > 0) {
@@ -793,6 +948,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
   );
   for (const inst of [
     stationWheelInst,
+    silverStationWheelInst,
     ghostStationWheelInst,
     tbarCordInst,
     tbarStemInst,
@@ -822,7 +978,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
         wasVisible: true,
       });
       ls.carriers.push({
-        baseU: k / ls.nCarriers,
+        baseU: ls.style === 'tilted_green' ? ((k + 0.41) / ls.nCarriers) % 1.0 : k / ls.nCarriers,
         side: 'down',
         instIdx: ls.isChair ? cIdx++ : ls.isGhost ? gTIdx++ : tIdx++,
         riders: [],
@@ -869,13 +1025,20 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     const sTrackDir = new THREE.Vector3();
     const sTrackNorm = new THREE.Vector3(0, 1, 0);
     const halfW = 0.252;
-    const centerShift = -0.042;
     let vBase = 0;
 
     for (const ls of liftSimData) {
-      if (ls.isChair || ls.type === 'rope_tow' || ls.isGhost) continue;
+      if (ls.isChair || ls.type === 'rope_tow' || ls.isGhost || ls.isInactive) continue;
+      const trackCenterShift = ls.isReversed ? 0.042 : -0.042;
       const totalLen = ls.upCable.totalLen;
-      const startS = ls.id === 3 ? 1.75 : ls.id === 1 || ls.id === 5 ? 0.95 : 0.55 + (ls.botExtendU || 0);
+      const startS =
+        ls.id === 3
+          ? 1.75
+          : ls.id === 1 || ls.id === 5
+          ? 0.95
+          : ls.id === 8
+          ? 0.80
+          : 0.55 + (ls.botExtendU || 0);
       const endS = totalLen - (ls.rampStartOffsetU > 0 ? ls.rampStartOffsetU + 0.45 : 0.70);
       if (endS <= startS + 0.5) continue;
 
@@ -892,7 +1055,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
 
         for (let col = 0; col < 3; col++) {
           const uFrac = col * 0.5;
-          const off = centerShift + (uFrac - 0.5) * 2.0 * halfW;
+          const off = trackCenterShift + (uFrac - 0.5) * 2.0 * halfW;
           const vx = sTrackPos.x + rx * off;
           const vz = sTrackPos.z + rz * off;
           const vy = (sampleTerrainY ? sampleTerrainY(vx, vz) : sTrackPos.y) + 0.015;
@@ -955,6 +1118,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
   // Initialize inactive lifts (e.g. deactivated rope tow) so they can be skipped every frame
   {
     let initWheelsDirty = false;
+    let initSilverWheelsDirty = false;
     let initGhostWheelsDirty = false;
     let initTbarsDirty = false;
     let initGhostTbarsDirty = false;
@@ -963,6 +1127,12 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
       const ls = liftSimData[li];
       if (ls.active) continue;
       for (const car of ls.carriers) {
+        if (ls.isInactive && ls.type === 't-bar') {
+          car.wasVisible = true;
+          writeCarrierPose(ls, car, sPos, sDir);
+          initTbarsDirty = true;
+          continue;
+        }
         car.wasVisible = false;
         if (ls.isChair) {
           setChairMatrix(car.instIdx, HIDDEN_MATRIX);
@@ -993,9 +1163,11 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
         return dirty;
       };
       if (initWheelSet(stationWheels, stationWheelInst)) initWheelsDirty = true;
+      if (initWheelSet(silverStationWheels, silverStationWheelInst)) initSilverWheelsDirty = true;
       if (initWheelSet(ghostStationWheels, ghostStationWheelInst)) initGhostWheelsDirty = true;
     }
     if (initWheelsDirty) stationWheelInst.instanceMatrix.needsUpdate = true;
+    if (initSilverWheelsDirty) silverStationWheelInst.instanceMatrix.needsUpdate = true;
     if (initGhostWheelsDirty) ghostStationWheelInst.instanceMatrix.needsUpdate = true;
     if (initTbarsDirty) {
       tbarCordInst.instanceMatrix.needsUpdate = true;
@@ -1133,6 +1305,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
   function setSeason(season) {
     const isSummer = season === 'summer';
     for (const ls of liftSimData) {
+      if (ls.isInactive) continue;
       if (ls.type === 't-bar') {
         if (isSummer) {
           setLiftActive(ls.id, false, { hideCarriers: false });
@@ -1148,6 +1321,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     let tbarsDirty = false;
     let ghostTbarsDirty = false;
     let wheelsDirty = false;
+    let silverWheelsDirty = false;
     let ghostWheelsDirty = false;
     let visibleChairCount = 0;
     let visibleGhostTbarCount = 0;
@@ -1248,7 +1422,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
 
         sw.wasVisible = true;
         if (culler) culler.stats.wheelsVisible++;
-        const angle = (ls.phase * ls.upCable.totalLen) / sw.radius;
+        const angle = ((ls.isReversed ? -1 : 1) * ls.phase * ls.upCable.totalLen) / sw.radius;
         sQuat.setFromAxisAngle(yAxis, angle);
         sScale.set(sw.radius, 1, sw.radius);
         sMat.compose(sw.pos, sQuat, sScale);
@@ -1258,9 +1432,11 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
       return dirty;
     };
     wheelsDirty = updateWheelsList(stationWheels, stationWheelInst);
+    silverWheelsDirty = updateWheelsList(silverStationWheels, silverStationWheelInst);
     ghostWheelsDirty = updateWheelsList(ghostStationWheels, ghostStationWheelInst);
 
     if (wheelsDirty) stationWheelInst.instanceMatrix.needsUpdate = true;
+    if (silverWheelsDirty) silverStationWheelInst.instanceMatrix.needsUpdate = true;
     if (ghostWheelsDirty) ghostStationWheelInst.instanceMatrix.needsUpdate = true;
     if (tbarsDirty) {
       tbarCordInst.instanceMatrix.needsUpdate = true;
@@ -1291,6 +1467,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
 
   return {
     group,
+    centerConfig,
     liftSimData,
     advanceLifts,
     updateCarrierVisuals,

@@ -114,17 +114,18 @@
     },
     {
       "osm_id": 194251368,
-      "kind": "base_hut",
+      "kind": "center_station_house",
       "has_smoke": true,
       "pos": [
-        30.09,
-        20.889,
-        35.17
+        30.132,
+        20.873,
+        35.515
       ],
-      "length_u": 1.268,
-      "width_u": 0.827,
-      "height_u": 0.44,
-      "yaw": 1.6751
+      "length_u": 1.9,
+      "width_u": 0.96,
+      "height_u": 0.64,
+      "yaw": -1.3454,
+      "roof_style": "inverted"
     },
     {
       "osm_id": 1461313572,

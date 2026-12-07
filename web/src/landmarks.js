@@ -122,6 +122,76 @@ function addGablePrism(list, len, wid, rise, baseY, mat4, colorObj = null) {
   list.push(g);
 }
 
+function addPulledCornerWallInfill(list, halfL, halfW, baseY, yMid, yCorner, mat4, colorObj = null) {
+  // CCW perimeter viewed from +Y: 4 edge midpoints (even) at yMid, 4 corners (odd) at yCorner
+  const pts = [
+    [0, halfW, yMid],
+    [halfL, halfW, yCorner],
+    [halfL, 0, yMid],
+    [halfL, -halfW, yCorner],
+    [0, -halfW, yMid],
+    [-halfL, -halfW, yCorner],
+    [-halfL, 0, yMid],
+    [-halfL, halfW, yCorner],
+  ];
+  const verts = [];
+  for (let k = 0; k < 8; k++) {
+    const [ax, az, ayTop] = pts[k];
+    const [bx, bz, byTop] = pts[(k + 1) % 8];
+    verts.push(
+      ax, baseY, az,   bx, baseY, bz,   bx, byTop, bz,
+      ax, baseY, az,   bx, byTop, bz,   ax, ayTop, az
+    );
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  g.computeVertexNormals();
+  g.applyMatrix4(mat4);
+  if (colorObj) colorizeGeo(g, colorObj);
+  list.push(g);
+}
+
+function addPulledCornerRoofSlab(list, halfL, halfW, baseY, hCorner, hCenter, thickness, mat4, colorObj = null) {
+  const yCenterBot = baseY + hCenter;
+  const yCenterTop = yCenterBot + thickness;
+  const yMidBot = baseY;
+  const yMidTop = baseY + thickness;
+  const yCorBot = baseY + hCorner;
+  const yCorTop = yCorBot + thickness;
+
+  // CCW perimeter viewed from +Y: edge midpoints pulled down, 4 corners pulled up
+  const pts = [
+    [0, halfW, yMidBot, yMidTop],
+    [halfL, halfW, yCorBot, yCorTop],
+    [halfL, 0, yMidBot, yMidTop],
+    [halfL, -halfW, yCorBot, yCorTop],
+    [0, -halfW, yMidBot, yMidTop],
+    [-halfL, -halfW, yCorBot, yCorTop],
+    [-halfL, 0, yMidBot, yMidTop],
+    [-halfL, halfW, yCorBot, yCorTop],
+  ];
+  const verts = [];
+  for (let k = 0; k < 8; k++) {
+    const [ax, az, aBot, aTop] = pts[k];
+    const [bx, bz, bBot, bTop] = pts[(k + 1) % 8];
+    // Top facet (+Y normal)
+    verts.push(0, yCenterTop, 0,   ax, aTop, az,   bx, bTop, bz);
+    // Bottom facet (-Y normal)
+    verts.push(0, yCenterBot, 0,   bx, bBot, bz,   ax, aBot, az);
+    // Outer rim quad (outward normal)
+    verts.push(
+      ax, aBot, az,   bx, bBot, bz,   bx, bTop, bz,
+      ax, aBot, az,   bx, bTop, bz,   ax, aTop, az
+    );
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  g.computeVertexNormals();
+  g.applyMatrix4(mat4);
+  if (colorObj) colorizeGeo(g, colorObj);
+  list.push(g);
+}
+
 function addCylinderBetween(list, a, b, rBot, rTop, segs = 5, colorObj = null) {
   const dir = new THREE.Vector3().subVectors(b, a);
   const len = dir.length();
@@ -431,6 +501,71 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
       mTmp.premultiply(hutMat);
       addBoxTransformed(targetList, bw, bh, bd, mTmp, colorObj);
     };
+
+    if (hut.roof_style === 'inverted') {
+      // Super low-poly 2-story Center station house with 4-corner-pulled-up / 4-edge-pulled-down roof & South annex
+      addLocalBox(woodGeos, 0, -0.24, 0, L * 1.02, 0.58, W * 1.02, 0, 0, 0, hutStoneCol);
+      addLocalBox(woodGeos, 0, H * 0.5 + 0.03, 0, L * 0.96, H, W * 0.96, 0, 0, 0, hutWoodCol);
+
+      const wallHL = L * 0.48;
+      const wallHW = W * 0.48;
+      const kOver = 1.18;
+      const roofHL = wallHL * kOver;
+      const roofHW = wallHW * kOver;
+      const eaveBaseY = H + 0.02;
+      const hCorner = 0.32;
+      const hCenter = 0.09;
+      const sWall = 1.0 / kOver;
+      const yWallMid = eaveBaseY + (1.0 - sWall) * hCenter;
+      const yWallCorner = yWallMid + sWall * hCorner;
+
+      addPulledCornerWallInfill(woodGeos, wallHL, wallHW, H + 0.02, yWallMid, yWallCorner, hutMat, hutWoodCol);
+      addPulledCornerRoofSlab(woodGeos, roofHL, roofHW, eaveBaseY - 0.01, hCorner, hCenter, 0.045, hutMat, hutFasciaCol);
+      addPulledCornerRoofSlab(snowRoofGeos, roofHL * 1.03, roofHW * 1.03, eaveBaseY + 0.032, hCorner, hCenter, 0.058, hutMat);
+
+      // Low South-side (+X) lean-to annex matching real station building
+      const annexW = 0.46;
+      const annexH = 0.36;
+      const annexD = W * 0.72;
+      const ax = L * 0.48 + annexW * 0.5 - 0.03;
+      const az = -W * 0.08;
+      const annexPitch = 0.26;
+      const annexSlopeLen = (annexW + 0.12) / Math.cos(annexPitch);
+      const annexRoofY = annexH + 0.05;
+      addLocalBox(woodGeos, ax, -0.22, az, annexW * 1.04, 0.56, annexD * 1.04, 0, 0, 0, hutStoneCol);
+      addLocalBox(woodGeos, ax, annexH * 0.5 + 0.03, az, annexW, annexH, annexD, 0, 0, 0, hutWoodCol);
+      addLocalBox(woodGeos, ax + 0.02, annexRoofY, az, annexSlopeLen, 0.036, annexD * 1.12, 0, 0, -annexPitch, hutFasciaCol);
+      addLocalBox(snowRoofGeos, ax + 0.02, annexRoofY + 0.036, az, annexSlopeLen * 1.04, 0.05, annexD * 1.14, 0, 0, -annexPitch);
+
+      // Upper-story amber windows on front (+Z) wall: 2 medium on left, 3 smaller in row on right
+      const uWinY = H * 0.68 + 0.03;
+      for (const wx of [-L * 0.31, -L * 0.15]) {
+        addLocalBox(windowGeos, wx, uWinY, W * 0.485, 0.17, 0.14, 0.02);
+      }
+      for (const wx of [L * 0.11, L * 0.24, L * 0.37]) {
+        addLocalBox(windowGeos, wx, uWinY, W * 0.485, 0.11, 0.11, 0.02);
+      }
+      // Back (-Z) windows
+      for (const wx of [-L * 0.28, 0, L * 0.28]) {
+        addLocalBox(windowGeos, wx, uWinY, -W * 0.485, 0.15, 0.13, 0.02);
+      }
+      // Dark ground-floor machinery bay behind Blue lift + timber door on annex front wall
+      addLocalBox(woodGeos, -L * 0.25, H * 0.26 + 0.03, W * 0.485, 0.38, H * 0.46, 0.03, 0, 0, 0, hutDoorCol);
+      addLocalBox(woodGeos, ax, annexH * 0.38 + 0.03, az + annexD * 0.505, 0.14, annexH * 0.68, 0.025, 0, 0, 0, hutDoorCol);
+
+      // Iron stovepipe chimney emerging cleanly through folded roof surface
+      const chX = L * 0.24;
+      const chZ = -W * 0.20;
+      const au = Math.abs(chX) / roofHL;
+      const av = Math.abs(chZ) / roofHW;
+      const roofSurfY = eaveBaseY + (1.0 - Math.max(au, av)) * hCenter + Math.min(au, av) * hCorner;
+      const chY = roofSurfY + 0.16;
+      addLocalBox(darkGeos, chX, chY, chZ, 0.065, 0.28, 0.065);
+      if (hut.has_smoke !== false) {
+        chimneyOrigins.push(new THREE.Vector3(chX, chY + 0.16, chZ).applyMatrix4(hutMat));
+      }
+      continue;
+    }
 
     // Weathered Carpathian stone foundation sunk deep into mountain slope so steep terrain never shows a gap
     addLocalBox(woodGeos, 0, -0.22, 0, L * 1.02, 0.56, W * 1.02, 0, 0, 0, hutStoneCol);

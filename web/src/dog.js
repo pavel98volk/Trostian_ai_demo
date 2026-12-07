@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CENTER_LIFT_CONFIG } from './lifts.js';
 
 function smoothstep(edge0, edge1, x) {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
@@ -313,7 +314,13 @@ export function buildMountainDog({
   // Collect bottom-of-mountain trigger locations (T-bar entries & chairlift mid-station)
   const bottomTriggers = [];
   for (const lf of liftsData || []) {
-    if (lf.type !== 'chair_lift' && lf.type !== 'rope_tow' && lf.bot_3) {
+    const isInactive =
+      lf.id === 1
+        ? !CENTER_LIFT_CONFIG.CENTER_1
+        : lf.id === 8
+        ? !CENTER_LIFT_CONFIG.CENTER_2
+        : Boolean(lf.inactive);
+    if (lf.type !== 'chair_lift' && lf.type !== 'rope_tow' && !isInactive && lf.bot_3) {
       bottomTriggers.push(new THREE.Vector3(lf.bot_3[0], lf.bot_3[1], lf.bot_3[2]));
     }
     if (lf.mid_station?.board_pos) {

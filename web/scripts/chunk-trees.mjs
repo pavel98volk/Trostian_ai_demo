@@ -16,6 +16,73 @@ function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+function frac(v) {
+  return v - Math.floor(v);
+}
+
+function buildGreenLiftTreeFilter(liftsPath) {
+  if (!fs.existsSync(liftsPath)) return () => false;
+  const lifts = JSON.parse(fs.readFileSync(liftsPath, 'utf8'));
+  const greenLift = lifts.find((l) => l.style === 'tilted_green');
+  if (!greenLift || !greenLift.pylons || greenLift.pylons.length < 2) return () => false;
+
+  const segs = [];
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  const pylons = greenLift.pylons;
+  for (let i = 0; i < pylons.length - 1; i++) {
+    const ax = pylons[i].pos[0];
+    const az = pylons[i].pos[2];
+    const bx = pylons[i + 1].pos[0];
+    const bz = pylons[i + 1].pos[2];
+    const dx = bx - ax;
+    const dz = bz - az;
+    const sl = Math.hypot(dx, dz) || 1;
+    const ux = dx / sl;
+    const uz = dz / sl;
+    segs.push({ ax, az, ux, uz, rx: -uz, rz: ux, sl });
+    minX = Math.min(minX, ax, bx);
+    maxX = Math.max(maxX, ax, bx);
+    minZ = Math.min(minZ, az, bz);
+    maxZ = Math.max(maxZ, az, bz);
+  }
+  minX -= 3.0;
+  maxX += 3.0;
+  minZ -= 3.0;
+  maxZ += 3.0;
+
+  return (x, z, h, r, seed) => {
+    if (x < minX || x > maxX || z < minZ || z > maxZ) return false;
+    const hRand = frac(Math.sin(x * 12.9898 + z * 78.233 + seed * 37.719) * 43758.5453);
+    const wRand = frac(Math.sin(x * 39.3467 + z * 11.135 + seed * 83.155) * 24634.6345);
+    const hVar = h * (0.70 + hRand * 0.62) + 0.08;
+    const rVar = r * (0.72 + wRand * 0.58);
+    const rGnd = rVar * Math.max(0, 1.0 - 0.16 / Math.max(0.1, 0.72 * hVar));
+
+    let bestD2 = Infinity;
+    let bestRight = 0;
+    for (let k = 0; k < segs.length; k++) {
+      const s = segs[k];
+      let p = (x - s.ax) * s.ux + (z - s.az) * s.uz;
+      if (k === 0) p = clamp(p, -1.2, s.sl);
+      else if (k === segs.length - 1) p = clamp(p, 0, s.sl + 1.0);
+      else p = clamp(p, 0, s.sl);
+      const px = s.ax + p * s.ux;
+      const pz = s.az + p * s.uz;
+      const d2 = (x - px) * (x - px) + (z - pz) * (z - pz);
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bestRight = (x - px) * s.rx + (z - pz) * s.rz;
+      }
+    }
+    const dCl = Math.sqrt(bestD2);
+    // Remove only trees strictly south of shifted Blue Lift 1 encroaching on the Green Lift corridor
+    return bestRight < 0.70 && dCl < rGnd + 0.55;
+  };
+}
+
 function readUint16File(filePath) {
   const buf = fs.readFileSync(filePath);
   return new Uint16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2);
@@ -51,12 +118,13 @@ function main() {
   const baseU16 = readUint16File(path.join(SRC_DIR, baseInfo.file));
   const extraU16 = readUint16File(path.join(SRC_DIR, extraInfo.file));
 
-  const baseCountTotal = baseInfo.count;
-  const extraCountTotal = extraInfo.count;
-  const totalTrees = baseCountTotal + extraCountTotal;
+  const baseCountOrig = baseInfo.count;
+  const extraCountOrig = extraInfo.count;
 
-  const baseF32 = dequantizeLayer(baseU16, baseCountTotal, baseInfo.ranges);
-  const extraF32 = dequantizeLayer(extraU16, extraCountTotal, extraInfo.ranges);
+  const baseF32 = dequantizeLayer(baseU16, baseCountOrig, baseInfo.ranges);
+  const extraF32 = dequantizeLayer(extraU16, extraCountOrig, extraInfo.ranges);
+
+  const shouldFilterTree = buildGreenLiftTreeFilter(path.join(OUT_DIR, 'lifts_sim.json'));
 
   const buckets = Array.from({ length: GRID_COLS * GRID_ROWS }, (_, idx) => ({
     gx: idx % GRID_COLS,
@@ -65,10 +133,21 @@ function main() {
     extraIndices: [],
   }));
 
+  let filteredBase = 0;
+  let filteredExtra = 0;
   const assignBucket = (arr, count, isExtra) => {
     for (let i = 0; i < count; i++) {
-      const x = arr[i * 6 + 0];
-      const z = arr[i * 6 + 2];
+      const b = i * 6;
+      const x = arr[b + 0];
+      const z = arr[b + 2];
+      const h = arr[b + 3];
+      const r = arr[b + 4];
+      const seed = arr[b + 5];
+      if (shouldFilterTree(x, z, h, r, seed)) {
+        if (isExtra) filteredExtra += 1;
+        else filteredBase += 1;
+        continue;
+      }
       const gx = clamp(Math.floor((x + halfW) / cellW), 0, GRID_COLS - 1);
       const gz = clamp(Math.floor((z + halfH) / cellH), 0, GRID_ROWS - 1);
       const bucket = buckets[gz * GRID_COLS + gx];
@@ -77,14 +156,18 @@ function main() {
     }
   };
 
-  assignBucket(baseF32, baseCountTotal, false);
-  assignBucket(extraF32, extraCountTotal, true);
+  assignBucket(baseF32, baseCountOrig, false);
+  assignBucket(extraF32, extraCountOrig, true);
 
-  // Unified 6-channel [min, max] ranges across all trees (base + extra)
+  const baseCountTotal = baseCountOrig - filteredBase;
+  const extraCountTotal = extraCountOrig - filteredExtra;
+  const totalTrees = baseCountTotal + extraCountTotal;
+
+  // Unified 6-channel [min, max] ranges across all kept trees (base + extra)
   const unifiedRanges = Array.from({ length: 6 }, () => [Infinity, -Infinity]);
-  const updateRanges = (arr, count) => {
-    for (let i = 0; i < count; i++) {
-      const b = i * 6;
+  const updateRangesFromIndices = (arr, indices) => {
+    for (let j = 0; j < indices.length; j++) {
+      const b = indices[j] * 6;
       for (let k = 0; k < 6; k++) {
         const v = arr[b + k];
         if (v < unifiedRanges[k][0]) unifiedRanges[k][0] = v;
@@ -92,8 +175,10 @@ function main() {
       }
     }
   };
-  updateRanges(baseF32, baseCountTotal);
-  updateRanges(extraF32, extraCountTotal);
+  for (const bucket of buckets) {
+    updateRangesFromIndices(baseF32, bucket.baseIndices);
+    updateRangesFromIndices(extraF32, bucket.extraIndices);
+  }
 
   const packedU16 = new Uint16Array(totalTrees * 6);
   const chunks = [];
@@ -200,7 +285,7 @@ function main() {
   const kb = (packedU16.byteLength / 1024).toFixed(0);
   console.log(
     `[CHUNK-TREES] ${GRID_COLS}x${GRID_ROWS} grid -> ${chunks.length} active chunks | ` +
-      `base=${baseCountTotal.toLocaleString()} + extra=${extraCountTotal.toLocaleString()} = ` +
+      `base=${baseCountTotal.toLocaleString()} (-${filteredBase}) + extra=${extraCountTotal.toLocaleString()} (-${filteredExtra}) = ` +
       `${totalTrees.toLocaleString()} trees (${kb} KB)`
   );
 }
