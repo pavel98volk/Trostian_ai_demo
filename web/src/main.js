@@ -8,7 +8,7 @@ import {
   createWinterSkyDome,
 } from './materials.js';
 import { buildSkiLifts } from './lifts.js';
-import { buildSkiersSimulation } from './skiers.js';
+import { buildSkiersSimulation, ENABLE_CENTER_EXPERIMENT_SLEIGHER } from './skiers.js';
 import { buildWinterAtmosphere } from './atmosphere.js';
 import { buildSkiTrails } from './trails.js';
 import { buildSnowSpray } from './snowSpray.js';
@@ -530,7 +530,12 @@ async function init() {
   scene.add(horMesh);
 
   // 3. Spatially Chunked Carpathian Spruce Forest (base_trees + gap-filling extra_trees)
-  const forestCtrl = buildChunkedForest({ chunksMeta, treesU16, isMobile });
+  const forestCtrl = buildChunkedForest({
+    chunksMeta,
+    treesU16,
+    isMobile,
+    enableExpSnowStrip: ENABLE_CENTER_EXPERIMENT_SLEIGHER,
+  });
   scene.add(forestCtrl.group);
 
   // 4. Blue/Red Chairlift, S-Bar Seats & Blue П-Shaped Bugels (with Far West ghost lift)
@@ -540,11 +545,14 @@ async function init() {
     sampleTerrainNormal,
     snowMixUniform: terrMat.userData.snowMixUniform,
     sunDirUniform: terrMat.userData.sunDirUniform,
+    enableExpPoleShader: ENABLE_CENTER_EXPERIMENT_SLEIGHER,
   });
   scene.add(liftsCtrl.group);
 
   // 4b. Landmarks: Summit Huts, Grey 50m Radio Tower, 12-та станція Mid-Station, Wooden Bridge & Spring
-  const landmarksCtrl = buildLandmarks(landmarksData, metalMat, sampleTerrainY, terrMat.userData.snowMixUniform);
+  const landmarksCtrl = buildLandmarks(landmarksData, metalMat, sampleTerrainY, terrMat.userData.snowMixUniform, {
+    enableExpHutBreak: ENABLE_CENTER_EXPERIMENT_SLEIGHER,
+  });
   scene.add(landmarksCtrl.group);
 
   // 5. Lightweight Carved-Snow & Snowboard Trails + Screen-Space Snow Spray + Seated/Skiing Crowd
@@ -561,7 +569,15 @@ async function init() {
     isMobile,
     sprayCtrl,
     landmarksData,
-    ghostMat
+    ghostMat,
+    forestCtrl.treeObstacles,
+    ENABLE_CENTER_EXPERIMENT_SLEIGHER
+      ? {
+          onHitTree: forestCtrl.stripTreeSnow,
+          onHitHut: landmarksCtrl.hideHut,
+          onHitPole: liftsCtrl.markPoleBlack,
+        }
+      : null
   );
   scene.add(skiersCtrl.group);
 
@@ -700,6 +716,7 @@ async function init() {
     sprayCtrl.setTimeColors(tod.fogColor, sEffectTint);
     landmarksCtrl.setTimeColors(tod.fogColor, sEffectTint);
     landmarksCtrl.setNightGlow(tod.windowEmissive);
+    skiersCtrl.setNightGlow(tod.windowEmissive);
     shadowCtrl.setStaticShadowStrength(lowGraphics ? 0.0 : tod.staticShadowStrength);
 
     const pct = (currentTimeH - TIME_MIN_H) / (TIME_MAX_H - TIME_MIN_H);
@@ -822,6 +839,16 @@ async function init() {
 
   let activeMode = 'mount';
   let followedSkierId = null;
+  function setFollowedSkierId(nextId) {
+    if (ENABLE_CENTER_EXPERIMENT_SLEIGHER && followedSkierId !== null && followedSkierId !== nextId) {
+      skiersCtrl.defocusTempSleigher(followedSkierId);
+    }
+    followedSkierId = nextId;
+  }
+  function formatFollowLabel(sk, skierId) {
+    const status = skiersCtrl.getSkierStatus(skierId);
+    return sk?.name ? `Following ${status}` : `Following #${skierId + 1} - ${status}`;
+  }
   let followingDog = false;
   let inspectTarget = null;
   const prevSkierPos = new THREE.Vector3();
@@ -934,7 +961,7 @@ async function init() {
       savedMountCamPos.copy(camera.position);
       savedMountTarget.copy(mountPivot);
     }
-    followedSkierId = null;
+    setFollowedSkierId(null);
     followingDog = false;
     inspectTarget = null;
     customFocusPoint = null;
@@ -964,7 +991,7 @@ async function init() {
     let iz = (flyKeys.has('KeyW') ? 1 : 0) - (flyKeys.has('KeyS') ? 1 : 0) - flyPad.jy;
     let iy =
       (flyKeys.has('Space') ? 1 : 0) -
-      (flyKeys.has('ControlLeft') || flyKeys.has('ControlRight') ? 1 : 0) +
+      (flyKeys.has('ShiftLeft') || flyKeys.has('ShiftRight') ? 1 : 0) +
       flyPad.v;
     const hl = Math.hypot(ix, iz);
     if (hl > 1) {
@@ -994,8 +1021,8 @@ async function init() {
   }
 
   window.addEventListener('keydown', (e) => {
-    if (!flyMode || e.metaKey || e.altKey) return;
-    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ControlLeft', 'ControlRight'].includes(e.code)) {
+    if (!flyMode || e.metaKey || e.altKey || e.ctrlKey) return;
+    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'ShiftRight'].includes(e.code)) {
       e.preventDefault();
       flyKeys.add(e.code);
     }
@@ -1149,7 +1176,7 @@ async function init() {
     inspectTarget = null;
     followingDog = false;
     customFocusPoint = null;
-    followedSkierId = skierId;
+    setFollowedSkierId(skierId);
     prevSkierPos.copy(sk.pos);
 
     controls.enablePan = false;
@@ -1181,7 +1208,7 @@ async function init() {
     );
 
     if (followStatusEl) {
-      followStatusEl.textContent = `Following #${skierId + 1} - ${skiersCtrl.getSkierStatus(skierId)}`;
+      followStatusEl.textContent = formatFollowLabel(sk, skierId);
     }
     setFollowPillVisible(true);
     updateModeSliderUI('follow');
@@ -1195,7 +1222,7 @@ async function init() {
     }
 
     inspectTarget = null;
-    followedSkierId = null;
+    setFollowedSkierId(null);
     customFocusPoint = null;
     followingDog = true;
     prevSkierPos.copy(dogCtrl.pos);
@@ -1239,7 +1266,7 @@ async function init() {
       savedMountCamPos.copy(camera.position);
       savedMountTarget.copy(mountPivot);
     }
-    followedSkierId = null;
+    setFollowedSkierId(null);
     followingDog = false;
     customFocusPoint = null;
     inspectTarget = new THREE.Vector3(tx, ty, tz);
@@ -1268,7 +1295,7 @@ async function init() {
     setFollowPillVisible(false);
     updateModeSliderUI('mount');
     if (!wasFly && followedSkierId === null && !followingDog && inspectTarget === null && transMode === 'none') return;
-    followedSkierId = null;
+    setFollowedSkierId(null);
     followingDog = false;
     inspectTarget = null;
     customFocusPoint = null;
@@ -1440,7 +1467,13 @@ async function init() {
       setWestMenuOpen(false);
       return;
     }
-    if (e.key === 'Escape' || e.key === '1') {
+    if (
+      e.key === 'Escape' ||
+      e.key === '1' ||
+      (e.key === 'Enter' &&
+        followedSkierId !== null &&
+        !document.activeElement?.closest('#mode-slider, #menu-dropdown, #west-dropdown'))
+    ) {
       selectViewMode('mount');
     } else if (e.key === '2') {
       selectViewMode('top');
@@ -1553,6 +1586,56 @@ async function init() {
     return horHits.length > 0 ? horHits[0].point.clone() : null;
   }
 
+  // EXPERIMENTAL CENTER SLEIGHER CONTEXT MENU — remove when finished
+  const ctxMenuEl = document.getElementById('ctx-menu');
+  const ctxSummonBtn = document.getElementById('ctx-summon-sleigher');
+  let pendingSummonPt = null;
+  const closeCtxMenu = () => {
+    if (ctxMenuEl) ctxMenuEl.classList.remove('is-open');
+    pendingSummonPt = null;
+  };
+  if (ENABLE_CENTER_EXPERIMENT_SLEIGHER && ctxMenuEl && ctxSummonBtn) {
+    renderer.domElement.addEventListener('contextmenu', (e) => {
+      if (currentSeason !== 'winter') return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      const xPx = e.clientX - rect.left;
+      const yPx = e.clientY - rect.top;
+      pointerNdc.set((xPx / rect.width) * 2 - 1, -(yPx / rect.height) * 2 + 1);
+      raycaster.setFromCamera(pointerNdc, camera);
+      const hits = raycaster.intersectObject(terrMesh, false);
+      if (hits.length === 0) {
+        closeCtxMenu();
+        return;
+      }
+      e.preventDefault();
+      pendingSummonPt = hits[0].point.clone();
+      const left = Math.min(e.clientX, window.innerWidth - 190);
+      const top = Math.min(e.clientY, window.innerHeight - 60);
+      ctxMenuEl.style.left = `${Math.max(8, left)}px`;
+      ctxMenuEl.style.top = `${Math.max(8, top)}px`;
+      ctxMenuEl.classList.add('is-open');
+    });
+
+    ctxSummonBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const pt = pendingSummonPt;
+      closeCtxMenu();
+      ctxSummonBtn.blur();
+      if (!pt || currentSeason !== 'winter') return;
+      const id = skiersCtrl.summonSleigherAt(pt.x, pt.z);
+      if (id >= 0) enterFollowMode(id);
+    });
+
+    window.addEventListener('pointerdown', (e) => {
+      if (ctxMenuEl.classList.contains('is-open') && !ctxMenuEl.contains(e.target)) {
+        closeCtxMenu();
+      }
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeCtxMenu();
+    });
+  }
+
   let downX = 0;
   let downY = 0;
   let isPointerDown = false;
@@ -1596,7 +1679,7 @@ async function init() {
 
   function focusPoint(x, y, z, dist, polarDeg, azimDeg) {
     transMode = 'none';
-    followedSkierId = null;
+    setFollowedSkierId(null);
     followingDog = false;
     customFocusPoint = null;
     setFollowPillVisible(false);
@@ -1844,7 +1927,7 @@ async function init() {
 
         if (now - lastStatusUpdate > 180 && followStatusEl) {
           lastStatusUpdate = now;
-          followStatusEl.textContent = `Following #${followedSkierId + 1} - ${skiersCtrl.getSkierStatus(followedSkierId)}`;
+          followStatusEl.textContent = formatFollowLabel(sk, followedSkierId);
         }
       }
     } else if (followingDog) {

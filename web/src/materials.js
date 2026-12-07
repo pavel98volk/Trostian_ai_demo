@@ -386,7 +386,7 @@ export const SPRUCE_SNOW_TRIANGLES_BACKUP_GLSL = `#include <color_fragment>
         vec3 snowFacetCol = mix(vec3(0.86, 0.93, 0.99), vec3(0.98, 0.99, 1.0), fract(h * 7.31));
         diffuseColor.rgb = mix(diffuseColor.rgb, snowFacetCol, isSnow * 0.92);`;
 
-export function createSpruceMaterial() {
+export function createSpruceMaterial(enableExpSnowStrip = false) {
   const treeSnowUniform = { value: 1.0 };
   const treeScaleUniform = { value: 1.0 };
   const mat = new THREE.MeshStandardMaterial({
@@ -398,7 +398,7 @@ export function createSpruceMaterial() {
   });
   mat.userData.treeSnowUniform = treeSnowUniform;
   mat.userData.treeScaleUniform = treeScaleUniform;
-  mat.customProgramCacheKey = () => 'spruce_season_v1';
+  mat.customProgramCacheKey = () => (enableExpSnowStrip ? 'spruce_season_exp_v1' : 'spruce_season_v1');
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTreeSnow = treeSnowUniform;
@@ -411,7 +411,8 @@ export function createSpruceMaterial() {
         uniform float uTreeScale;
         varying vec3 vTreeLocal;
         varying vec3 vTreeWorldPos;
-        varying float vTreeSeed;`
+        varying float vTreeSeed;
+        ${enableExpSnowStrip ? 'varying float vTreeSnowKeep;' : ''}`
       )
       .replace(
         '#include <begin_vertex>',
@@ -428,6 +429,20 @@ export function createSpruceMaterial() {
         vTreeWorldPos = treeWorld.xyz;`
       );
 
+    if (enableExpSnowStrip) {
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <color_vertex>',
+        `#include <color_vertex>
+        vTreeSnowKeep = 1.0;
+        #ifdef USE_INSTANCING_COLOR
+          if (vColor.b > 0.45) {
+            vColor.b -= 0.50;
+            vTreeSnowKeep = 0.0;
+          }
+        #endif`
+      );
+    }
+
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
@@ -436,6 +451,7 @@ export function createSpruceMaterial() {
         varying vec3 vTreeLocal;
         varying vec3 vTreeWorldPos;
         varying float vTreeSeed;
+        ${enableExpSnowStrip ? 'varying float vTreeSnowKeep;' : ''}
 
         float spruceHash3(vec3 p) {
           p = fract(p * 0.3183099 + vec3(0.11, 0.17, 0.13));
@@ -457,7 +473,7 @@ export function createSpruceMaterial() {
           float alphaExp = mix(0.50, 0.333, elevT);
           float sqAlpha = pow(max(spruceHash3(sqCell + vec3(19.3, 7.1, 31.7)), 0.0001), alphaExp);
           vec3 snowSqCol = mix(vec3(0.84, 0.91, 0.98), vec3(0.98, 0.99, 1.0), fract(sqH * 11.3));
-          diffuseColor.rgb = mix(diffuseColor.rgb, snowSqCol, isSnow * sqAlpha * uTreeSnow);
+          diffuseColor.rgb = mix(diffuseColor.rgb, snowSqCol, isSnow * sqAlpha * uTreeSnow${enableExpSnowStrip ? ' * vTreeSnowKeep' : ''});
         }
         diffuseColor.rgb *= mix(0.84, 1.0, smoothstep(0.0, 0.12, vTreeLocal.y));`
       );

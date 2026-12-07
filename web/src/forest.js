@@ -47,12 +47,12 @@ const frac = (v) => v - Math.floor(v);
  * with shared geometry/material, zero LOD, consistent shadow casting on every chunk,
  * and pre-expanded shadow-aware bounding boxes for widened-frustum culling.
  */
-export function buildChunkedForest({ chunksMeta, treesU16, isMobile }) {
+export function buildChunkedForest({ chunksMeta, treesU16, isMobile, enableExpSnowStrip = false }) {
   const group = new THREE.Group();
   group.name = 'ChunkedForest';
 
   const treeGeo = createSpruceGeometry(isMobile);
-  const treeMat = createSpruceMaterial();
+  const treeMat = createSpruceMaterial(enableExpSnowStrip);
   const ranges = chunksMeta.ranges;
   const dec = (valU16, k) => ranges[k][0] + (valU16 / 65535.0) * (ranges[k][1] - ranges[k][0]);
 
@@ -124,6 +124,7 @@ export function buildChunkedForest({ chunksMeta, treesU16, isMobile }) {
 
     chunks.push({
       id: ch.id,
+      offset: ch.offset,
       mesh,
       count: ch.count,
       baseCount: ch.baseCount,
@@ -148,6 +149,30 @@ export function buildChunkedForest({ chunksMeta, treesU16, isMobile }) {
     }
   }
 
+  // Experimental sleigher helper: knock snow off a single tree instance (no-op when disabled)
+  const tmpTreeCol = new THREE.Color();
+  function stripTreeSnow(globalIdx) {
+    if (!enableExpSnowStrip || globalIdx < 0 || globalIdx >= chunksMeta.totalTrees) return;
+    let lo = 0;
+    let hi = chunks.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const ch = chunks[mid];
+      if (globalIdx < ch.offset) hi = mid - 1;
+      else if (globalIdx >= ch.offset + ch.count) lo = mid + 1;
+      else {
+        const localIdx = globalIdx - ch.offset;
+        ch.mesh.getColorAt(localIdx, tmpTreeCol);
+        if (tmpTreeCol.b < 0.45) {
+          tmpTreeCol.b += 0.50;
+          ch.mesh.setColorAt(localIdx, tmpTreeCol);
+          if (ch.mesh.instanceColor) ch.mesh.instanceColor.needsUpdate = true;
+        }
+        return;
+      }
+    }
+  }
+
   return {
     group,
     treeMat,
@@ -158,5 +183,6 @@ export function buildChunkedForest({ chunksMeta, treesU16, isMobile }) {
     baseTrees: chunksMeta.baseTrees,
     extraTrees: chunksMeta.extraTrees,
     updateVisibility,
+    stripTreeSnow,
   };
 }

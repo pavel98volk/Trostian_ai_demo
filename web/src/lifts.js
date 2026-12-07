@@ -54,6 +54,16 @@ function addExitRampPrism(rampWoodGeos, p, tVec, rightVec, crossHalf, startOffse
   prismGeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(24 * 2), 2));
   prismGeo.computeVertexNormals();
   rampWoodGeos.push(prismGeo);
+  return {
+    topStationPos: new THREE.Vector3(p.pos[0], p.pos[1], p.pos[2]),
+    tVec: tVec.clone(),
+    rightVec: rightVec.clone(),
+    startOffsetU,
+    endOffsetU,
+    halfW,
+    yStart,
+    yEndTop,
+  };
 }
 
 function mergeGeometriesSimple(geos) {
@@ -232,6 +242,74 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     roughness: 0.65,
     metalness: 0.45,
   });
+
+  // Experimental sleigher helper: black shader applied to collided lift poles (0 cost when disabled)
+  const MAX_BLACK_POLES = 24;
+  const blackPoleUniform = { value: Array.from({ length: MAX_BLACK_POLES }, () => new THREE.Vector2(99999, 99999)) };
+  const blackPoleCountUniform = { value: 0 };
+  if (trackOpts?.enableExpPoleShader) {
+    const attachPoleBlackShader = (mat, tag) => {
+      const prevCompile = mat.onBeforeCompile;
+      mat.customProgramCacheKey = () => `pole_black_${tag}_v1`;
+      mat.onBeforeCompile = (shader, renderer) => {
+        if (prevCompile) prevCompile(shader, renderer);
+        shader.uniforms.uBlackPoles = blackPoleUniform;
+        shader.uniforms.uBlackPoleCount = blackPoleCountUniform;
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+            varying vec2 vPoleWorldXZ;`
+          )
+          .replace(
+            '#include <begin_vertex>',
+            `#include <begin_vertex>
+            vec4 poleWPos = vec4(transformed, 1.0);
+            #ifdef USE_INSTANCING
+              poleWPos = instanceMatrix * poleWPos;
+            #endif
+            vPoleWorldXZ = (modelMatrix * poleWPos).xz;`
+          );
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+            uniform vec2 uBlackPoles[${MAX_BLACK_POLES}];
+            uniform int uBlackPoleCount;
+            varying vec2 vPoleWorldXZ;`
+          )
+          .replace(
+            '#include <color_fragment>',
+            `#include <color_fragment>
+            for (int i = 0; i < ${MAX_BLACK_POLES}; i++) {
+              if (i >= uBlackPoleCount) break;
+              if (distance(vPoleWorldXZ, uBlackPoles[i]) < 0.72) {
+                diffuseColor.rgb = vec3(0.015, 0.015, 0.02);
+                break;
+              }
+            }`
+          );
+      };
+    };
+    attachPoleBlackShader(bluePillarMat, 'blue');
+    attachPoleBlackShader(redTopMat, 'red');
+    attachPoleBlackShader(greenPillarMat, 'green');
+    attachPoleBlackShader(silverArmMat, 'silver');
+    attachPoleBlackShader(darkWheelMat, 'wheel');
+  }
+
+  function markPoleBlack(px, pz) {
+    if (!trackOpts?.enableExpPoleShader) return;
+    const count = blackPoleCountUniform.value;
+    for (let i = 0; i < count; i++) {
+      const v = blackPoleUniform.value[i];
+      if ((v.x - px) * (v.x - px) + (v.y - pz) * (v.y - pz) < 0.09) return;
+    }
+    if (count < MAX_BLACK_POLES) {
+      blackPoleUniform.value[count].set(px, pz);
+      blackPoleCountUniform.value = count + 1;
+    }
+  }
   const tbarStemMat = new THREE.MeshStandardMaterial({
     color: 0xe86a17,
     roughness: 0.48,
@@ -313,6 +391,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
 
   for (const lift of liftsData) {
     const isChair = lift.type === 'chair_lift';
+    // Південний baby lift (id 7, "Мультиліфт 2"): super-low rope_tow with grey plastic sticks
     const isRopeTow = lift.type === 'rope_tow';
     const isTiltedGreen = lift.style === 'tilted_green';
     const isInactiveLift =
@@ -328,8 +407,8 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     const targetSnowGeos = isGhostLift ? ghostStationSnowGeos : stationSnowGeos;
     const targetDarkGeos = isGhostLift ? ghostLiftGeos : darkGeos;
     const targetWheelList = isGhostLift ? ghostStationWheels : stationWheels;
-    const poleH = isChair ? 1.85 : isRopeTow ? 0.95 : 1.50;
-    const crossHalf = isChair ? 0.27 : isRopeTow ? 0.14 : isTiltedGreen ? 0.21 : 0.22;
+    const poleH = isChair ? 1.85 : isRopeTow ? 0.25 : 1.50;
+    const crossHalf = isChair ? 0.27 : isRopeTow ? 0.15 : isTiltedGreen ? 0.21 : 0.22;
     const rBot = isChair ? 0.085 : 0.062;
     const rTop = isChair ? 0.055 : 0.040;
 
@@ -351,6 +430,11 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     const upCablePts = [];
     const downCablePts = [];
     const powerCablePts = [];
+    let exitRamp = null;
+    let botTurnFwd = null;
+    let botTurnRight = null;
+    let topTurnFwd = null;
+    let topTurnRight = null;
 
     for (let i = 0; i < pylons.length; i++) {
       const p = pylons[i];
@@ -362,6 +446,10 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
         ? 0.88
         : isTopChair
         ? poleH * 0.5 * 1.16
+        : isRopeTow
+        ? i === 0
+          ? 0.25
+          : 0.24
         : isTiltedGreen
         ? isTbarStation
           ? i === 0
@@ -377,7 +465,8 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
         : isTbar
         ? poleH * 0.9
         : poleH;
-      const top = new THREE.Vector3(p.pos[0], p.pos[1] + effPoleH, p.pos[2]);
+      const basePosY = isRopeTow && sampleTerrainY ? sampleTerrainY(p.pos[0], p.pos[2]) : p.pos[1];
+      const top = new THREE.Vector3(p.pos[0], basePosY + effPoleH, p.pos[2]);
       if (isChair) {
         powerCablePts.push(new THREE.Vector3(top.x, top.y + 0.035, top.z));
       }
@@ -393,6 +482,14 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
 
       const cLeft = top.clone().addScaledVector(rightVec, -crossHalf);
       const cRight = top.clone().addScaledVector(rightVec, crossHalf);
+      if (i === 0) {
+        botTurnFwd = tVec.clone();
+        botTurnRight = rightVec.clone();
+      }
+      if (i === pylons.length - 1) {
+        topTurnFwd = tVec.clone();
+        topTurnRight = rightVec.clone();
+      }
 
       if (isChair) {
         // Chairlift pillars: painted blue main shaft (2x narrower at low mid-station) + red crossarm top assembly
@@ -423,7 +520,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
         addBoxInFrame(greenMetalGeos, stFrame, 0, 0, 0, 0.26, 0.16, 0.28);
 
         if (lift.id === 8 && i === pylons.length - 1) {
-          addExitRampPrism(
+          exitRamp = addExitRampPrism(
             rampWoodGeos,
             p,
             tVec,
@@ -509,7 +606,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
         addBoxInFrame(targetSnowGeos, roofMat, 0, halfRise * 2.0 + 0.044, 0, 0.09, 0.048, roofLen + 0.03, 0);
 
         if (lift.id === 3 && i === pylons.length - 1) {
-          addExitRampPrism(
+          exitRamp = addExitRampPrism(
             rampWoodGeos,
             p,
             tVec,
@@ -537,10 +634,25 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
           true
         );
       } else {
-        // Rope tow T-pole in matching blue
-        const base = new THREE.Vector3(p.pos[0], p.pos[1] - 0.18, p.pos[2]);
-        addCylinderBetween(targetBlueGeos, base, top, rBot, rTop, 6);
-        addCylinderBetween(targetBlueGeos, cLeft, cRight, 0.026, 0.026, 5);
+        // Південний baby lift (id 7): snow-seated compact drive/return housing (no wooden platform)
+        frameRotMat.makeBasis(rightVec.clone().negate(), yUp, tVec);
+        frameTransMat.makeTranslation(p.pos[0], basePosY, p.pos[2]);
+        const stFrame = frameTransMat.clone().multiply(frameRotMat);
+        if (i === 0) {
+          addBoxInFrame(blueMetalGeos, stFrame, 0, 0.04, 0.02, 0.22, 0.20, 0.26);
+          addBoxInFrame(darkGeos, stFrame, 0, 0.146, 0.02, 0.23, 0.015, 0.27);
+          addBoxInFrame(blueMetalGeos, stFrame, 0, 0.05, 0.16, 0.13, 0.20, 0.12);
+        } else {
+          addBoxInFrame(blueMetalGeos, stFrame, 0, 0.035, -0.02, 0.19, 0.18, 0.22);
+        }
+        addCylinderBetween(
+          silverMetalGeos,
+          new THREE.Vector3(p.pos[0], basePosY + 0.08, p.pos[2]),
+          new THREE.Vector3(p.pos[0], top.y - 0.012, p.pos[2]),
+          0.028,
+          0.024,
+          6
+        );
       }
 
       if (p.is_station && isTiltedGreen) {
@@ -548,6 +660,13 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
           liftIdx: liftSimData.length,
           pos: new THREE.Vector3(top.x, top.y - 0.04, top.z),
           radius: crossHalf * 0.98,
+          wasVisible: true,
+        });
+      } else if (p.is_station && isRopeTow) {
+        silverStationWheels.push({
+          liftIdx: liftSimData.length,
+          pos: new THREE.Vector3(top.x, top.y - 0.012, top.z),
+          radius: crossHalf * 0.96,
           wasVisible: true,
         });
       } else if (p.is_station) {
@@ -616,7 +735,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
       }
 
       if (!isMidChair) {
-        const cableYOff = isChair || isRopeTow ? 0.02 : -0.02;
+        const cableYOff = isChair ? 0.02 : isRopeTow ? 0.0 : -0.02;
         const upPt = isTiltedGreen ? cLeft : cRight;
         const downPt = isTiltedGreen ? cRight : cLeft;
         upCablePts.push(upPt.clone().add(new THREE.Vector3(0, cableYOff, 0)));
@@ -624,7 +743,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
       }
     }
 
-    const buildCableSamples = (pts, cableR = 0.013, targetGeos = cableGeos) => {
+    const buildCableSamples = (pts, cableR = 0.013, targetGeos = cableGeos, noSag = false) => {
       const samples = [];
       let totalLen = 0;
       const cumLens = [0];
@@ -638,7 +757,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
           const t1 = (s + 1) / subSegs;
           const pA = new THREE.Vector3().lerpVectors(a, b, t0);
           const pB = new THREE.Vector3().lerpVectors(a, b, t1);
-          const sagScale = spanLen < 1.5 ? 0 : 0.14 * Math.min(spanLen / 10, 1.4);
+          const sagScale = noSag || spanLen < 1.5 ? 0 : 0.14 * Math.min(spanLen / 10, 1.4);
           const sag0 = sagScale * Math.sin(Math.PI * t0);
           const sag1 = sagScale * Math.sin(Math.PI * t1);
           pA.y -= sag0;
@@ -653,10 +772,10 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
       return { samples, cumLens, totalLen };
     };
 
-    const haulCableR = isChair ? 0.013 / 1.5 : 0.013;
+    const haulCableR = isChair ? 0.013 / 1.5 : isRopeTow ? 0.0085 : 0.013;
     const targetCableGeos = isChair ? chairCableGeos : isGhostLift ? ghostLiftGeos : cableGeos;
-    const upCable = buildCableSamples(upCablePts, haulCableR, targetCableGeos);
-    const downCable = buildCableSamples(downCablePts.slice().reverse(), haulCableR, targetCableGeos);
+    const upCable = buildCableSamples(upCablePts, haulCableR, targetCableGeos, isRopeTow);
+    const downCable = buildCableSamples(downCablePts.slice().reverse(), haulCableR, targetCableGeos, isRopeTow);
 
     if (isChair && powerCablePts.length >= 2) {
       const powerSubSegs = 6;
@@ -683,32 +802,60 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     for (const p of downCable.samples) bounds.expandByPoint(p);
     bounds.expandByScalar(isChair ? 4.0 : 1.8);
 
-    const spacing = isChair ? 2.55 : isRopeTow ? 1.55 : 1.65 * 1.5;
+    const spacing = isChair ? 2.55 : isRopeTow ? 1.15 : 1.65 * 1.5;
     const nCarriers = Math.max(4, Math.floor(upCable.totalLen / spacing));
 
-    const activeSpeedU = isChair ? 0.62 : isRopeTow ? 0.55 : 0.72;
+    const isClosedLoop = !isChair;
+    // Південний baby lift (id 7): short super-low kids rope tow
+    const isBabyLift = isRopeTow;
+    const topTurnCenter =
+      isClosedLoop && upCablePts.length > 0 && downCablePts.length > 0
+        ? upCablePts[upCablePts.length - 1].clone().add(downCablePts[downCablePts.length - 1]).multiplyScalar(0.5)
+        : null;
+    const botTurnCenter =
+      isClosedLoop && upCablePts.length > 0 && downCablePts.length > 0
+        ? upCablePts[0].clone().add(downCablePts[0]).multiplyScalar(0.5)
+        : null;
+    const topArcLen = isClosedLoop ? Math.PI * crossHalf : 0;
+    const botArcLen = isClosedLoop ? Math.PI * crossHalf : 0;
+    const loopLen = isClosedLoop ? upCable.totalLen + topArcLen + downCable.totalLen + botArcLen : 0;
+
+    const activeSpeedU = isChair ? 0.62 : isRopeTow ? 0.38 : 0.72;
     liftSimData.push({
       id: lift.id,
       name: lift.name,
       type: lift.type,
       style: lift.style || null,
       isChair,
+      isBabyLift,
+      isClosedLoop,
       isGhost: isGhostLift,
       isInactive: isInactiveLift,
       isReversed: isTiltedGreen,
-      active: !isRopeTow && !isInactiveLift,
+      active: !isInactiveLift,
       activeSpeedU,
       poleH,
       crossHalf,
       upCable,
       downCable,
+      topTurnCenter,
+      topTurnFwd,
+      topTurnRight,
+      topArcLen,
+      botTurnCenter,
+      botTurnFwd,
+      botTurnRight,
+      botArcLen,
+      loopLen,
+      loopDist: isClosedLoop && isTiltedGreen ? 0.29 * (loopLen / (nCarriers * 2)) : 0,
       bounds,
       nCarriers,
-      speedU: isRopeTow || isInactiveLift ? 0 : activeSpeedU,
+      speedU: isInactiveLift ? 0 : activeSpeedU,
       phase: isTiltedGreen ? 0.29 / nCarriers : 0,
       carriers: [],
       midStation: lift.mid_station || null,
       botExtendU,
+      exitRamp,
       rampStartOffsetU:
         lift.id === 3
           ? LOW_WEST_RAMP_START_OFFSET_U
@@ -816,12 +963,38 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
 
   let totalTbars = 0;
   let totalGhostTbars = 0;
+  let totalBabySticks = 0;
   let totalChairs = 0;
   for (const ls of liftSimData) {
     if (ls.isChair) totalChairs += ls.nCarriers * 2;
+    else if (ls.isBabyLift) totalBabySticks += ls.nCarriers * 2;
     else if (ls.isGhost) totalGhostTbars += ls.nCarriers * 2;
     else totalTbars += ls.nCarriers * 2;
   }
+
+  // Baby-lift outward-pointing grey plastic sticks (0.20 u along local +Y from cable clamp)
+  const babyStickMat = new THREE.MeshStandardMaterial({
+    color: 0x8f969e,
+    roughness: 0.58,
+    metalness: 0.08,
+  });
+  const babyStickParts = [];
+  const bsCollar = new THREE.CylinderGeometry(0.014, 0.015, 0.026, 6);
+  bsCollar.translate(0, 0.012, 0);
+  babyStickParts.push(bsCollar);
+  const bsRod = new THREE.CylinderGeometry(0.010, 0.011, 0.185, 6);
+  bsRod.translate(0, 0.105, 0);
+  babyStickParts.push(bsRod);
+  const bsCap = new THREE.CylinderGeometry(0.013, 0.014, 0.024, 6);
+  bsCap.translate(0, 0.195, 0);
+  babyStickParts.push(bsCap);
+  const babyStickInst = new THREE.InstancedMesh(
+    mergeGeometriesSimple(babyStickParts),
+    babyStickMat,
+    Math.max(1, totalBabySticks)
+  );
+  babyStickInst.count = totalBabySticks;
+  babyStickInst.castShadow = true;
 
   // Three-part dynamic T-bar meshes:
   // 1) Retractable dark rope: unit cylinder Y in [0, 1] from orange stem top up to cable
@@ -943,6 +1116,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     ghostTbarCordInst,
     ghostTbarStemInst,
     ghostTbarStickInst,
+    babyStickInst,
     chairInst,
     chairShadowInst
   );
@@ -956,6 +1130,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     ghostTbarCordInst,
     ghostTbarStemInst,
     ghostTbarStickInst,
+    babyStickInst,
     chairInst,
     chairShadowInst,
   ]) {
@@ -964,34 +1139,84 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
 
   let tIdx = 0;
   let gTIdx = 0;
+  let bIdx = 0;
   let cIdx = 0;
-  for (const ls of liftSimData) {
-    for (let k = 0; k < ls.nCarriers; k++) {
-      ls.carriers.push({
-        baseU: k / ls.nCarriers,
-        side: 'up',
-        instIdx: ls.isChair ? cIdx++ : ls.isGhost ? gTIdx++ : tIdx++,
-        riders: [],
-        isOccupied: false,
-        barPos: new THREE.Vector3(),
-        barYaw: 0,
-        wasVisible: true,
-      });
-      ls.carriers.push({
-        baseU: ls.style === 'tilted_green' ? ((k + 0.41) / ls.nCarriers) % 1.0 : k / ls.nCarriers,
-        side: 'down',
-        instIdx: ls.isChair ? cIdx++ : ls.isGhost ? gTIdx++ : tIdx++,
-        riders: [],
-        isOccupied: false,
-        barPos: new THREE.Vector3(),
-        barYaw: 0,
-        wasVisible: true,
-      });
+  function syncCarrierLoopPos(ls, car) {
+    const L = ls.loopLen;
+    const s = (((car.baseLoopS + ls.loopDist) % L) + L) % L;
+    const upLen = ls.upCable.totalLen;
+    const topEnd = upLen + ls.topArcLen;
+    const downEnd = topEnd + ls.downCable.totalLen;
+    car.loopS = s;
+    if (s < upLen) {
+      car.side = 'up';
+      car.segU = s / Math.max(1e-5, upLen);
+    } else if (s < topEnd) {
+      car.side = 'top_turn';
+      car.segU = (s - upLen) / Math.max(1e-5, ls.topArcLen);
+    } else if (s < downEnd) {
+      car.side = 'down';
+      car.segU = (s - topEnd) / Math.max(1e-5, ls.downCable.totalLen);
+    } else {
+      car.side = 'bot_turn';
+      car.segU = (s - downEnd) / Math.max(1e-5, ls.botArcLen);
     }
   }
 
-  function sampleCableInto(cable, u, outPos, outDir) {
-    const sTarget = (((u % 1) + 1) % 1) * cable.totalLen;
+  for (const ls of liftSimData) {
+    if (ls.isClosedLoop) {
+      const totalCount = ls.nCarriers * 2;
+      for (let k = 0; k < totalCount; k++) {
+        const car = {
+          baseLoopS: (k / totalCount) * ls.loopLen,
+          loopS: 0,
+          segU: 0,
+          baseU: 0,
+          side: 'up',
+          curLagU: 0,
+          riderS: 0,
+          guideRider: null,
+          isGuiding: false,
+          anim: null,
+          instIdx: ls.isBabyLift ? bIdx++ : ls.isGhost ? gTIdx++ : tIdx++,
+          riders: [],
+          isOccupied: false,
+          barPos: new THREE.Vector3(),
+          barYaw: 0,
+          wasVisible: true,
+        };
+        syncCarrierLoopPos(ls, car);
+        car.baseU = car.side === 'up' ? car.segU : 0;
+        ls.carriers.push(car);
+      }
+    } else {
+      for (let k = 0; k < ls.nCarriers; k++) {
+        ls.carriers.push({
+          baseU: k / ls.nCarriers,
+          side: 'up',
+          instIdx: ls.isChair ? cIdx++ : ls.isGhost ? gTIdx++ : tIdx++,
+          riders: [],
+          isOccupied: false,
+          barPos: new THREE.Vector3(),
+          barYaw: 0,
+          wasVisible: true,
+        });
+        ls.carriers.push({
+          baseU: ls.style === 'tilted_green' ? ((k + 0.41) / ls.nCarriers) % 1.0 : k / ls.nCarriers,
+          side: 'down',
+          instIdx: ls.isChair ? cIdx++ : ls.isGhost ? gTIdx++ : tIdx++,
+          riders: [],
+          isOccupied: false,
+          barPos: new THREE.Vector3(),
+          barYaw: 0,
+          wasVisible: true,
+        });
+      }
+    }
+  }
+
+  function sampleCableDistInto(cable, sDist, outPos, outDir) {
+    const sTarget = Math.max(0, Math.min(cable.totalLen, sDist));
     const cl = cable.cumLens;
     let lo = 0;
     let hi = cl.length - 1;
@@ -1004,6 +1229,55 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     const alpha = (sTarget - cl[lo]) / segLen;
     outPos.lerpVectors(cable.samples[lo], cable.samples[hi], alpha);
     outDir.subVectors(cable.samples[hi], cable.samples[lo]).normalize();
+  }
+
+  function sampleCableInto(cable, u, outPos, outDir) {
+    const sTarget = (((u % 1) + 1) % 1) * cable.totalLen;
+    sampleCableDistInto(cable, sTarget, outPos, outDir);
+  }
+
+  function sampleRampOrGroundY(ls, x, z) {
+    const groundY = sampleTerrainY ? sampleTerrainY(x, z) : 0;
+    const ramp = ls.exitRamp;
+    if (!ramp) return groundY;
+    const dx = x - ramp.topStationPos.x;
+    const dz = z - ramp.topStationPos.z;
+    const offsetU = -(dx * ramp.tVec.x + dz * ramp.tVec.z);
+    const lat = dx * ramp.rightVec.x + dz * ramp.rightVec.z;
+    const rampT = (ramp.startOffsetU - offsetU) / Math.max(1e-4, ramp.startOffsetU - ramp.endOffsetU);
+    if (rampT >= 0 && rampT <= 1 && Math.abs(lat) <= ramp.halfW) {
+      return Math.max(groundY, ramp.yStart + (ramp.yEndTop - ramp.yStart) * rampT);
+    }
+    return groundY;
+  }
+
+  function startRampThrow(ls, car, barPos, barYaw) {
+    const ramp = ls.exitRamp;
+    if (!ramp) return;
+    const landOffsetU = ramp.startOffsetU - (ramp.startOffsetU - ramp.endOffsetU) * 0.42;
+    const lat = (ls.isReversed ? -1 : 1) * ls.crossHalf * 0.92;
+    const landX = ramp.topStationPos.x - ramp.tVec.x * landOffsetU + ramp.rightVec.x * lat;
+    const landZ = ramp.topStationPos.z - ramp.tVec.z * landOffsetU + ramp.rightVec.z * lat;
+    const landY = ramp.yStart + (ramp.yEndTop - ramp.yStart) * 0.42 + 0.025;
+    car.anim = {
+      type: 'ramp_throw',
+      t: 0,
+      fallDur: 0.36,
+      retractDur: 1.0,
+      startPos: barPos.clone(),
+      landPos: new THREE.Vector3(landX, landY, landZ),
+      startYaw: barYaw,
+    };
+  }
+
+  function startGuideRetract(car, barPos, barYaw) {
+    car.anim = {
+      type: 'guide_retract',
+      t: 0,
+      dur: 0.40,
+      startPos: barPos.clone(),
+      startYaw: barYaw,
+    };
   }
 
   // Static 1-draw-call anisotropic compressed-snow ribbon under non-ghost T-bar uptracks
@@ -1039,7 +1313,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
           : ls.id === 8
           ? 0.80
           : 0.55 + (ls.botExtendU || 0);
-      const endS = totalLen - (ls.rampStartOffsetU > 0 ? ls.rampStartOffsetU + 0.45 : 0.70);
+      const endS = totalLen - (ls.rampStartOffsetU > 0 ? ls.rampStartOffsetU + 0.45 : 1.00);
       if (endS <= startS + 0.5) continue;
 
       const nSteps = Math.max(2, Math.ceil((endS - startS) / 0.65));
@@ -1122,6 +1396,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     let initGhostWheelsDirty = false;
     let initTbarsDirty = false;
     let initGhostTbarsDirty = false;
+    let initBabySticksDirty = false;
     let initChairsDirty = false;
     for (let li = 0; li < liftSimData.length; li++) {
       const ls = liftSimData[li];
@@ -1137,6 +1412,9 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
         if (ls.isChair) {
           setChairMatrix(car.instIdx, HIDDEN_MATRIX);
           initChairsDirty = true;
+        } else if (ls.isBabyLift) {
+          babyStickInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+          initBabySticksDirty = true;
         } else if (ls.isGhost) {
           ghostTbarCordInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
           ghostTbarStemInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
@@ -1179,14 +1457,21 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
       ghostTbarStemInst.instanceMatrix.needsUpdate = true;
       ghostTbarStickInst.instanceMatrix.needsUpdate = true;
     }
+    if (initBabySticksDirty) babyStickInst.instanceMatrix.needsUpdate = true;
     if (initChairsDirty) flushChairMatrices();
   }
 
-  function writeCarrierPose(ls, car, sPosOut, sDirOut) {
-    const u = (car.baseU + ls.phase) % 1.0;
-    const cable = car.side === 'up' ? ls.upCable : ls.downCable;
-    sampleCableInto(cable, u, sPosOut, sDirOut);
+  const smooth01Local = (x) => {
+    const c = Math.max(0, Math.min(1, x));
+    return c * c * (3 - 2 * c);
+  };
+  const lerpAngleLocal = (a, b, t) => {
+    let d = ((b - a + Math.PI) % (Math.PI * 2));
+    if (d < 0) d += Math.PI * 2;
+    return a + (d - Math.PI) * t;
+  };
 
+  function writeCarrierPoseFromSample(ls, car, sPosOut, sDirOut) {
     if (ls.isChair) {
       const yaw = Math.atan2(sDirOut.x, sDirOut.z);
       sQuat.setFromAxisAngle(yAxis, yaw);
@@ -1196,20 +1481,86 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
       return 'chair';
     }
 
+    if (ls.isBabyLift) {
+      if (car.isOccupied) {
+        sDiff.subVectors(car.barPos, sPosOut);
+      } else {
+        sDiff.set(0, 0, 0);
+      }
+      if (sDiff.lengthSq() > 1e-6) {
+        sDiff.normalize();
+      } else {
+        const hLen = Math.hypot(sDirOut.x, sDirOut.z) || 1.0;
+        const fx = sDirOut.x / hLen;
+        const fz = sDirOut.z / hLen;
+        const ox = -fz;
+        const oz = fx;
+        sDiff.set(ox * 0.94 - fx * 0.22, -0.18, oz * 0.94 - fz * 0.22).normalize();
+      }
+      sQuat.setFromUnitVectors(yAxis, sDiff);
+      sScale.set(1, 1, 1);
+      sMat.compose(sPosOut, sQuat, sScale);
+      babyStickInst.setMatrixAt(car.instIdx, sMat);
+      return 'babyStick';
+    }
+
+    const cableYaw = Math.atan2(sDirOut.x, sDirOut.z);
     let yaw;
+    let stemMax = 0.18;
+    let stemFrac = 0.55;
     if (car.isOccupied) {
       sBar.copy(car.barPos);
       yaw = car.barYaw;
+      stemMax = 0.28;
+      stemFrac = car.isGuiding ? 0.65 : 0.40;
+    } else if (car.anim?.type === 'ramp_throw') {
+      const a = car.anim;
+      if (a.t < a.fallDur) {
+        const p = Math.max(0, a.t / a.fallDur);
+        const hP = 1 - (1 - p) * (1 - p);
+        sBar.x = a.startPos.x + (a.landPos.x - a.startPos.x) * hP;
+        sBar.z = a.startPos.z + (a.landPos.z - a.startPos.z) * hP;
+        sBar.y = a.startPos.y + (a.landPos.y - a.startPos.y) * (p * p) + Math.sin(p * Math.PI) * 0.06;
+        sBar.y = Math.max(sBar.y, sampleRampOrGroundY(ls, sBar.x, sBar.z) + 0.025);
+        yaw = a.startYaw + Math.sin(p * Math.PI * 0.5) * 0.35;
+        stemMax = 0.28;
+      } else {
+        const r = Math.min(1, (a.t - a.fallDur) / a.retractDur);
+        const ease = smooth01Local(r);
+        const retX = sPosOut.x;
+        const retY = sPosOut.y - 0.32;
+        const retZ = sPosOut.z;
+        const swing = Math.sin(r * Math.PI * 2.5) * (1 - r) * r * 0.06;
+        sBar.x = a.landPos.x + (retX - a.landPos.x) * ease - sDirOut.x * swing;
+        sBar.y = a.landPos.y + (retY - a.landPos.y) * ease;
+        sBar.z = a.landPos.z + (retZ - a.landPos.z) * ease - sDirOut.z * swing;
+        sBar.y = Math.max(sBar.y, sampleRampOrGroundY(ls, sBar.x, sBar.z) + 0.025);
+        yaw = lerpAngleLocal(a.startYaw + 0.35, cableYaw, ease);
+        stemMax = 0.28 + (0.18 - 0.28) * ease;
+      }
+      stemFrac = 0.55;
+    } else if (car.anim?.type === 'guide_retract') {
+      const a = car.anim;
+      const r = Math.min(1, a.t / a.dur);
+      const ease = smooth01Local(r);
+      sBar.set(
+        a.startPos.x + (sPosOut.x - a.startPos.x) * ease,
+        a.startPos.y + (sPosOut.y - 0.32 - a.startPos.y) * ease,
+        a.startPos.z + (sPosOut.z - a.startPos.z) * ease
+      );
+      yaw = lerpAngleLocal(a.startYaw, cableYaw, ease);
+      stemMax = 0.28 + (0.18 - 0.28) * ease;
+      stemFrac = 0.60;
     } else {
       // Empty T-bar: spring-reel retracted neatly beneath cable
       sBar.set(sPosOut.x, sPosOut.y - 0.32, sPosOut.z);
-      yaw = Math.atan2(sDirOut.x, sDirOut.z);
+      yaw = cableYaw;
     }
 
     sDiff.subVectors(sPosOut, sBar);
     const totalLen = Math.max(0.05, sDiff.length());
     sDiff.multiplyScalar(1.0 / totalLen);
-    const stemLen = car.isOccupied ? Math.min(0.28, totalLen * 0.40) : Math.min(0.18, totalLen * 0.55);
+    const stemLen = Math.min(stemMax, totalLen * stemFrac);
     const ropeLen = Math.max(0.02, totalLen - stemLen);
     sQuat.setFromUnitVectors(yAxis, sDiff);
 
@@ -1233,10 +1584,31 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     return ls.isGhost ? 'ghostTbar' : 'tbar';
   }
 
+  function writeCarrierPose(ls, car, sPosOut, sDirOut) {
+    getCarrierPoseInto(ls, car, sPosOut, sDirOut);
+    return writeCarrierPoseFromSample(ls, car, sPosOut, sDirOut);
+  }
+
   function advanceLifts(dt) {
     for (const ls of liftSimData) {
       if (!ls.active || ls.speedU === 0) continue;
-      ls.phase = (ls.phase + (dt * ls.speedU) / ls.upCable.totalLen) % 1.0;
+      if (ls.isClosedLoop) {
+        ls.loopDist += dt * ls.speedU;
+        ls.phase = (ls.loopDist / ls.upCable.totalLen) % 1.0;
+        for (const car of ls.carriers) {
+          syncCarrierLoopPos(ls, car);
+          if (car.anim) {
+            car.anim.t += dt;
+            const totalDur =
+              car.anim.type === 'ramp_throw' ? car.anim.fallDur + car.anim.retractDur : car.anim.dur;
+            if (car.anim.t >= totalDur) {
+              car.anim = null;
+            }
+          }
+        }
+      } else {
+        ls.phase = (ls.phase + (dt * ls.speedU) / ls.upCable.totalLen) % 1.0;
+      }
     }
   }
 
@@ -1250,15 +1622,23 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     let chairsDirty = false;
     let tbarsDirty = false;
     let ghostTbarsDirty = false;
+    let babySticksDirty = false;
     for (const car of ls.carriers) {
       if (!nextActive) {
         car.isOccupied = false;
         car.riders.length = 0;
+        car.anim = null;
+        car.guideRider = null;
+        car.isGuiding = false;
+        car.curLagU = 0;
         if (hideCarriers) {
           car.wasVisible = false;
           if (ls.isChair) {
             setChairMatrix(car.instIdx, HIDDEN_MATRIX);
             chairsDirty = true;
+          } else if (ls.isBabyLift) {
+            babyStickInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+            babySticksDirty = true;
           } else if (ls.isGhost) {
             ghostTbarCordInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
             ghostTbarStemInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
@@ -1274,6 +1654,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
           car.wasVisible = true;
           const kind = writeCarrierPose(ls, car, sPos, sDir);
           if (kind === 'chair') chairsDirty = true;
+          else if (kind === 'babyStick') babySticksDirty = true;
           else if (kind === 'ghostTbar') ghostTbarsDirty = true;
           else tbarsDirty = true;
         }
@@ -1292,6 +1673,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
       ghostTbarStemInst.instanceMatrix.needsUpdate = true;
       ghostTbarStickInst.instanceMatrix.needsUpdate = true;
     }
+    if (babySticksDirty) babyStickInst.instanceMatrix.needsUpdate = true;
     return nextActive;
   }
 
@@ -1306,7 +1688,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     const isSummer = season === 'summer';
     for (const ls of liftSimData) {
       if (ls.isInactive) continue;
-      if (ls.type === 't-bar') {
+      if (ls.type === 't-bar' || ls.type === 'rope_tow') {
         if (isSummer) {
           setLiftActive(ls.id, false, { hideCarriers: false });
         } else {
@@ -1320,6 +1702,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     let chairsDirty = false;
     let tbarsDirty = false;
     let ghostTbarsDirty = false;
+    let babySticksDirty = false;
     let wheelsDirty = false;
     let silverWheelsDirty = false;
     let ghostWheelsDirty = false;
@@ -1330,6 +1713,9 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
       if (ls.isChair) {
         setChairMatrix(car.instIdx, HIDDEN_MATRIX);
         chairsDirty = true;
+      } else if (ls.isBabyLift) {
+        babyStickInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+        babySticksDirty = true;
       } else if (ls.isGhost) {
         ghostTbarCordInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
         ghostTbarStemInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
@@ -1368,11 +1754,9 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
       }
 
       for (const car of ls.carriers) {
-        const u = (car.baseU + ls.phase) % 1.0;
-        const cable = car.side === 'up' ? ls.upCable : ls.downCable;
-        sampleCableInto(cable, u, sPos, sDir);
+        getCarrierPoseInto(ls, car, sPos, sDir);
 
-        const visible = !culler || (ls.isChair ? culler.isInForestView(sPos, 2.5) : culler.isInVisualView(sPos, 1.4));
+        const visible = !culler || (ls.isChair ? culler.isInForestView(sPos, 2.5) : culler.isInVisualView(sPos, 2.2));
         if (!visible) {
           if (car.wasVisible) {
             hideCarrier(ls, car);
@@ -1387,8 +1771,9 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
         else if (ls.isGhost) visibleGhostTbarCount++;
         if (culler) culler.stats.carriersVisible++;
 
-        const kind = writeCarrierPose(ls, car, sPos, sDir);
+        const kind = writeCarrierPoseFromSample(ls, car, sPos, sDir);
         if (kind === 'chair') chairsDirty = true;
+        else if (kind === 'babyStick') babySticksDirty = true;
         else if (kind === 'ghostTbar') ghostTbarsDirty = true;
         else tbarsDirty = true;
       }
@@ -1422,7 +1807,9 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
 
         sw.wasVisible = true;
         if (culler) culler.stats.wheelsVisible++;
-        const angle = ((ls.isReversed ? -1 : 1) * ls.phase * ls.upCable.totalLen) / sw.radius;
+        const angle = ls.isClosedLoop
+          ? ((ls.isReversed ? -1 : 1) * ls.loopDist) / ls.crossHalf
+          : ((ls.isReversed ? -1 : 1) * ls.phase * ls.upCable.totalLen) / sw.radius;
         sQuat.setFromAxisAngle(yAxis, angle);
         sScale.set(sw.radius, 1, sw.radius);
         sMat.compose(sw.pos, sQuat, sScale);
@@ -1448,14 +1835,60 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
       ghostTbarStemInst.instanceMatrix.needsUpdate = true;
       ghostTbarStickInst.instanceMatrix.needsUpdate = true;
     }
+    if (babySticksDirty) babyStickInst.instanceMatrix.needsUpdate = true;
     if (chairsDirty) flushChairMatrices();
   }
 
   function getCarrierPoseInto(liftState, car, outPos, outDir) {
-    const u = (car.baseU + liftState.phase) % 1.0;
-    const cable = car.side === 'up' ? liftState.upCable : liftState.downCable;
-    sampleCableInto(cable, u, outPos, outDir);
-    return u;
+    if (!liftState.isClosedLoop) {
+      const u = (car.baseU + liftState.phase) % 1.0;
+      const cable = car.side === 'up' ? liftState.upCable : liftState.downCable;
+      sampleCableInto(cable, u, outPos, outDir);
+      return u;
+    }
+
+    syncCarrierLoopPos(liftState, car);
+    const upLen = liftState.upCable.totalLen;
+    if (car.side === 'up') {
+      sampleCableDistInto(liftState.upCable, car.loopS, outPos, outDir);
+    } else if (car.side === 'top_turn') {
+      const theta = car.segU * Math.PI;
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta);
+      const sign = liftState.isReversed ? -1 : 1;
+      const R = liftState.crossHalf;
+      const c = liftState.topTurnCenter;
+      const rt = liftState.topTurnRight;
+      const fw = liftState.topTurnFwd;
+      outPos.set(
+        c.x + (cosT * sign * rt.x + sinT * fw.x) * R,
+        c.y,
+        c.z + (cosT * sign * rt.z + sinT * fw.z) * R
+      );
+      outDir
+        .set(-sinT * sign * rt.x + cosT * fw.x, 0, -sinT * sign * rt.z + cosT * fw.z)
+        .normalize();
+    } else if (car.side === 'down') {
+      sampleCableDistInto(liftState.downCable, car.loopS - upLen - liftState.topArcLen, outPos, outDir);
+    } else {
+      const theta = car.segU * Math.PI;
+      const cosT = Math.cos(theta);
+      const sinT = Math.sin(theta);
+      const sign = liftState.isReversed ? -1 : 1;
+      const R = liftState.crossHalf;
+      const c = liftState.botTurnCenter;
+      const rt = liftState.botTurnRight;
+      const fw = liftState.botTurnFwd;
+      outPos.set(
+        c.x + (-cosT * sign * rt.x - sinT * fw.x) * R,
+        c.y,
+        c.z + (-cosT * sign * rt.z - sinT * fw.z) * R
+      );
+      outDir
+        .set(sinT * sign * rt.x - cosT * fw.x, 0, sinT * sign * rt.z - cosT * fw.z)
+        .normalize();
+    }
+    return car.segU;
   }
 
   function setTimeColors(fogColor, tintColor, sunIntensity) {
@@ -1473,9 +1906,13 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     updateCarrierVisuals,
     getCarrierPoseInto,
     sampleCableInto,
+    sampleCableDistInto,
+    startRampThrow,
+    startGuideRetract,
     setLiftActive,
     setSnowVisible,
     setSeason,
     setTimeColors,
+    markPoleBlack,
   };
 }

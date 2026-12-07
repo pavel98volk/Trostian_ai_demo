@@ -449,7 +449,8 @@ function buildChimneySmokeMesh(chimneyOrigins) {
   return { mesh, mat };
 }
 
-export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixUniform = null) {
+export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixUniform = null, opts = {}) {
+  const enableExpHutBreak = Boolean(opts?.enableExpHutBreak);
   const group = new THREE.Group();
   group.name = 'TrostianLandmarks';
 
@@ -457,6 +458,7 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
   const darkGeos = [];
   const snowRoofGeos = [];
   const windowGeos = [];
+  const hutVertRanges = [];
   const towerGeos = [];
   const antennaGeos = [];
   const carGeos = [];
@@ -476,7 +478,17 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
   const hutFasciaCol = new THREE.Color();
 
   const huts = landmarksData.huts || [];
+  const countVerts = (arr) => {
+    let s = 0;
+    for (let k = 0; k < arr.length; k++) s += arr[k].attributes.position.count;
+    return s;
+  };
   for (let hutIdx = 0; hutIdx < huts.length; hutIdx++) {
+    const wStart = enableExpHutBreak ? countVerts(woodGeos) : 0;
+    const dStart = enableExpHutBreak ? countVerts(darkGeos) : 0;
+    const sStart = enableExpHutBreak ? countVerts(snowRoofGeos) : 0;
+    const winStart = enableExpHutBreak ? countVerts(windowGeos) : 0;
+    try {
     const hut = huts[hutIdx];
     const [hx, , hz] = hut.pos;
     const hy = sampleTerrainY(hx, hz);
@@ -611,6 +623,16 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
     addLocalBox(darkGeos, chX, chY, chZ, 0.065, 0.28, 0.065);
     if (hut.has_smoke !== false) {
       chimneyOrigins.push(new THREE.Vector3(chX, chY + 0.16, chZ).applyMatrix4(hutMat));
+    }
+    } finally {
+      if (enableExpHutBreak) {
+        hutVertRanges[hutIdx] = {
+          wood: [wStart, countVerts(woodGeos)],
+          dark: [dStart, countVerts(darkGeos)],
+          snow: [sStart, countVerts(snowRoofGeos)],
+          win: [winStart, countVerts(windowGeos)],
+        };
+      }
     }
   }
 
@@ -862,6 +884,7 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
   }
 
   // Build merged static meshes
+  let woodMesh = null;
   if (woodGeos.length > 0) {
     const woodMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -869,20 +892,21 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
       roughness: 0.86,
       metalness: 0.02,
     });
-    const woodMesh = new THREE.Mesh(mergeColoredGeometriesList(woodGeos), woodMat);
+    woodMesh = new THREE.Mesh(mergeColoredGeometriesList(woodGeos), woodMat);
     woodMesh.castShadow = true;
     woodMesh.receiveShadow = true;
     group.add(woodMesh);
   }
 
   let darkMat = null;
+  let darkMesh = null;
   if (darkGeos.length > 0) {
     darkMat = new THREE.MeshStandardMaterial({
       color: 0x2d2926,
       roughness: 0.88,
       metalness: 0.12,
     });
-    const darkMesh = new THREE.Mesh(mergeGeometriesList(darkGeos), darkMat);
+    darkMesh = new THREE.Mesh(mergeGeometriesList(darkGeos), darkMat);
     darkMesh.castShadow = true;
     darkMesh.receiveShadow = true;
     group.add(darkMesh);
@@ -902,6 +926,7 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
   }
 
   let windowMat = null;
+  let windowMesh = null;
   if (windowGeos.length > 0) {
     windowMat = new THREE.MeshStandardMaterial({
       color: 0xffd794,
@@ -909,7 +934,7 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
       emissiveIntensity: 0.45,
       roughness: 0.3,
     });
-    const windowMesh = new THREE.Mesh(mergeGeometriesList(windowGeos), windowMat);
+    windowMesh = new THREE.Mesh(mergeGeometriesList(windowGeos), windowMat);
     group.add(windowMesh);
   }
 
@@ -1030,5 +1055,22 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
     winterCarsGroup.visible = !isSummer;
   }
 
-  return { group, updateLandmarks, setNightGlow, setTimeColors, setSnowVisible, setSeason };
+  // Experimental sleigher helper: collapse vertex positions of a single struck hut (no-op when disabled)
+  function hideHut(hutIdx) {
+    if (!enableExpHutBreak) return;
+    const rng = hutVertRanges[hutIdx];
+    if (!rng) return;
+    const zeroRange = (mesh, pair) => {
+      if (!mesh || !pair || pair[1] <= pair[0]) return;
+      const posAttr = mesh.geometry.attributes.position;
+      posAttr.array.fill(0, pair[0] * 3, pair[1] * 3);
+      posAttr.needsUpdate = true;
+    };
+    zeroRange(woodMesh, rng.wood);
+    zeroRange(darkMesh, rng.dark);
+    zeroRange(snowRoofMesh, rng.snow);
+    zeroRange(windowMesh, rng.win);
+  }
+
+  return { group, updateLandmarks, setNightGlow, setTimeColors, setSnowVisible, setSeason, hideHut };
 }
