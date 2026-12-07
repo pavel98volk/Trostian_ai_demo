@@ -150,9 +150,9 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
   });
 
   const stationWoodMat = new THREE.MeshStandardMaterial({
-    color: 0x5c412b,
-    roughness: 0.85,
-    metalness: 0.04,
+    color: 0x543c2a,
+    roughness: 0.86,
+    metalness: 0.03,
   });
   const stationSnowMat = new THREE.MeshStandardMaterial({
     color: 0xf1f6fc,

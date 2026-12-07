@@ -366,6 +366,7 @@ export function buildSkiersSimulation(
   const routes = skiGraph.routes;
 
   const TBAR_BOARD_OFFSET_U = 0.58; // Base boarding distance past original bottom point
+  const MID_WEST_BOARD_OFFSET_U = 0.73; // Mid West: uphill of canopy & hut collider on open -sRight flank
   const LOW_WEST_BOARD_OFFSET_U = 1.35; // Low West: clear uphill past hut 1466215053 collider
   const CENTER_BOARD_OFFSET_U = 1.08; // Center бугель: moved ~2.5 visual m up the line
   const NORTH_BOARD_OFFSET_U = 1.05; // North бугель: catch ~5 m past rotating 4-leg station
@@ -382,6 +383,8 @@ export function buildSkiersSimulation(
       ? NORTH_BOARD_OFFSET_U
       : ls.id === 1
       ? CENTER_BOARD_OFFSET_U
+      : ls.id === 2
+      ? MID_WEST_BOARD_OFFSET_U + (ls.botExtendU || 0)
       : ls.id === 3
       ? LOW_WEST_BOARD_OFFSET_U + (ls.botExtendU || 0)
       : TBAR_BOARD_OFFSET_U + (ls.botExtendU || 0);
@@ -419,6 +422,15 @@ export function buildSkiersSimulation(
     ? new THREE.Vector3().subVectors(northLift.upCable.samples[1], northBotPt).normalize()
     : null;
   const northBotRight = northBotUp ? new THREE.Vector3(-northBotUp.z, 0, northBotUp.x).normalize() : null;
+
+  const midWestLift = getLiftById.get(2);
+  const midWestBotPt = midWestLift ? midWestLift.upCable.samples[0] : null;
+  const midWestBotUp = midWestLift
+    ? new THREE.Vector3().subVectors(midWestLift.upCable.samples[1], midWestBotPt).normalize()
+    : null;
+  const midWestBotRight = midWestBotUp
+    ? new THREE.Vector3(-midWestBotUp.z, 0, midWestBotUp.x).normalize()
+    : null;
 
   const lowWestLift = getLiftById.get(3);
   const lowWestBotPt = lowWestLift ? lowWestLift.upCable.samples[0] : null;
@@ -595,6 +607,22 @@ export function buildSkiersSimulation(
           .copy(northBotPt)
           .addScaledVector(northBotUp, upOffs[wi])
           .addScaledVector(northBotRight, rightOffs[wi]);
+        wp.y = sampleTerrainY(wp.x, wp.z);
+        pts[pts.length - 4 + wi] = wp;
+        leftWidths[leftWidths.length - 4 + wi] = 0.24;
+        rightWidths[rightWidths.length - 4 + wi] = 0.24;
+      }
+    }
+
+    if (midWestLift && r.to_lift === 2 && pts.length >= 6) {
+      // Guide arriving skiers smoothly along the open -sRight flank uphill of the Mid West hut
+      const rightOffs = [-3.10, -2.35, -1.60, -0.92];
+      const upOffs = [1.85, 1.68, 1.50, midWestLift.boardOffsetU + 0.08];
+      for (let wi = 0; wi < 4; wi++) {
+        const wp = new THREE.Vector3()
+          .copy(midWestBotPt)
+          .addScaledVector(midWestBotUp, upOffs[wi])
+          .addScaledVector(midWestBotRight, rightOffs[wi]);
         wp.y = sampleTerrainY(wp.x, wp.z);
         pts[pts.length - 4 + wi] = wp;
         leftWidths[leftWidths.length - 4 + wi] = 0.24;
@@ -937,6 +965,8 @@ export function buildSkiersSimulation(
       const slot0 =
         ls.id === 3 && !isSolo
           ? -TBAR_SLOT_OFFSET
+          : ls.id === 2 && !isSolo
+          ? TBAR_SLOT_OFFSET
           : Math.random() < 0.5
           ? -TBAR_SLOT_OFFSET
           : TBAR_SLOT_OFFSET;
@@ -2001,6 +2031,20 @@ export function buildSkiersSimulation(
                 row === 0
                   ? Math.atan2(-sUpDir.x * 0.62 - sRight.x * 0.78, -sUpDir.z * 0.62 - sRight.z * 0.78)
                   : Math.atan2(-sUpDir.x * 0.96 - sRight.x * 0.28, -sUpDir.z * 0.96 - sRight.z * 0.28);
+            } else if (ls.id === 2) {
+              // Mid West: 2-wide queue on the open -sRight slope uphill of the hut with generous spacing
+              const row = Math.floor(qi / 2);
+              const col = qi % 2;
+              const sRightOff = -(0.78 + row * 0.34);
+              const sUpOff = ls.boardOffsetU + 0.08 + row * 0.09 + (col === 0 ? 0.13 : -0.13);
+              sWaitPos
+                .copy(botPt)
+                .addScaledVector(sUpDir, sUpOff)
+                .addScaledVector(sRight, sRightOff);
+              targetYaw =
+                row === 0
+                  ? Math.atan2(sUpDir.x * 0.55 + sRight.x * 0.84, sUpDir.z * 0.55 + sRight.z * 0.84)
+                  : Math.atan2(sUpDir.x * 0.22 + sRight.x * 0.97, sUpDir.z * 0.22 + sRight.z * 0.97);
             } else {
               const isNorth = ls.id === 5;
               const approachSign = isNorth ? -1 : 1;

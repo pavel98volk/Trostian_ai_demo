@@ -242,9 +242,9 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
           float forestFloor = surf.g;
           float slopeAmt = surf.b;
 
-          // Pure crisp alpine snow with subtle cool shadow under forest, bright groomed pistes, & granite cliffs
-          vec3 snowClean = vec3(0.96, 0.98, 1.0);
-          vec3 snowForest = vec3(0.76, 0.83, 0.89);
+          // Neutral crisp alpine snow so shadow hue comes naturally from sky/bounce ambient rather than baked blue albedo
+          vec3 snowClean = vec3(0.985, 0.99, 1.0);
+          vec3 snowForest = vec3(0.84, 0.87, 0.91);
           vec3 rockTint = vec3(0.50, 0.54, 0.59);
 
           winterCol = mix(snowClean, snowForest, forestFloor * 0.52);

@@ -84,6 +84,7 @@ async function init() {
   sun.shadow.bias = -0.00008;
   sun.shadow.normalBias = 0.03;
   sun.shadow.radius = initTod.dynamicShadowRadius;
+  sun.shadow.intensity = initTod.dynamicShadowIntensity;
   scene.add(sun);
   scene.add(sun.target);
 
@@ -667,6 +668,7 @@ async function init() {
     sun.color.copy(tod.sunColor);
     sun.intensity = tod.sunIntensity;
     sun.shadow.radius = tod.dynamicShadowRadius;
+    sun.shadow.intensity = lowGraphics ? 0.0 : tod.dynamicShadowIntensity;
 
     hemi.color.copy(tod.hemiSkyColor);
     hemi.groundColor.copy(tod.hemiGroundColor);

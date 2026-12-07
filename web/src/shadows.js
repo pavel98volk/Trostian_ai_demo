@@ -167,22 +167,27 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
             }
             float compareZ = coord.z + uStaticTreeShadowBias;
             vec2 invSize = 1.0 / uStaticTreeShadowMapSize;
-            vec2 stepUv = invSize * 1.65;
+            // Exact-centered 9-tap Quadratic B-Spline PCF (0 extra samples, C1-continuous across texel edges)
+            vec2 texelPos = coord.xy * uStaticTreeShadowMapSize;
+            vec2 baseIdx = floor( texelPos );
+            vec2 f = texelPos - baseIdx;
+            vec2 baseUv = ( baseIdx + 0.5 ) * invSize;
             vec2 uvMin = invSize * 0.5;
             vec2 uvMax = 1.0 - uvMin;
 
-            // 9-tap 3x3 Gaussian-weighted PCF rounds harsh cone tips for a soft miniature-diorama look
+            vec3 wx = vec3( 0.5 * ( 1.0 - f.x ) * ( 1.0 - f.x ), 0.5 + f.x - f.x * f.x, 0.5 * f.x * f.x );
+            vec3 wy = vec3( 0.5 * ( 1.0 - f.y ) * ( 1.0 - f.y ), 0.5 + f.y - f.y * f.y, 0.5 * f.y * f.y );
+
             float s = 0.0;
-            s += sampleStaticTreeDepth( clamp( coord.xy + vec2( -stepUv.x, -stepUv.y ), uvMin, uvMax ), compareZ ) * 1.0;
-            s += sampleStaticTreeDepth( clamp( coord.xy + vec2(       0.0, -stepUv.y ), uvMin, uvMax ), compareZ ) * 2.0;
-            s += sampleStaticTreeDepth( clamp( coord.xy + vec2(  stepUv.x, -stepUv.y ), uvMin, uvMax ), compareZ ) * 1.0;
-            s += sampleStaticTreeDepth( clamp( coord.xy + vec2( -stepUv.x,       0.0 ), uvMin, uvMax ), compareZ ) * 2.0;
-            s += sampleStaticTreeDepth( clamp( coord.xy,                                 uvMin, uvMax ), compareZ ) * 4.0;
-            s += sampleStaticTreeDepth( clamp( coord.xy + vec2(  stepUv.x,       0.0 ), uvMin, uvMax ), compareZ ) * 2.0;
-            s += sampleStaticTreeDepth( clamp( coord.xy + vec2( -stepUv.x,  stepUv.y ), uvMin, uvMax ), compareZ ) * 1.0;
-            s += sampleStaticTreeDepth( clamp( coord.xy + vec2(       0.0,  stepUv.y ), uvMin, uvMax ), compareZ ) * 2.0;
-            s += sampleStaticTreeDepth( clamp( coord.xy + vec2(  stepUv.x,  stepUv.y ), uvMin, uvMax ), compareZ ) * 1.0;
-            s *= ( 1.0 / 16.0 );
+            s += sampleStaticTreeDepth( clamp( baseUv + vec2( -invSize.x, -invSize.y ), uvMin, uvMax ), compareZ ) * ( wx.x * wy.x );
+            s += sampleStaticTreeDepth( clamp( baseUv + vec2(        0.0, -invSize.y ), uvMin, uvMax ), compareZ ) * ( wx.y * wy.x );
+            s += sampleStaticTreeDepth( clamp( baseUv + vec2(  invSize.x, -invSize.y ), uvMin, uvMax ), compareZ ) * ( wx.z * wy.x );
+            s += sampleStaticTreeDepth( clamp( baseUv + vec2( -invSize.x,        0.0 ), uvMin, uvMax ), compareZ ) * ( wx.x * wy.y );
+            s += sampleStaticTreeDepth( clamp( baseUv,                                  uvMin, uvMax ), compareZ ) * ( wx.y * wy.y );
+            s += sampleStaticTreeDepth( clamp( baseUv + vec2(  invSize.x,        0.0 ), uvMin, uvMax ), compareZ ) * ( wx.z * wy.y );
+            s += sampleStaticTreeDepth( clamp( baseUv + vec2( -invSize.x,  invSize.y ), uvMin, uvMax ), compareZ ) * ( wx.x * wy.z );
+            s += sampleStaticTreeDepth( clamp( baseUv + vec2(        0.0,  invSize.y ), uvMin, uvMax ), compareZ ) * ( wx.y * wy.z );
+            s += sampleStaticTreeDepth( clamp( baseUv + vec2(  invSize.x,  invSize.y ), uvMin, uvMax ), compareZ ) * ( wx.z * wy.z );
 
             return mix( 1.0, s, uStaticTreeShadowStrength );
           }`
@@ -319,9 +324,17 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
     stats.lastBakeMs = Number((performance.now() - t0).toFixed(2));
   }
 
+  let stableHalfSize = -1;
+
   function updateDynamicShadow(camera, focusTarget) {
     const camDist = camera.position.distanceTo(focusTarget);
-    const halfSize = THREE.MathUtils.clamp(camDist * 0.90, 26.0, 215.0);
+    const rawHalfSize = THREE.MathUtils.clamp(camDist * 0.90, 26.0, 215.0);
+    if (stableHalfSize < 0) {
+      stableHalfSize = THREE.MathUtils.clamp(Math.round(rawHalfSize / 2.0) * 2.0, 26.0, 215.0);
+    } else if (Math.abs(rawHalfSize - stableHalfSize) > 1.5) {
+      stableHalfSize = THREE.MathUtils.clamp(Math.round(rawHalfSize / 2.0) * 2.0, 26.0, 215.0);
+    }
+    const halfSize = stableHalfSize;
     const texelSize = (2.0 * halfSize) / dynamicRes;
 
     // Smoothly center on focusTarget when zoomed in, or mountain center in Mount View

@@ -84,13 +84,26 @@ function addColoredBoxTransformed(list, w, h, d, colorObj, mat4) {
   list.push(g);
 }
 
-function addBoxTransformed(list, w, h, d, mat4) {
+function colorizeGeo(geo, colorObj) {
+  const n = geo.attributes.position.count;
+  const colors = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    colors[i * 3] = colorObj.r;
+    colors[i * 3 + 1] = colorObj.g;
+    colors[i * 3 + 2] = colorObj.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geo;
+}
+
+function addBoxTransformed(list, w, h, d, mat4, colorObj = null) {
   const g = new THREE.BoxGeometry(w, h, d);
   g.applyMatrix4(mat4);
+  if (colorObj) colorizeGeo(g, colorObj);
   list.push(g);
 }
 
-function addGablePrism(list, len, wid, rise, baseY, mat4) {
+function addGablePrism(list, len, wid, rise, baseY, mat4, colorObj = null) {
   const hl = len * 0.5;
   const hw = wid * 0.5;
   const topY = baseY + rise;
@@ -105,10 +118,11 @@ function addGablePrism(list, len, wid, rise, baseY, mat4) {
   g.setAttribute('position', new THREE.BufferAttribute(verts, 3));
   g.computeVertexNormals();
   g.applyMatrix4(mat4);
+  if (colorObj) colorizeGeo(g, colorObj);
   list.push(g);
 }
 
-function addCylinderBetween(list, a, b, rBot, rTop, segs = 5) {
+function addCylinderBetween(list, a, b, rBot, rTop, segs = 5, colorObj = null) {
   const dir = new THREE.Vector3().subVectors(b, a);
   const len = dir.length();
   if (len < 1e-4) return;
@@ -116,6 +130,7 @@ function addCylinderBetween(list, a, b, rBot, rTop, segs = 5) {
   const mid = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
   const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
   g.applyMatrix4(new THREE.Matrix4().compose(mid, quat, new THREE.Vector3(1, 1, 1)));
+  if (colorObj) colorizeGeo(g, colorObj);
   list.push(g);
 }
 
@@ -383,14 +398,25 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
   const vPos = new THREE.Vector3();
   const eul = new THREE.Euler();
 
-  // --- 1. Low-Poly Snow-Covered Wooden Huts (Summit + 12-та станція cabin) ---
-  for (const hut of landmarksData.huts || []) {
+  // --- 1. Low-Poly Snow-Covered Weathered Carpathian Wooden Huts (Summit + 12-та станція cabin) ---
+  const hutWoodPalette = ['#563d2b', '#4d3727', '#5f4430', '#483426'].map((hex) => new THREE.Color(hex));
+  const hutStoneCol = new THREE.Color('#3d3834');
+  const hutDoorCol = new THREE.Color('#2e2118');
+  const hutWoodCol = new THREE.Color();
+  const hutFasciaCol = new THREE.Color();
+
+  const huts = landmarksData.huts || [];
+  for (let hutIdx = 0; hutIdx < huts.length; hutIdx++) {
+    const hut = huts[hutIdx];
     const [hx, , hz] = hut.pos;
     const hy = sampleTerrainY(hx, hz);
     const L = hut.length_u;
     const W = hut.width_u;
     const H = hut.height_u;
     const yaw = hut.yaw || 0;
+
+    hutWoodCol.copy(hutWoodPalette[hutIdx % hutWoodPalette.length]);
+    hutFasciaCol.copy(hutWoodCol).multiplyScalar(0.86);
 
     // Local frame helper anchored on hut base at slope ground height hy
     const hutMat = new THREE.Matrix4().compose(
@@ -399,18 +425,18 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
       sOne
     );
 
-    const addLocalBox = (targetList, lx, ly, lz, bw, bh, bd, rx = 0, ry = 0, rz = 0) => {
+    const addLocalBox = (targetList, lx, ly, lz, bw, bh, bd, rx = 0, ry = 0, rz = 0, colorObj = null) => {
       eul.set(rx, ry, rz, 'YXZ');
       mTmp.compose(new THREE.Vector3(lx, ly, lz), new THREE.Quaternion().setFromEuler(eul), sOne);
       mTmp.premultiply(hutMat);
-      addBoxTransformed(targetList, bw, bh, bd, mTmp);
+      addBoxTransformed(targetList, bw, bh, bd, mTmp, colorObj);
     };
 
-    // Dark stone/log skirt sunk deep into mountain slope so steep terrain never shows a gap
-    addLocalBox(darkGeos, 0, -0.22, 0, L * 1.02, 0.56, W * 1.02);
+    // Weathered Carpathian stone foundation sunk deep into mountain slope so steep terrain never shows a gap
+    addLocalBox(woodGeos, 0, -0.22, 0, L * 1.02, 0.56, W * 1.02, 0, 0, 0, hutStoneCol);
 
-    // Timber walls + solid triangular gable ends
-    addLocalBox(woodGeos, 0, H * 0.5 + 0.03, 0, L * 0.96, H, W * 0.96);
+    // Weathered Carpathian timber walls + solid triangular gable ends
+    addLocalBox(woodGeos, 0, H * 0.5 + 0.03, 0, L * 0.96, H, W * 0.96, 0, 0, 0, hutWoodCol);
 
     // Pitched roof slopes & thick white snow blanket overhanging eaves
     const pitchRad = 0.50; // ~28.6 deg roof pitch
@@ -418,18 +444,18 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
     const halfRise = Math.sin(pitchRad) * slopeRun * 0.5;
     const slopeOffsetZ = Math.cos(pitchRad) * slopeRun * 0.5;
     const eaveY = H + 0.02 + halfRise;
-    addGablePrism(woodGeos, L * 0.96, W * 0.96, halfRise * 1.9, H + 0.02, hutMat);
+    addGablePrism(woodGeos, L * 0.96, W * 0.96, halfRise * 1.9, H + 0.02, hutMat, hutWoodCol);
 
     // Wooden roof fascia under snow (-pitchRad on -Z back slope, +pitchRad on +Z front slope -> A-frame ^ peak)
-    addLocalBox(woodGeos, 0, eaveY, -slopeOffsetZ, L * 1.12, 0.04, slopeRun, -pitchRad, 0, 0);
-    addLocalBox(woodGeos, 0, eaveY, slopeOffsetZ, L * 1.12, 0.04, slopeRun, pitchRad, 0, 0);
+    addLocalBox(woodGeos, 0, eaveY, -slopeOffsetZ, L * 1.12, 0.04, slopeRun, -pitchRad, 0, 0, hutFasciaCol);
+    addLocalBox(woodGeos, 0, eaveY, slopeOffsetZ, L * 1.12, 0.04, slopeRun, pitchRad, 0, 0, hutFasciaCol);
 
     // Snow-covered roof slabs & ridge crest
     addLocalBox(snowRoofGeos, 0, eaveY + 0.038, -slopeOffsetZ, L * 1.14, 0.055, slopeRun * 1.04, -pitchRad, 0, 0);
     addLocalBox(snowRoofGeos, 0, eaveY + 0.038, slopeOffsetZ, L * 1.14, 0.055, slopeRun * 1.04, pitchRad, 0, 0);
     addLocalBox(snowRoofGeos, 0, H + 0.05 + halfRise * 2.0, 0, L * 1.14, 0.055, 0.10);
 
-    // Cozy amber windows on front & back walls + door
+    // Cozy amber windows on front & back walls + aged timber door
     const winW = Math.min(0.18, L * 0.22);
     const winH = Math.min(0.16, H * 0.34);
     const winY = H * 0.55 + 0.03;
@@ -439,8 +465,9 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
       addLocalBox(windowGeos, wx, winY, W * 0.485, winW, winH, 0.02);
       addLocalBox(windowGeos, wx, winY, -W * 0.485, winW, winH, 0.02);
     }
-    // Timber door on end/side
-    addLocalBox(darkGeos, -L * 0.18, H * 0.34 + 0.03, W * 0.485, Math.min(0.16, L * 0.18), H * 0.58, 0.025);
+    // Darker aged timber door on front wall (centered between windows on 2-window huts)
+    const doorX = nWin === 2 ? 0 : -L * 0.18;
+    addLocalBox(woodGeos, doorX, H * 0.34 + 0.03, W * 0.485, Math.min(0.16, L * 0.18), H * 0.58, 0.025, 0, 0, 0, hutDoorCol);
 
     // Iron stovepipe chimney emerging through snow roof
     const chX = L * 0.22;
@@ -583,9 +610,10 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
     const midXZ = new THREE.Vector3((p0.x + p1.x) * 0.5, deckY, (p0.z + p1.z) * 0.5);
     const brQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), brYaw);
 
-    // One long flat wooden deck board spanning the gully
+    // One long flat weathered wooden deck board spanning the gully
+    const bridgeWoodCol = new THREE.Color('#5c4330');
     mTmp.compose(new THREE.Vector3(midXZ.x, deckY, midXZ.z), brQ, sOne);
-    addBoxTransformed(woodGeos, brWidth, 0.055, hSpan, mTmp);
+    addBoxTransformed(woodGeos, brWidth, 0.055, hSpan, mTmp, bridgeWoodCol);
 
     // Thick continuous flat snow layer covering the wooden board on top (wooden edges stay visible)
     mTmp.compose(new THREE.Vector3(midXZ.x, deckY + 0.042, midXZ.z), brQ, sOne);
@@ -610,7 +638,8 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
           bridgePointAt(t, lat, railH),
           0.013,
           0.013,
-          4
+          4,
+          bridgeWoodCol
         );
       }
       addCylinderBetween(
@@ -619,7 +648,8 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
         bridgePointAt(0.94, lat, railH),
         0.012,
         0.012,
-        4
+        4,
+        bridgeWoodCol
       );
     }
   }
@@ -699,11 +729,12 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
   // Build merged static meshes
   if (woodGeos.length > 0) {
     const woodMat = new THREE.MeshStandardMaterial({
-      color: 0x704b30,
-      roughness: 0.82,
-      metalness: 0.04,
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.86,
+      metalness: 0.02,
     });
-    const woodMesh = new THREE.Mesh(mergeGeometriesList(woodGeos), woodMat);
+    const woodMesh = new THREE.Mesh(mergeColoredGeometriesList(woodGeos), woodMat);
     woodMesh.castShadow = true;
     woodMesh.receiveShadow = true;
     group.add(woodMesh);
