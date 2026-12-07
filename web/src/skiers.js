@@ -2168,7 +2168,7 @@ export function buildSkiersSimulation(
   const perTbarCars = activeTbarIds.map((lid) => {
     const ls = getLiftById.get(lid);
     if (!ls || !ls.active) return [];
-    const up = ls.carriers.filter((c) => c.side === 'up' && c.baseU >= ls.boardU + 0.015 && c.baseU < ls.disembarkU - 0.015);
+    const up = ls.carriers.filter((c) => !c.isBroken && c.side === 'up' && c.baseU >= ls.boardU + 0.015 && c.baseU < ls.disembarkU - 0.015);
     const step = Math.max(2, Math.floor(up.length / (isMobile ? 7 : 14)));
     return up.filter((_, idx) => idx % step === 0).map((car) => ({ lid, car }));
   });
@@ -2195,7 +2195,7 @@ export function buildSkiersSimulation(
 
   const l4Lift = liftSimData[4];
   const l4UpCarriers = l4Lift
-    ? l4Lift.carriers.filter((c) => c.side === 'up' && c.baseU >= l4Lift.boardU + 0.015)
+    ? l4Lift.carriers.filter((c) => !c.isBroken && c.side === 'up' && c.baseU >= l4Lift.boardU + 0.015)
     : [];
   const l4SeedCarrier = l4UpCarriers.length > 0 ? l4UpCarriers[Math.floor(l4UpCarriers.length * 0.5)] : null;
 
@@ -4155,7 +4155,7 @@ export function buildSkiersSimulation(
       if (q.length === 0 && mq.length === 0) continue;
 
       for (const car of ls.carriers) {
-        if (car.side !== 'up' || car.riders.length > 0 || car.guideRider) continue;
+        if (car.isBroken || car.side !== 'up' || car.riders.length > 0 || car.guideRider) continue;
         const u = getCarrierPoseInto(ls, car, sCarPos, sCarDir);
         const boardWin = Math.min(
           0.08,

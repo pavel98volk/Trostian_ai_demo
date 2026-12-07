@@ -802,7 +802,8 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     for (const p of downCable.samples) bounds.expandByPoint(p);
     bounds.expandByScalar(isChair ? 4.0 : 1.8);
 
-    const spacing = isChair ? 2.55 : isRopeTow ? 1.15 : 1.65 * 1.5;
+    // Overall bugel count 1.5x less (spacing * 1.5 compared to previous 1.65 * 1.5)
+    const spacing = isChair ? 2.55 : isRopeTow ? 1.15 : 1.65 * 1.5 * 1.5;
     const nCarriers = Math.max(4, Math.floor(upCable.totalLen / spacing));
 
     const isClosedLoop = !isChair;
@@ -1215,6 +1216,25 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     }
   }
 
+  // Randomly mark ~3% of active non-ghost бугелі as broken (either missing orange stem + perpendicular stick, or missing perpendicular stick)
+  {
+    const bugelPool = [];
+    for (const ls of liftSimData) {
+      if (ls.isChair || ls.isBabyLift || ls.isGhost || ls.isInactive) continue;
+      for (const car of ls.carriers) bugelPool.push(car);
+    }
+    if (bugelPool.length > 0) {
+      const nBroken = Math.max(1, Math.round(bugelPool.length * 0.03));
+      for (let i = 0; i < nBroken; i++) {
+        const j = i + Math.floor(Math.random() * (bugelPool.length - i));
+        const picked = bugelPool[j];
+        bugelPool[j] = bugelPool[i];
+        picked.isBroken = true;
+        picked.brokenType = Math.random() < 0.5 ? 'no_stem_stick' : 'no_stick';
+      }
+    }
+  }
+
   function sampleCableDistInto(cable, sDist, outPos, outDir) {
     const sTarget = Math.max(0, Math.min(cable.totalLen, sDist));
     const cl = cable.cumLens;
@@ -1551,6 +1571,10 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
       yaw = lerpAngleLocal(a.startYaw, cableYaw, ease);
       stemMax = 0.28 + (0.18 - 0.28) * ease;
       stemFrac = 0.60;
+    } else if (car.isBroken && car.brokenType === 'no_stem_stick') {
+      // Broken bugel: dangling cable only (no orange stem, no perpendicular stick)
+      sBar.set(sPosOut.x, sPosOut.y - 0.24, sPosOut.z);
+      yaw = cableYaw;
     } else {
       // Empty T-bar: spring-reel retracted neatly beneath cable
       sBar.set(sPosOut.x, sPosOut.y - 0.32, sPosOut.z);
@@ -1560,7 +1584,8 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     sDiff.subVectors(sPosOut, sBar);
     const totalLen = Math.max(0.05, sDiff.length());
     sDiff.multiplyScalar(1.0 / totalLen);
-    const stemLen = Math.min(stemMax, totalLen * stemFrac);
+    const noStem = car.isBroken && car.brokenType === 'no_stem_stick';
+    const stemLen = noStem ? 0 : Math.min(stemMax, totalLen * stemFrac);
     const ropeLen = Math.max(0.02, totalLen - stemLen);
     sQuat.setFromUnitVectors(yAxis, sDiff);
 
@@ -1568,19 +1593,27 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     const stemInst = ls.isGhost ? ghostTbarStemInst : tbarStemInst;
     const stickInst = ls.isGhost ? ghostTbarStickInst : tbarStickInst;
 
-    sScale.set(1, stemLen, 1);
-    sMat.compose(sBar, sQuat, sScale);
-    stemInst.setMatrixAt(car.instIdx, sMat);
+    if (noStem) {
+      stemInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+    } else {
+      sScale.set(1, stemLen, 1);
+      sMat.compose(sBar, sQuat, sScale);
+      stemInst.setMatrixAt(car.instIdx, sMat);
+    }
 
     sStemTop.copy(sBar).addScaledVector(sDiff, stemLen);
     sScale.set(1, ropeLen, 1);
     sMat.compose(sStemTop, sQuat, sScale);
     cordInst.setMatrixAt(car.instIdx, sMat);
 
-    sQuat.setFromAxisAngle(yAxis, yaw);
-    sScale.set(1, 1, 1);
-    sMat.compose(sBar, sQuat, sScale);
-    stickInst.setMatrixAt(car.instIdx, sMat);
+    if (car.isBroken) {
+      stickInst.setMatrixAt(car.instIdx, HIDDEN_MATRIX);
+    } else {
+      sQuat.setFromAxisAngle(yAxis, yaw);
+      sScale.set(1, 1, 1);
+      sMat.compose(sBar, sQuat, sScale);
+      stickInst.setMatrixAt(car.instIdx, sMat);
+    }
     return ls.isGhost ? 'ghostTbar' : 'tbar';
   }
 

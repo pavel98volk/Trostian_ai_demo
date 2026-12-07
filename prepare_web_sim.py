@@ -28,6 +28,7 @@ from rasterio.fill import fillnodata
 from rasterio.warp import Resampling, reproject
 from rasterio.windows import from_bounds
 from scipy.ndimage import binary_fill_holes, distance_transform_edt, gaussian_filter, gaussian_filter1d, map_coordinates, minimum_filter1d
+from shapely.affinity import translate as shp_translate
 from shapely.geometry import LineString, MultiPoint, Point, box
 from shapely.ops import split
 from pyproj import Transformer
@@ -1195,7 +1196,11 @@ def main() -> None:
         sub = buildings[buildings["osm_id"] == oid]
         if sub.empty:
             continue
-        bx, by, len_m, wid_m, yaw = footprint_params(sub.iloc[0].geometry)
+        geom = sub.iloc[0].geometry
+        if oid == 190913376:
+            # Move hut near North бугель exit out of the lift exit path without clipping nearby spruces
+            geom = shp_translate(geom, xoff=-6.5, yoff=6.5)
+        bx, by, len_m, wid_m, yaw = footprint_params(geom)
         bz = float(bilinear_sample(dem_3, tf_3, np.array([bx]), np.array([by]))[0])
         huts_list.append({
             "osm_id": oid,
@@ -1207,7 +1212,7 @@ def main() -> None:
             "height_u": h_u,
             "yaw": round(yaw, 4),
         })
-        extra_excl_geoms.append(sub.iloc[0].geometry.buffer(4.0))
+        extra_excl_geoms.append(geom.buffer(4.0))
 
     # 3 satellite/OSM POI-verified wooden summit huts (fast_food 7071646586, rescue 7077879247 area, ridge kalyba)
     ff_x, ff_y = find_overpass_node(7071646586, 48.856667, 23.390319)
