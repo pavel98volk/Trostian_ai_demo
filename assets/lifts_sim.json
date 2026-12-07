@@ -271,119 +271,119 @@
     "type": "t-bar",
     "length_m": 1092.7,
     "bot_m": [
-      676416.0448039905,
-      5414502.457202324
+      676415.4558039905,
+      5414504.989202323
     ],
     "top_m": [
-      675351.9160375261,
-      5414254.801128765
+      675351.7348039905,
+      5414255.580202323
     ],
     "bot_3": [
-      29.1045,
-      20.9244,
-      35.5043
+      29.0456,
+      20.9566,
+      35.2511
     ],
     "top_3": [
-      -77.3084,
-      60.0832,
-      60.2699
+      -77.3265,
+      60.0685,
+      60.192
     ],
     "pylons": [
       {
         "pos": [
-          29.1045,
-          20.9244,
-          35.5043
+          29.0456,
+          20.9566,
+          35.2511
         ],
         "is_station": true,
         "is_mid_station": false
       },
       {
         "pos": [
-          18.4497,
-          23.4542,
-          37.9286
+          18.3948,
+          23.4732,
+          37.6929
         ],
         "is_station": false,
         "is_mid_station": false
       },
       {
         "pos": [
-          7.7742,
-          26.4148,
-          40.2588
+          7.7234,
+          26.4546,
+          40.0406
         ],
         "is_station": false,
         "is_mid_station": false
       },
       {
         "pos": [
-          -2.9128,
-          30.4151,
-          42.5365
+          -2.9595,
+          30.5162,
+          42.3359
         ],
         "is_station": false,
         "is_mid_station": false
       },
       {
         "pos": [
-          -13.5999,
-          36.1814,
-          44.8142
+          -13.6425,
+          36.2823,
+          44.6311
         ],
         "is_station": false,
         "is_mid_station": false
       },
       {
         "pos": [
-          -24.238,
-          40.6992,
-          47.31
+          -24.2765,
+          40.7318,
+          47.1444
         ],
         "is_station": false,
         "is_mid_station": false
       },
       {
         "pos": [
-          -34.8812,
-          45.714,
-          49.7841
+          -34.9157,
+          45.7387,
+          49.6361
         ],
         "is_station": false,
         "is_mid_station": false
       },
       {
         "pos": [
-          -45.545,
-          51.0703,
-          52.1684
+          -45.5754,
+          51.0815,
+          52.0379
         ],
         "is_station": false,
         "is_mid_station": false
       },
       {
         "pos": [
-          -56.1427,
-          54.8192,
-          54.8277
+          -56.169,
+          54.8113,
+          54.7147
         ],
         "is_station": false,
         "is_mid_station": false
       },
       {
         "pos": [
-          -66.7255,
-          58.0971,
-          57.5489
+          -66.7477,
+          58.0962,
+          57.4535
         ],
         "is_station": false,
         "is_mid_station": false
       },
       {
         "pos": [
-          -77.3084,
-          60.0832,
-          60.2699
+          -77.3265,
+          60.0685,
+          60.192
         ],
         "is_station": true,
         "is_mid_station": false
@@ -957,6 +957,153 @@
         ],
         "is_station": true,
         "is_mid_station": false
+      }
+    ]
+  },
+  {
+    "id": 8,
+    "name": "Бугель \"Центр-2\" (не працює)",
+    "type": "t-bar",
+    "style": "tilted_green",
+    "length_m": 1096.2,
+    "bot_m": [
+      676412.3298039904,
+      5414494.013202324
+    ],
+    "top_m": [
+      675345.2345997537,
+      5414243.568498482
+    ],
+    "bot_3": [
+      28.733,
+      20.8683,
+      36.3487
+    ],
+    "top_3": [
+      -77.9765,
+      59.9421,
+      61.3932
+    ],
+    "pylons": [
+      {
+        "pos": [
+          28.733,
+          20.8683,
+          36.3487
+        ],
+        "is_station": true,
+        "is_mid_station": false,
+        "is_entry": false
+      },
+      {
+        "pos": [
+          25.7601,
+          21.3445,
+          37.0303
+        ],
+        "is_station": false,
+        "is_mid_station": false,
+        "is_entry": true
+      },
+      {
+        "pos": [
+          14.4366,
+          24.6051,
+          39.5876
+        ],
+        "is_station": false,
+        "is_mid_station": false,
+        "is_entry": false
+      },
+      {
+        "pos": [
+          3.3908,
+          27.9602,
+          41.9943
+        ],
+        "is_station": false,
+        "is_mid_station": false,
+        "is_entry": false
+      },
+      {
+        "pos": [
+          -7.657,
+          32.7161,
+          44.368
+        ],
+        "is_station": false,
+        "is_mid_station": false,
+        "is_entry": false
+      },
+      {
+        "pos": [
+          -18.5634,
+          38.8421,
+          46.8217
+        ],
+        "is_station": false,
+        "is_mid_station": false,
+        "is_entry": false
+      },
+      {
+        "pos": [
+          -29.4677,
+          43.1375,
+          49.3872
+        ],
+        "is_station": false,
+        "is_mid_station": false,
+        "is_entry": false
+      },
+      {
+        "pos": [
+          -40.3919,
+          48.6471,
+          51.895
+        ],
+        "is_station": false,
+        "is_mid_station": false,
+        "is_entry": false
+      },
+      {
+        "pos": [
+          -51.256,
+          53.322,
+          54.5047
+        ],
+        "is_station": false,
+        "is_mid_station": false,
+        "is_entry": false
+      },
+      {
+        "pos": [
+          -62.0998,
+          57.0706,
+          57.2831
+        ],
+        "is_station": false,
+        "is_mid_station": false,
+        "is_entry": false
+      },
+      {
+        "pos": [
+          -71.4903,
+          59.706,
+          59.7142
+        ],
+        "is_station": false,
+        "is_mid_station": false,
+        "is_entry": false
+      },
+      {
+        "pos": [
+          -77.9765,
+          59.9421,
+          61.3932
+        ],
+        "is_station": true,
+        "is_mid_station": false,
+        "is_entry": false
       }
     ]
   }
