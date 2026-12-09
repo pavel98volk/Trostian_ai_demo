@@ -23,8 +23,8 @@ const ALT_UP = new THREE.Vector3(0, 0, 1);
  * 2. Texel-snapped, zoom-adaptive dynamic shadow map for skiers, lifts, dog, and buildings.
  */
 export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
-  const staticRes = isMobile ? 2048 : 4096;
-  const dynamicRes = isMobile ? 2048 : 4096;
+  const staticRes = isMobile ? 1536 : 2048;
+  const dynamicRes = isMobile ? 512 : 1024;
 
   const currentSunDir = sunDir.clone().normalize();
   const shadowSunDir = new THREE.Vector3();
@@ -86,10 +86,10 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
     staticNear: 0,
     staticFar: 0,
     staticSpan: 0,
-    dynamicHalfSize: 215,
+    dynamicHalfSize: 185,
     dynamicTexelU: 0,
     dynamicNear: 20,
-    dynamicFar: 600,
+    dynamicFar: 520,
     sunDir: currentSunDir.toArray(),
   };
 
@@ -167,27 +167,19 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
             }
             float compareZ = coord.z + uStaticTreeShadowBias;
             vec2 invSize = 1.0 / uStaticTreeShadowMapSize;
-            // Exact-centered 9-tap Quadratic B-Spline PCF (0 extra samples, C1-continuous across texel edges)
-            vec2 texelPos = coord.xy * uStaticTreeShadowMapSize;
+            // Smooth 4-tap bilinear depth-compare PCF (eliminates texel stripes while keeping 2.25x fewer fetches)
+            vec2 texelPos = coord.xy * uStaticTreeShadowMapSize - 0.5;
             vec2 baseIdx = floor( texelPos );
             vec2 f = texelPos - baseIdx;
             vec2 baseUv = ( baseIdx + 0.5 ) * invSize;
             vec2 uvMin = invSize * 0.5;
             vec2 uvMax = 1.0 - uvMin;
 
-            vec3 wx = vec3( 0.5 * ( 1.0 - f.x ) * ( 1.0 - f.x ), 0.5 + f.x - f.x * f.x, 0.5 * f.x * f.x );
-            vec3 wy = vec3( 0.5 * ( 1.0 - f.y ) * ( 1.0 - f.y ), 0.5 + f.y - f.y * f.y, 0.5 * f.y * f.y );
-
-            float s = 0.0;
-            s += sampleStaticTreeDepth( clamp( baseUv + vec2( -invSize.x, -invSize.y ), uvMin, uvMax ), compareZ ) * ( wx.x * wy.x );
-            s += sampleStaticTreeDepth( clamp( baseUv + vec2(        0.0, -invSize.y ), uvMin, uvMax ), compareZ ) * ( wx.y * wy.x );
-            s += sampleStaticTreeDepth( clamp( baseUv + vec2(  invSize.x, -invSize.y ), uvMin, uvMax ), compareZ ) * ( wx.z * wy.x );
-            s += sampleStaticTreeDepth( clamp( baseUv + vec2( -invSize.x,        0.0 ), uvMin, uvMax ), compareZ ) * ( wx.x * wy.y );
-            s += sampleStaticTreeDepth( clamp( baseUv,                                  uvMin, uvMax ), compareZ ) * ( wx.y * wy.y );
-            s += sampleStaticTreeDepth( clamp( baseUv + vec2(  invSize.x,        0.0 ), uvMin, uvMax ), compareZ ) * ( wx.z * wy.y );
-            s += sampleStaticTreeDepth( clamp( baseUv + vec2( -invSize.x,  invSize.y ), uvMin, uvMax ), compareZ ) * ( wx.x * wy.z );
-            s += sampleStaticTreeDepth( clamp( baseUv + vec2(        0.0,  invSize.y ), uvMin, uvMax ), compareZ ) * ( wx.y * wy.z );
-            s += sampleStaticTreeDepth( clamp( baseUv + vec2(  invSize.x,  invSize.y ), uvMin, uvMax ), compareZ ) * ( wx.z * wy.z );
+            float s00 = sampleStaticTreeDepth( clamp( baseUv,                          uvMin, uvMax ), compareZ );
+            float s10 = sampleStaticTreeDepth( clamp( baseUv + vec2( invSize.x, 0.0 ), uvMin, uvMax ), compareZ );
+            float s01 = sampleStaticTreeDepth( clamp( baseUv + vec2( 0.0, invSize.y ), uvMin, uvMax ), compareZ );
+            float s11 = sampleStaticTreeDepth( clamp( baseUv + invSize,                uvMin, uvMax ), compareZ );
+            float s = mix( mix( s00, s10, f.x ), mix( s01, s11, f.x ), f.y );
 
             return mix( 1.0, s, uStaticTreeShadowStrength );
           }`
@@ -292,9 +284,13 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
     }
 
     const savedChunkVis = new Array(forestCtrl.chunks.length);
+    const savedChunkGeo = new Array(forestCtrl.chunks.length);
     for (let i = 0; i < forestCtrl.chunks.length; i++) {
-      savedChunkVis[i] = forestCtrl.chunks[i].mesh.visible;
-      forestCtrl.chunks[i].mesh.visible = true;
+      const ch = forestCtrl.chunks[i];
+      savedChunkVis[i] = ch.mesh.visible;
+      savedChunkGeo[i] = ch.mesh.geometry;
+      ch.mesh.visible = true;
+      if (forestCtrl.treeGeoLow) ch.mesh.geometry = forestCtrl.treeGeoLow;
     }
 
     try {
@@ -312,7 +308,9 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
         scene.children[i].visible = savedChildVis[i];
       }
       for (let i = 0; i < forestCtrl.chunks.length; i++) {
-        forestCtrl.chunks[i].mesh.visible = savedChunkVis[i];
+        const ch = forestCtrl.chunks[i];
+        ch.mesh.visible = savedChunkVis[i];
+        ch.mesh.geometry = savedChunkGeo[i];
       }
       renderer.setRenderTarget(prevTarget);
       renderer.setClearColor(sSavedClearCol, prevClearAlpha);
@@ -328,17 +326,17 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
 
   function updateDynamicShadow(camera, focusTarget) {
     const camDist = camera.position.distanceTo(focusTarget);
-    const rawHalfSize = THREE.MathUtils.clamp(camDist * 0.90, 26.0, 215.0);
+    const rawHalfSize = THREE.MathUtils.clamp(camDist * 0.72, 22.0, 185.0);
     if (stableHalfSize < 0) {
-      stableHalfSize = THREE.MathUtils.clamp(Math.round(rawHalfSize / 2.0) * 2.0, 26.0, 215.0);
+      stableHalfSize = THREE.MathUtils.clamp(Math.round(rawHalfSize / 2.0) * 2.0, 22.0, 185.0);
     } else if (Math.abs(rawHalfSize - stableHalfSize) > 1.5) {
-      stableHalfSize = THREE.MathUtils.clamp(Math.round(rawHalfSize / 2.0) * 2.0, 26.0, 215.0);
+      stableHalfSize = THREE.MathUtils.clamp(Math.round(rawHalfSize / 2.0) * 2.0, 22.0, 185.0);
     }
     const halfSize = stableHalfSize;
     const texelSize = (2.0 * halfSize) / dynamicRes;
 
     // Smoothly center on focusTarget when zoomed in, or mountain center in Mount View
-    const wideT = THREE.MathUtils.smoothstep(halfSize, 130.0, 195.0);
+    const wideT = THREE.MathUtils.smoothstep(halfSize, 115.0, 170.0);
     sAnchor.lerpVectors(focusTarget, sMtCenter, wideT);
 
     // Texel-snap light target in light-space axes to prevent shadow shimmering while orbiting/following
@@ -356,7 +354,7 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
     sun.position.copy(sAnchor).addScaledVector(shadowSunDir, 300.0);
     sun.target.updateMatrixWorld();
 
-    const halfDepth = Math.min(260.0, halfSize * 1.15 + 95.0);
+    const halfDepth = Math.min(210.0, halfSize * 1.1 + 75.0);
     const sCam = sun.shadow.camera;
     sCam.left = -halfSize;
     sCam.right = halfSize;
@@ -366,8 +364,9 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
     sCam.far = 300.0 + halfDepth;
     sCam.updateProjectionMatrix();
 
-    sun.shadow.bias = -0.00008;
-    sun.shadow.normalBias = Math.max(0.012, texelSize * 0.45);
+    // Small bias + VSM soft penumbra keep dynamic shadows anchored flush to skiers without detachment
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.008;
 
     stats.dynamicHalfSize = Number(halfSize.toFixed(2));
     stats.dynamicTexelU = Number(texelSize.toFixed(4));

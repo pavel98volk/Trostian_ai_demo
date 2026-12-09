@@ -20,6 +20,12 @@ from rasterio.features import rasterize
 from scipy.ndimage import distance_transform_edt
 from shapely.geometry import LineString, Point
 
+from springs_pipeline import (
+    build_stream_exclusion_geoms,
+    eval_streams_carve_pts,
+    streams_json_to_segs,
+)
+
 
 UNIT_PER_M = 0.1
 ROOT = Path(__file__).resolve().parent
@@ -120,8 +126,11 @@ def sample_terrain_with_valley(
     zs_u: np.ndarray,
     terr_y: np.ndarray,
     sim_meta: dict[str, Any],
+    xc: float | None = None,
+    yc: float | None = None,
+    stream_segs: dict[str, Any] | None = None,
 ) -> np.ndarray:
-    """Sample planar-triangle terrain Y, overriding active valley LOD cells with 1.0 m valley_hi_u16.bin."""
+    """Sample planar-triangle terrain Y + unified procedural stream carve for tree grounding."""
     t_info = sim_meta["terrain"]
     t_rows = int(t_info["rows"])
     t_cols = int(t_info["cols"])
@@ -129,49 +138,11 @@ def sample_terrain_with_valley(
     height_u = float(t_info["height_u"])
     out = sample_terrain_y_planar(xs_u, zs_u, terr_y, t_rows, t_cols, width_u, height_u)
 
-    vm = sim_meta.get("valley")
-    valley_bin = ASSETS_DIR / "valley_hi_u16.bin"
-    if not vm or not valley_bin.exists():
-        return out
-
-    r0, r1 = int(vm["r0"]), int(vm["r1"])
-    c0, c1 = int(vm["c0"]), int(vm["c1"])
-    sub = int(vm["sub"])
-    v_rows, v_cols = int(vm["rows"]), int(vm["cols"])
-    nr, nc = r1 - r0, c1 - c0
-    cell_mask = np.frombuffer(base64.b64decode(vm["cell_mask_b64"]), dtype=np.uint8).reshape(nr, nc) > 0
-    v_u16 = np.fromfile(valley_bin, dtype=np.uint16).reshape(v_rows, v_cols)
-    vz_min, vz_max = float(vm["z_min_y"]), float(vm["z_max_y"])
-    valley_y = (vz_min + (v_u16.astype(np.float32) / 65535.0) * (vz_max - vz_min)).astype(np.float32)
-
-    u_c = np.clip(xs_u / width_u + 0.5, 0.0, 1.0) * (t_cols - 1)
-    v_c = np.clip(zs_u / height_u + 0.5, 0.0, 1.0) * (t_rows - 1)
-    mc0 = np.minimum(t_cols - 2, np.floor(u_c).astype(np.int64))
-    mr0 = np.minimum(t_rows - 2, np.floor(v_c).astype(np.int64))
-
-    in_box = (mr0 >= r0) & (mr0 < r1) & (mc0 >= c0) & (mc0 < c1)
-    in_active = np.zeros(len(xs_u), dtype=bool)
-    in_active[in_box] = cell_mask[mr0[in_box] - r0, mc0[in_box] - c0]
-    if not in_active.any():
-        return out
-
-    fu = (u_c[in_active] - c0) * sub
-    fv = (v_c[in_active] - r0) * sub
-    fc0 = np.minimum(v_cols - 2, np.maximum(0, np.floor(fu).astype(np.int64)))
-    fr0 = np.minimum(v_rows - 2, np.maximum(0, np.floor(fv).astype(np.int64)))
-    dc = fu - fc0
-    dr = fv - fr0
-
-    ya = valley_y[fr0, fc0]
-    yb = valley_y[fr0 + 1, fc0]
-    yc = valley_y[fr0 + 1, fc0 + 1]
-    yd = valley_y[fr0, fc0 + 1]
-    upper = (dc + dr) <= 1.0
-    out[in_active] = np.where(
-        upper,
-        ya + dc * (yd - ya) + dr * (yb - ya),
-        yc + (1.0 - dc) * (yb - yc) + (1.0 - dr) * (yd - yc),
-    ).astype(np.float32)
+    if stream_segs is not None and xc is not None and yc is not None:
+        xs_m = xc + xs_u.astype(np.float64) / UNIT_PER_M
+        ys_m = yc - zs_u.astype(np.float64) / UNIT_PER_M
+        dz_m = eval_streams_carve_pts(xs_m, ys_m, stream_segs, include_micro=False)
+        out = (out + dz_m * UNIT_PER_M).astype(np.float32)
     return out
 
 
@@ -260,7 +231,7 @@ def main() -> None:
     br_m = br_3.astype(np.float64) / UNIT_PER_M
 
     pistes = gpd.read_file(ROOT / "data" / "raw" / "osm" / "pistes.geojson")
-    pistes_t = pistes[pistes["is_trostian"] == True].copy()
+    pistes_t = pistes[(pistes["is_trostian"] == True) & (pistes["osm_id"] != 757457627) & (pistes["difficulty"] != "freeride")].copy()
     roads = gpd.read_file(ROOT / "data" / "raw" / "osm" / "roads.geojson")
     ski_tracks = roads[roads["osm_id"].isin([187785546, 190913108])].copy()
     lifts_gdf = gpd.read_file(ROOT / "data" / "raw" / "osm" / "lifts_trostian.geojson")
@@ -268,6 +239,9 @@ def main() -> None:
 
     landmarks = json.loads((ASSETS_DIR / "landmarks.json").read_text(encoding="utf-8"))
     ski_graph = json.loads((ASSETS_DIR / "ski_graph.json").read_text(encoding="utf-8"))
+    streams_path = ASSETS_DIR / "streams.json"
+    streams_data = json.loads(streams_path.read_text(encoding="utf-8")) if streams_path.exists() else None
+    stream_segs = streams_json_to_segs(streams_data, xc, yc) if streams_data else None
 
     # Landmarks, streams, bridges, Slavsko road, and special piste connectors
     lm_geoms: list[Any] = []
@@ -281,11 +255,8 @@ def main() -> None:
         tp = landmarks["radio_tower"]["pos"]
         lm_geoms.append(Point(xc + float(tp[0]) / UNIT_PER_M, yc - float(tp[2]) / UNIT_PER_M).buffer(6.5))
 
-    stream_pts = landmarks.get("stream", {}).get("points", [])
-    if len(stream_pts) >= 2:
-        lm_geoms.append(
-            LineString([(xc + float(p[0]) / UNIT_PER_M, yc - float(p[2]) / UNIT_PER_M) for p in stream_pts]).buffer(5.5)
-        )
+    if streams_data:
+        lm_geoms.extend(build_stream_exclusion_geoms(streams_data, xc, yc))
 
     bridge = landmarks.get("bridge")
     if bridge and "p0" in bridge and "p1" in bridge:
@@ -404,10 +375,10 @@ def main() -> None:
     height_u = float(t_info["height_u"])
     terr_u16 = np.fromfile(ASSETS_DIR / "terrain_hi_u16.bin", dtype=np.uint16).reshape(t_rows, t_cols)
     terr_y = (z_min_u + (terr_u16.astype(np.float32) / 65535.0) * (z_max_u - z_min_u)).astype(np.float32)
-    t_y = sample_terrain_with_valley(t_x, t_z, terr_y, sim_meta)
+    t_y = sample_terrain_with_valley(t_x, t_z, terr_y, sim_meta, xc, yc, stream_segs)
 
     if args.refresh_base:
-        by_3 = sample_terrain_with_valley(bx_3, bz_3, terr_y, sim_meta)
+        by_3 = sample_terrain_with_valley(bx_3, bz_3, terr_y, sim_meta, xc, yc, stream_segs)
         base_u16, base_ranges = quantize_to_u16([bx_3, by_3, bz_3, bh_3, br_3, bseed])
         (OUT_DIR / "base_trees_u16.bin").write_bytes(base_u16.tobytes())
 

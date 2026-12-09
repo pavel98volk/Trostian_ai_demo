@@ -63,6 +63,7 @@ ESRI_TILE_URL = (
 )
 WEBMERCATOR_HALF_CIRCUMFERENCE = 20037508.342789244
 EARTH_SEARCH_URL = "https://earth-search.aws.element84.com/v1"
+EXCLUDED_PISTE_IDS = {757457627}
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -553,8 +554,11 @@ def sculpt_traverses(dem: np.ndarray, tf: rasterio.Affine, pistes: gpd.GeoDataFr
     cand_lines: list[tuple[LineString, bool]] = []
     for _, r in pistes.iterrows():
         if r.geometry.geom_type == "LineString":
+            oid = int(r["osm_id"])
+            if oid in EXCLUDED_PISTE_IDS or str(r.get("difficulty", "") or "") == "freeride":
+                continue
             name = str(r.get("name", "") or "")
-            force = ("Чайник" in name) or (int(r["osm_id"]) in {667441494, 761361948, 761914589, 784964295})
+            force = ("Чайник" in name) or (oid in {667441494, 761914589})
             cand_lines.append((r.geometry, force))
     for _, r in roads.iterrows():
         if r.geometry.geom_type == "LineString" and int(r["osm_id"]) in {187785546, 190913108}:
@@ -645,6 +649,8 @@ def main() -> None:
     try:
         # 1. OSM & ROI
         osm = step1_osm_roi(cfg, args.config, args.refresh_osm)
+        osm["pistes"] = osm["pistes"][~osm["pistes"]["osm_id"].isin(EXCLUDED_PISTE_IDS)].copy()
+        pistes_cleared = osm["pistes"][osm["pistes"]["difficulty"] != "freeride"].copy()
 
         # 2. GEM-15 stream crop
         gem = fetch_gem15_buffered(cfg)
@@ -684,7 +690,7 @@ def main() -> None:
 
         m_blds_b = rasterize_geoms(osm["buildings"], 5.0, (h3_b, w3_b), tf_3_buf)
         m_lifts_b = rasterize_geoms(osm["lifts"], 6.0, (h3_b, w3_b), tf_3_buf)
-        m_pistes_b = rasterize_geoms(osm["pistes"], 6.0, (h3_b, w3_b), tf_3_buf)
+        m_pistes_b = rasterize_geoms(pistes_cleared, 6.0, (h3_b, w3_b), tf_3_buf)
         m_roads_b = rasterize_geoms(osm["roads"], 3.0, (h3_b, w3_b), tf_3_buf)
         m_water_b = rasterize_geoms(osm["waterways"], 3.0, (h3_b, w3_b), tf_3_buf)
         m_flat_b = (m_blds_b | m_roads_b).astype(np.float32)
@@ -724,8 +730,9 @@ def main() -> None:
         dz_sfs = np.clip(dz_sfs - gaussian_filter(dz_sfs, sigma=6.0), -2.0, 2.0) * snow_mask
         t3_b = project_mass_conserving(t2_b + dz_sfs, gem["dtm_b"], gem["tf_buf"], tf_3_buf, crs)
 
-        sl = slice(pad_3, h3_b - pad_3)
-        dtm_3_roi = sculpt_traverses(t3_b[sl, sl], tf_3_roi, osm["pistes"], osm["roads"])
+        sl_r = slice(pad_3, h3_b - pad_3)
+        sl_c = slice(pad_3, w3_b - pad_3)
+        dtm_3_roi = sculpt_traverses(t3_b[sl_r, sl_c], tf_3_roi, osm["pistes"], osm["roads"])
         write_tif(proc_dir / "dtm_3m.tif", dtm_3_roi, tf_3_roi, crs, "float32", nodata=np.nan)
         blk = dtm_3_roi.reshape(gem["h15_roi"], 5, gem["w15_roi"], 5).mean(axis=(1, 3))
         rmse = float(np.sqrt(np.mean((blk - gem["dtm_roi"]) ** 2)))
@@ -741,7 +748,7 @@ def main() -> None:
         rgb1 = esri_1_roi.astype(np.float32) / 255.0
         lum_blocks = (0.299 * rgb1[0] + 0.587 * rgb1[1] + 0.114 * rgb1[2]).reshape(h3_r, 3, w3_r, 3)
         e_lum3, e_std3 = lum_blocks.mean(axis=(1, 3)), lum_blocks.std(axis=(1, 3))
-        ndvi_r, snow_r = s2["ndvi_sum"][sl, sl], s2["snow_lum"][sl, sl]
+        ndvi_r, snow_r = s2["ndvi_sum"][sl_r, sl_c], s2["snow_lum"][sl_r, sl_c]
 
         s_snow_open = np.clip((snow_r - 0.42) / 0.25, 0.0, 1.0)
         s_esri = 0.65 * np.clip((0.46 - e_lum3) / 0.22, 0.0, 1.0) + 0.35 * np.clip(e_std3 / 0.055, 0.0, 1.0)
@@ -760,7 +767,7 @@ def main() -> None:
         excl_r = (
             rasterize_geoms(osm["buildings"], 4.0, (h3_r, w3_r), tf_3_roi)
             | rasterize_geoms(osm["lifts"], 5.0, (h3_r, w3_r), tf_3_roi)
-            | rasterize_geoms(osm["pistes"], 2.5, (h3_r, w3_r), tf_3_roi)
+            | rasterize_geoms(pistes_cleared, 2.5, (h3_r, w3_r), tf_3_roi)
             | rasterize_geoms(ski_tracks, 2.5, (h3_r, w3_r), tf_3_roi)
             | rasterize_geoms(osm["roads"], 2.0, (h3_r, w3_r), tf_3_roi)
         )

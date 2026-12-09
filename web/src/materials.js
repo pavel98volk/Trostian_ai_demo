@@ -70,6 +70,14 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
     roadTex.wrapS = THREE.ClampToEdgeWrapping;
     roadTex.wrapT = THREE.ClampToEdgeWrapping;
   }
+  const streamTex = opts.streamTex || null;
+  if (streamTex) {
+    streamTex.colorSpace = THREE.NoColorSpace;
+    streamTex.wrapS = THREE.ClampToEdgeWrapping;
+    streamTex.wrapT = THREE.ClampToEdgeWrapping;
+    streamTex.minFilter = THREE.LinearFilter;
+    streamTex.magFilter = THREE.LinearFilter;
+  }
   if (summerTex) {
     summerTex.colorSpace = THREE.SRGBColorSpace;
     summerTex.wrapS = THREE.ClampToEdgeWrapping;
@@ -79,6 +87,7 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
   const sunDirUniform = opts.sharedUniforms?.sunDirUniform || { value: sunDir.clone().normalize() };
   const snowMixUniform = opts.sharedUniforms?.snowMixUniform || { value: 1.0 };
   const surfUvTransform = opts.surfUvTransform || new THREE.Vector4(1, 1, 0, 0);
+  const useValleyNormalBlend = Boolean(opts.useValleyNormalBlend);
 
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -90,11 +99,14 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
   });
   mat.userData.sunDirUniform = sunDirUniform;
   mat.userData.snowMixUniform = snowMixUniform;
-  mat.customProgramCacheKey = () => 'snow_terrain_season_v2';
+  mat.customProgramCacheKey = () =>
+    useValleyNormalBlend ? 'snow_terrain_season_v5_valley' : 'snow_terrain_season_v5';
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSurfaceMap = { value: surfaceTex };
     shader.uniforms.uRoadMap = { value: roadTex };
+    shader.uniforms.uStreamMap = { value: streamTex || roadTex };
+    shader.uniforms.uStreamEnabled = { value: streamTex ? 1.0 : 0.0 };
     shader.uniforms.uSummerMap = { value: summerTex };
     shader.uniforms.uSunDir = sunDirUniform;
     shader.uniforms.uSnowMix = snowMixUniform;
@@ -106,6 +118,7 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
         `#include <common>
         uniform vec3 uSunDir;
         uniform vec4 uSurfUvTransform;
+        ${useValleyNormalBlend ? 'attribute float aValleyBlend;\nvarying float vValleyBlend;\nvarying vec3 vValleyObjNormal;' : ''}
         varying vec3 vSnowWorldPos;
         varying vec3 vSunDirView;
         varying vec2 vSurfUv;`
@@ -115,7 +128,8 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
         `#include <begin_vertex>
         vSurfUv = uv * uSurfUvTransform.xy + uSurfUvTransform.zw;
         vSnowWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
-        vSunDirView = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);`
+        vSunDirView = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
+        ${useValleyNormalBlend ? 'vValleyBlend = aValleyBlend;\nvValleyObjNormal = normal;' : ''}`
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -124,8 +138,11 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
         `#include <common>
         uniform sampler2D uSurfaceMap;
         uniform sampler2D uRoadMap;
+        uniform sampler2D uStreamMap;
+        uniform float uStreamEnabled;
         uniform sampler2D uSummerMap;
         uniform float uSnowMix;
+        ${useValleyNormalBlend ? 'varying float vValleyBlend;\nvarying vec3 vValleyObjNormal;' : ''}
         varying vec3 vSnowWorldPos;
         varying vec3 vSunDirView;
         varying vec2 vSurfUv;
@@ -228,15 +245,29 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
         }
 
         vec4 surf = texture2D(uSurfaceMap, vSurfUv);
-        float roadSdf = texture2D(uRoadMap, vSurfUv).r;
-        float roadActive = smoothstep(0.01, 0.05, roadSdf);
-        float roadDistM = (1.0 - roadSdf) * 6.0;
-        float roadMask = smoothstep(3.8, 1.9, roadDistM) * roadActive;
+        vec3 roadTex3 = texture2D(uRoadMap, vSurfUv).rgb;
+        float mainActive = smoothstep(0.01, 0.05, roadTex3.r);
+        float mainDistM = (1.0 - roadTex3.r) * 6.0;
+        float mainMask = smoothstep(3.8, 1.9, mainDistM) * mainActive;
+
+        float resActive = smoothstep(0.01, 0.05, roadTex3.g);
+        float resDistM = (1.0 - roadTex3.g) * 5.5;
+        float resMask = smoothstep(3.15, 1.55, resDistM) * resActive;
+
+        float svcActive = smoothstep(0.01, 0.05, roadTex3.b);
+        float svcDistM = (1.0 - roadTex3.b) * 4.5;
+        float svcMask = smoothstep(2.45, 1.15, svcDistM) * svcActive;
+
+        float villageMask = max(resMask, svcMask * 0.90) * (1.0 - mainMask * 0.85);
+        float anyRoadMask = max(mainMask, villageMask);
+        bool useResTrack = resMask >= svcMask * 0.90;
+        float vDistM = useResTrack ? resDistM : svcDistM;
+        float rutOff = useResTrack ? 0.92 : 0.72;
         vec3 winterCol = vec3(0.0);
 
         if (snowCoverage > 0.001) {
-          float tireRut = exp(-pow((roadDistM - 1.1) / 0.52, 2.0)) * roadActive;
-          float roadCenter = exp(-pow(roadDistM / 0.62, 2.0)) * roadActive;
+          float tireRut = exp(-pow((mainDistM - 1.1) / 0.52, 2.0)) * mainActive;
+          float roadCenter = exp(-pow(mainDistM / 0.62, 2.0)) * mainActive;
 
           float pisteMask = surf.r;
           float forestFloor = surf.g;
@@ -253,12 +284,31 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
           winterCol = mix(winterCol, rockTint, cliff * 0.55);
 
           // Mountain dirt & crushed gravel road (вулиця Августина Волошина toward Slavsko) with damp wheel ruts
-          float pebbleNoise = snowHash(floor(vSnowWorldPos * 26.0));
-          vec3 gravelDry = mix(vec3(0.42, 0.37, 0.32), vec3(0.52, 0.48, 0.44), pebbleNoise);
-          vec3 gravelRut = vec3(0.24, 0.20, 0.16);
-          vec3 roadCol = mix(gravelDry, gravelRut, tireRut * 0.78);
-          roadCol = mix(roadCol, vec3(0.66, 0.67, 0.68), roadCenter * (0.28 + 0.18 * pebbleNoise));
-          winterCol = mix(winterCol, roadCol, roadMask * 0.94);
+          if (mainMask > 0.005) {
+            float pebbleNoise = snowHash(floor(vSnowWorldPos * 26.0));
+            vec3 gravelDry = mix(vec3(0.42, 0.37, 0.32), vec3(0.52, 0.48, 0.44), pebbleNoise);
+            vec3 gravelRut = vec3(0.24, 0.20, 0.16);
+            vec3 roadCol = mix(gravelDry, gravelRut, tireRut * 0.78);
+            roadCol = mix(roadCol, vec3(0.66, 0.67, 0.68), roadCenter * (0.28 + 0.18 * pebbleNoise));
+            winterCol = mix(winterCol, roadCol, mainMask * 0.94);
+          }
+
+          // Residential, unclassified & service Carpathian village streets: compacted slate/snow + damp ruts + frosted crown
+          if (villageMask > 0.005) {
+            float vMacro = perlinFbm(vSnowWorldPos.xz * 0.14);
+            float vGrain = snowHash(floor(vSnowWorldPos * 30.0));
+            vec3 vBase = mix(vec3(0.48, 0.46, 0.43), vec3(0.66, 0.67, 0.68), 0.35 + 0.42 * vMacro + 0.23 * vGrain);
+            float vRut = exp(-pow((vDistM - rutOff) / 0.42, 2.0));
+            float rutWeight = useResTrack ? 0.68 : 0.52;
+            vec3 vRutCol = mix(vec3(0.28, 0.25, 0.21), vec3(0.35, 0.31, 0.27), vGrain);
+            vec3 vCol = mix(vBase, vRutCol, vRut * rutWeight);
+            float vCrown = exp(-pow(vDistM / 0.48, 2.0));
+            vCol = mix(vCol, vec3(0.79, 0.81, 0.83), vCrown * (0.45 + 0.18 * vGrain));
+            winterCol = mix(winterCol, vCol, villageMask * 0.90);
+          }
+
+          float resShoulder = exp(-pow((resDistM - 3.35) / 0.55, 2.0)) * resActive * (1.0 - anyRoadMask);
+          winterCol = mix(winterCol, vec3(0.87, 0.89, 0.92), resShoulder * 0.35);
         }
 
         vec3 summerCol = vec3(0.0);
@@ -270,7 +320,7 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
           summerWeight = 1.0 - snowCoverage;
           float sumSum = max(summerCol.r + summerCol.g + summerCol.b, 0.001);
           float exg = (2.0 * summerCol.g - summerCol.r - summerCol.b) / sumSum;
-          float grassFactor = smoothstep(0.06, 0.20, exg) * (1.0 - roadMask);
+          float grassFactor = smoothstep(0.06, 0.20, exg) * (1.0 - anyRoadMask);
 
           float viewDist = length(vViewPosition);
           float midFade = smoothstep(140.0, 26.0, viewDist);
@@ -291,14 +341,83 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
           vec3 soilVar = mix(vec3(0.88, 0.85, 0.82), vec3(1.10, 1.06, 1.00), g3.x);
           vec3 fineTint = mix(vec3(1.0), mix(soilVar, grassVar, grassFactor), 0.55 * fineFade + 0.25);
           summerCol *= mix(1.0, ao, summerWeight) * mix(vec3(1.0), fineTint, summerWeight);
+
+          if (anyRoadMask > 0.005) {
+            float sGrain = snowHash(floor(vSnowWorldPos * 28.0));
+            float sMacro = perlinFbm(vSnowWorldPos.xz * 0.16);
+            vec3 crushedStone = mix(vec3(0.46, 0.44, 0.40), vec3(0.58, 0.55, 0.50), 0.55 * sGrain + 0.45 * sMacro);
+            float dSum = mainMask >= villageMask ? mainDistM : vDistM;
+            float sRutOff = mainMask >= villageMask ? 1.1 : rutOff;
+            float sRut = exp(-pow((dSum - sRutOff) / 0.45, 2.0));
+            vec3 laneCol = mix(crushedStone, vec3(0.32, 0.28, 0.23), sRut * 0.55);
+            float grassMedian = exp(-pow(vDistM / 0.42, 2.0)) * villageMask * (useResTrack ? 0.28 : 0.42);
+            laneCol = mix(laneCol, vec3(0.33, 0.39, 0.24), grassMedian);
+            float sumBlend = max(mainMask * 0.78, villageMask * 0.72);
+            summerCol = mix(summerCol, laneCol, sumBlend);
+            summerGrad *= (1.0 - anyRoadMask * 0.72);
+          }
         }
 
         vec3 baseCol = mix(summerCol, winterCol, snowCoverage);
+        float streamWaterMask = 0.0;
+        float streamStoneMask = 0.0;
+        if (uStreamEnabled > 0.5) {
+          vec3 streamSdf = texture2D(uStreamMap, vSurfUv).rgb;
+          if (streamSdf.r > 0.10) {
+            float waterCov = smoothstep(0.32, 0.62, streamSdf.r) * (1.0 - anyRoadMask * 0.90);
+            float bankCov = smoothstep(0.12, 0.36, streamSdf.r) * (1.0 - waterCov) * (1.0 - anyRoadMask * 0.90);
+            float streamProg = streamSdf.g;
+
+            // Wider, softer, ~15% lighter terrain bed under-color to seal LOD seams cleanly without stripes
+            vec3 winterWater = mix(vec3(0.145, 0.285, 0.525), vec3(0.118, 0.252, 0.490), streamProg);
+            vec3 summerWater = mix(vec3(0.092, 0.210, 0.420), vec3(0.074, 0.180, 0.380), streamProg);
+            vec3 riverCol = mix(summerWater, winterWater, snowCoverage);
+
+            // Subtle Carpathian wet slate stones (grey dots) on bed/bank
+            float sDist = length(vViewPosition);
+            float sDetail = smoothstep(130.0, 14.0, sDist);
+            float cobbleCluster = smoothstep(0.32, 0.76, perlinNoise(vSnowWorldPos.xz * 3.2));
+
+            vec2 stCell1 = vSnowWorldPos.xz * 22.0;
+            vec2 ip1 = floor(stCell1);
+            vec2 fp1 = fract(stCell1);
+            vec2 rnd1 = cellHash2(ip1);
+            float d1 = length(fp1 - (0.24 + 0.52 * rnd1));
+            float keep1 = step(0.56 - 0.20 * cobbleCluster - 0.12 * (1.0 - waterCov), rnd1.x);
+            float stone1 = smoothstep(0.22, 0.10, d1) * keep1;
+
+            vec2 stCell2 = vSnowWorldPos.xz * 46.0 + vec2(7.3, 4.1);
+            vec2 ip2 = floor(stCell2);
+            vec2 fp2 = fract(stCell2);
+            vec2 rnd2 = cellHash2(ip2);
+            float d2 = length(fp2 - (0.24 + 0.52 * rnd2));
+            float keep2 = step(0.60 - 0.20 * cobbleCluster, rnd2.y);
+            float stone2 = smoothstep(0.20, 0.09, d2) * keep2;
+
+            float stoneAmt = clamp(stone1 + stone2 * 0.75, 0.0, 1.0) * sDetail;
+            float stoneTone = fract(rnd1.y * 5.7 + rnd2.x * 3.1);
+            vec3 stoneCol = mix(vec3(0.24, 0.26, 0.29), vec3(0.45, 0.47, 0.50), stoneTone);
+            riverCol = mix(riverCol, stoneCol, stoneAmt * 0.65);
+
+            if (bankCov > 0.005) {
+              vec3 winterBank = mix(vec3(0.80, 0.85, 0.90), stoneCol * 1.15, stoneAmt * 0.40);
+              vec3 summerBank = mix(vec3(0.22, 0.26, 0.20), stoneCol * 0.95, stoneAmt * 0.45);
+              vec3 bankCol = mix(summerBank, winterBank, snowCoverage);
+              baseCol = mix(baseCol, bankCol, bankCov * mix(0.26, 0.18, snowCoverage));
+            }
+
+            float bedStrength = waterCov * mix(0.78, 0.72, snowCoverage);
+            baseCol = mix(baseCol, riverCol, bedStrength);
+            streamWaterMask = bedStrength;
+            streamStoneMask = clamp(stoneAmt * bedStrength + bankCov * stoneAmt * 0.35, 0.0, 1.0);
+          }
+        }
         diffuseColor.rgb *= baseCol;`
       )
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
+        ${useValleyNormalBlend ? 'if (vValleyBlend > 0.001) { normal = normalize(mix(normal, normalize(normalMatrix * normalize(vValleyObjNormal)), vValleyBlend)); }' : ''}
         if (summerWeight > 0.01) {
           normal = normalize(normal + (normalMatrix * vec3(-summerGrad.x, 0.0, -summerGrad.y)) * summerWeight);
         }`
@@ -310,10 +429,16 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
         if (snowCoverage > 0.001) {
           winterRough = mix(0.62, 0.34, surf.r);
           winterRough = mix(winterRough, 0.78, surf.g * 0.4);
-          winterRough = mix(winterRough, 0.90, roadMask);
+          winterRough = mix(winterRough, 0.86, villageMask);
+          winterRough = mix(winterRough, 0.90, mainMask);
         }
         float summerRough = mix(0.92, 0.80, summerReliefH);
-        roughnessFactor = mix(summerRough, winterRough, snowCoverage);`
+        summerRough = mix(summerRough, 0.91, anyRoadMask);
+        roughnessFactor = mix(summerRough, winterRough, snowCoverage);
+        if (streamWaterMask > 0.01) {
+          float riverRough = mix(mix(0.22, 0.32, snowCoverage), 0.74, streamStoneMask);
+          roughnessFactor = mix(roughnessFactor, riverRough, streamWaterMask);
+        }`
       )
       .replace(
         '#include <dithering_fragment>',
@@ -323,7 +448,7 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
           float glintCell = snowHash(floor(vSnowWorldPos * 14.0));
           float glintMask = smoothstep(0.965, 0.998, glintCell);
           float specAlign = pow(max(dot(normalize(normal), halfVecView), 0.0), 36.0);
-          gl_FragColor.rgb += vec3(0.32, 0.35, 0.40) * glintMask * specAlign * (1.0 - roadMask) * snowCoverage;
+          gl_FragColor.rgb += vec3(0.32, 0.35, 0.40) * glintMask * specAlign * (1.0 - anyRoadMask) * (1.0 - streamWaterMask) * snowCoverage;
         }
         #include <dithering_fragment>`
       );

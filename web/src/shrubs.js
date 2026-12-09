@@ -120,23 +120,6 @@ function hash2(ix, iz) {
   return n - Math.floor(n);
 }
 
-function distSqPointToSegXZ(px, pz, ax, az, bx, bz) {
-  const vx = bx - ax;
-  const vz = bz - az;
-  const len2 = vx * vx + vz * vz;
-  if (len2 < 1e-8) {
-    const dx = px - ax;
-    const dz = pz - az;
-    return dx * dx + dz * dz;
-  }
-  const t = Math.max(0, Math.min(1, ((px - ax) * vx + (pz - az) * vz) / len2));
-  const cx = ax + vx * t;
-  const cz = az + vz * t;
-  const dx = px - cx;
-  const dz = pz - cz;
-  return dx * dx + dz * dz;
-}
-
 /**
  * Spatially chunked low-poly bilberry bushes (кущі чорниці) clustered organically
  * over treeless green satellite pixels, sRGB-matched to the underlying summer texture.
@@ -146,6 +129,7 @@ export function buildBilberryShrubs({
   surfaceImg,
   roadImg,
   landmarksData,
+  streamField = null,
   widthU,
   heightU,
   sampleTerrainY,
@@ -165,9 +149,6 @@ export function buildBilberryShrubs({
     r2: Math.pow(Math.hypot(hut.length_u || 1.0, hut.width_u || 0.7) * 0.56 + 0.18, 2),
   }));
 
-  const streamPts = landmarksData?.stream?.points || [];
-  const streamClearR2 = Math.pow((landmarksData?.stream?.width_u || 0.28) * 0.5 + 0.18, 2);
-
   const isExcluded = (x, z) => {
     for (let i = 0; i < hutExclusions.length; i++) {
       const hu = hutExclusions[i];
@@ -175,11 +156,7 @@ export function buildBilberryShrubs({
       const dz = z - hu.z;
       if (dx * dx + dz * dz < hu.r2) return true;
     }
-    for (let i = 0; i < streamPts.length - 1; i++) {
-      const a = streamPts[i];
-      const b = streamPts[i + 1];
-      if (distSqPointToSegXZ(x, z, a[0], a[2], b[0], b[2]) < streamClearR2) return true;
-    }
+    if (streamField && streamField.isNearStreamXZ(x, z, 0.18)) return true;
     return false;
   };
 
@@ -214,7 +191,7 @@ export function buildBilberryShrubs({
       // Exclude forest floor, steep cliffs, and roads
       if (surfacePx[pIdx + 1] > 71) continue; // forest_soft > 0.28
       if (surfacePx[pIdx + 2] > 199) continue; // slope > 0.78
-      if (roadPx[pIdx] > 20) continue; // road > 0.08
+      if (roadPx[pIdx] > 20 || roadPx[pIdx + 1] > 20 || roadPx[pIdx + 2] > 20) continue; // any road > 0.08
 
       // Require genuine greenness on July satellite imagery so brown earth/roads stay bare
       const r = summerPx[pIdx];

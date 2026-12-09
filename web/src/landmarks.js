@@ -204,135 +204,6 @@ function addCylinderBetween(list, a, b, rBot, rTop, segs = 5, colorObj = null) {
   list.push(g);
 }
 
-const STREAM_VERTEX_SHADER = /* glsl */ `
-  attribute vec2 aUv;
-  varying vec2 vUv;
-  varying float vViewDist;
-
-  void main() {
-    vUv = aUv;
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    vViewDist = -mvPos.z;
-    gl_Position = projectionMatrix * mvPos;
-  }
-`;
-
-const STREAM_FRAGMENT_SHADER = /* glsl */ `
-  uniform float uTime;
-  uniform vec3 uFogColor;
-  uniform float uFogDensity;
-  uniform vec3 uTint;
-
-  varying vec2 vUv;
-  varying float vViewDist;
-
-  void main() {
-    float edge = smoothstep(0.0, 0.25, vUv.x) * smoothstep(1.0, 0.75, vUv.x);
-    if (edge < 0.02) discard;
-
-    // Animated downstream mountain spring ripples
-    float flow1 = sin(vUv.y * 14.0 - uTime * 5.2 + sin(vUv.x * 8.0) * 1.3);
-    float flow2 = sin(vUv.y * 23.0 - uTime * 7.6 + vUv.x * 5.5);
-    float riffle = smoothstep(0.45, 0.95, 0.5 * flow1 + 0.5 * flow2);
-
-    vec3 deepWater = vec3(0.03, 0.11, 0.24);
-    vec3 brightWater = vec3(0.07, 0.22, 0.42);
-    vec3 foam = vec3(0.55, 0.70, 0.85);
-    vec3 waterCol = mix(deepWater, brightWater, smoothstep(0.15, 0.85, sin(vUv.x * 3.14159)));
-    waterCol = mix(waterCol, foam, riffle * 0.35);
-    waterCol *= uTint;
-
-    float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vViewDist * vViewDist);
-    vec3 finalCol = mix(waterCol, uFogColor, clamp(fogFactor, 0.0, 1.0));
-    gl_FragColor = vec4(finalCol, edge * 0.92);
-  }
-`;
-
-function buildStreamMesh(streamData, sampleTerrainY) {
-  const pts = streamData.points || [];
-  if (pts.length < 2) return { mesh: null, mat: null };
-
-  const halfW = (streamData.width_u || 0.28) * 0.5;
-  const n = pts.length;
-  const positions = new Float32Array(n * 2 * 3);
-  const uvs = new Float32Array(n * 2 * 2);
-  const indices = new Uint16Array((n - 1) * 6);
-
-  let cumD = 0;
-  for (let i = 0; i < n; i++) {
-    const p = pts[i];
-    const pPrev = pts[Math.max(0, i - 1)];
-    const pNext = pts[Math.min(n - 1, i + 1)];
-    if (i > 0) {
-      cumD += Math.hypot(p[0] - pPrev[0], p[2] - pPrev[2]);
-    }
-    const dx = pNext[0] - pPrev[0];
-    const dz = pNext[2] - pPrev[2];
-    const hLen = Math.hypot(dx, dz) || 1;
-    const rx = -dz / hLen;
-    const rz = dx / hLen;
-
-    const lx = p[0] - rx * halfW;
-    const lz = p[2] - rz * halfW;
-    const rxp = p[0] + rx * halfW;
-    const rzp = p[2] + rz * halfW;
-    const yC = sampleTerrainY(p[0], p[2]);
-    const yL = sampleTerrainY(p[0] - rx * halfW * 0.45, p[2] - rz * halfW * 0.45);
-    const yR = sampleTerrainY(p[0] + rx * halfW * 0.45, p[2] + rz * halfW * 0.45);
-    const baseY = Math.max(p[1], yC + 0.042, Math.max(yL, yR) + 0.015);
-
-    const v0 = i * 2;
-    positions[v0 * 3] = lx;
-    positions[v0 * 3 + 1] = baseY;
-    positions[v0 * 3 + 2] = lz;
-    positions[(v0 + 1) * 3] = rxp;
-    positions[(v0 + 1) * 3 + 1] = baseY;
-    positions[(v0 + 1) * 3 + 2] = rzp;
-
-    uvs[v0 * 2] = 0;
-    uvs[v0 * 2 + 1] = cumD;
-    uvs[(v0 + 1) * 2] = 1;
-    uvs[(v0 + 1) * 2 + 1] = cumD;
-
-    if (i < n - 1) {
-      const i0 = i * 6;
-      indices[i0] = v0;
-      indices[i0 + 1] = v0 + 1;
-      indices[i0 + 2] = v0 + 3;
-      indices[i0 + 3] = v0;
-      indices[i0 + 4] = v0 + 3;
-      indices[i0 + 5] = v0 + 2;
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('aUv', new THREE.BufferAttribute(uvs, 2));
-  geo.setIndex(new THREE.BufferAttribute(indices, 1));
-  geo.computeVertexNormals();
-
-  const mat = new THREE.ShaderMaterial({
-    vertexShader: STREAM_VERTEX_SHADER,
-    fragmentShader: STREAM_FRAGMENT_SHADER,
-    uniforms: {
-      uTime: { value: 0 },
-      uFogColor: { value: new THREE.Color('#d6e3ef') },
-      uFogDensity: { value: 0.00072 },
-      uTint: { value: new THREE.Color('#ffffff') },
-    },
-    transparent: true,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -2,
-  });
-
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.name = 'MountainSpring';
-  return { mesh, mat };
-}
-
 const SMOKE_VERTEX_SHADER = /* glsl */ `
   attribute vec3 aOrigin;
   attribute float aPhase;
@@ -995,15 +866,6 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
   }
   group.add(winterCarsGroup);
 
-  let streamMat = null;
-  if (landmarksData.stream) {
-    const res = buildStreamMesh(landmarksData.stream, sampleTerrainY);
-    if (res.mesh) {
-      group.add(res.mesh);
-      streamMat = res.mat;
-    }
-  }
-
   let smokeMat = null;
   let smokeMesh = null;
   if (chimneyOrigins.length > 0) {
@@ -1016,9 +878,6 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
   }
 
   function updateLandmarks(elapsedSec) {
-    if (streamMat) {
-      streamMat.uniforms.uTime.value = elapsedSec;
-    }
     if (smokeMat) {
       smokeMat.uniforms.uTime.value = elapsedSec;
     }
@@ -1035,10 +894,6 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
   }
 
   function setTimeColors(fogColor, tintColor) {
-    if (streamMat) {
-      if (fogColor) streamMat.uniforms.uFogColor.value.copy(fogColor);
-      if (tintColor) streamMat.uniforms.uTint.value.copy(tintColor);
-    }
     if (smokeMat) {
       if (fogColor) smokeMat.uniforms.uFogColor.value.copy(fogColor);
       if (tintColor) smokeMat.uniforms.uTint.value.copy(tintColor);

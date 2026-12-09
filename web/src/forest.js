@@ -1,13 +1,14 @@
 import * as THREE from 'three';
 import { createSpruceMaterial } from './materials.js';
 
-function createSpruceGeometry(isMobile) {
-  if (isMobile) {
-    // Lean 5-sided open-bottom spruce cone (5 tris/tree) for smartphone GPU speed
-    const cone = new THREE.ConeGeometry(1.0, 1.0, 5, 1, true);
-    cone.translate(0, 0.5, 0);
-    return cone;
-  }
+function createLowSpruceGeometry() {
+  // Single 5-sided open-bottom pyramid (5 tris/tree) matching 2-tier silhouette & y in [0..1]
+  const cone = new THREE.ConeGeometry(1.06, 1.0, 5, 1, true);
+  cone.translate(0, 0.5, 0);
+  return cone;
+}
+
+function createHighSpruceGeometry() {
   // 2-tier 5-sided open-bottom spruce (10 tris/tree); base flush at y=0.0
   const lower = new THREE.ConeGeometry(1.0, 0.72, 5, 1, true);
   lower.translate(0, 0.36, 0);
@@ -40,18 +41,22 @@ function createSpruceGeometry(isMobile) {
   return geo;
 }
 
+const TREE_LOD_EXIT_HIGH_U = 130;
+const TREE_LOD_ENTER_HIGH_U = 110;
+
 const frac = (v) => v - Math.floor(v);
 
 /**
  * Builds the spatially chunked Carpathian spruce forest (`base_trees` + `extra_trees`)
- * with shared geometry/material, zero LOD, consistent shadow casting on every chunk,
+ * with shared material, 2-tier distance LOD (10 tris/tree near -> 5 tris/tree far),
  * and pre-expanded shadow-aware bounding boxes for widened-frustum culling.
  */
 export function buildChunkedForest({ chunksMeta, treesU16, isMobile, enableExpSnowStrip = false }) {
   const group = new THREE.Group();
   group.name = 'ChunkedForest';
 
-  const treeGeo = createSpruceGeometry(isMobile);
+  const treeGeoLow = createLowSpruceGeometry();
+  const treeGeoHigh = isMobile ? treeGeoLow : createHighSpruceGeometry();
   const treeMat = createSpruceMaterial(enableExpSnowStrip);
   const ranges = chunksMeta.ranges;
   const dec = (valU16, k) => ranges[k][0] + (valU16 / 65535.0) * (ranges[k][1] - ranges[k][0]);
@@ -63,12 +68,12 @@ export function buildChunkedForest({ chunksMeta, treesU16, isMobile, enableExpSn
 
   const chunks = [];
   for (const ch of chunksMeta.chunks) {
-    const mesh = new THREE.InstancedMesh(treeGeo, treeMat, ch.count);
+    const mesh = new THREE.InstancedMesh(treeGeoLow, treeMat, ch.count);
     mesh.name = ch.id;
-    // Tree shadows come from the semi-baked static tree shadow map (re-baked only on sun/time-of-day change)
+    // Tree shadows come from the semi-baked static tree shadow map; skip per-tree shadow receiving for GPU speed
     mesh.castShadow = false;
-    mesh.receiveShadow = true;
-    // Visibility is driven cleanly per-chunk via viewCuller.isBoxInForestView(cullBounds)
+    mesh.receiveShadow = false;
+    // Visibility & LOD are driven cleanly per-chunk via updateVisibility(viewCuller)
     mesh.frustumCulled = false;
 
     for (let j = 0; j < ch.count; j++) {
@@ -126,6 +131,7 @@ export function buildChunkedForest({ chunksMeta, treesU16, isMobile, enableExpSn
       id: ch.id,
       offset: ch.offset,
       mesh,
+      isHigh: false,
       count: ch.count,
       baseCount: ch.baseCount,
       extraCount: ch.extraCount,
@@ -134,12 +140,36 @@ export function buildChunkedForest({ chunksMeta, treesU16, isMobile, enableExpSn
     });
   }
 
-  function updateVisibility(viewCuller) {
+  let highChunks = 0;
+  let lowChunks = chunks.length;
+
+  function updateVisibility(viewCuller, { forceLow = false } = {}) {
+    highChunks = 0;
+    lowChunks = 0;
     for (let i = 0; i < chunks.length; i++) {
       const ch = chunks[i];
       const vis = viewCuller.isBoxInForestView(ch.cullBounds);
       ch.mesh.visible = vis;
       if (vis) {
+        if (!isMobile) {
+          if (forceLow) {
+            if (ch.isHigh) {
+              ch.mesh.geometry = treeGeoLow;
+              ch.isHigh = false;
+            }
+          } else {
+            const dist = ch.bounds.distanceToPoint(viewCuller.camPos);
+            if (ch.isHigh && dist > TREE_LOD_EXIT_HIGH_U) {
+              ch.mesh.geometry = treeGeoLow;
+              ch.isHigh = false;
+            } else if (!ch.isHigh && dist < TREE_LOD_ENTER_HIGH_U) {
+              ch.mesh.geometry = treeGeoHigh;
+              ch.isHigh = true;
+            }
+          }
+        }
+        if (ch.isHigh) highChunks += 1;
+        else lowChunks += 1;
         viewCuller.stats.treeChunksVisible += 1;
         viewCuller.stats.treesVisible += ch.count;
       } else {
@@ -147,6 +177,10 @@ export function buildChunkedForest({ chunksMeta, treesU16, isMobile, enableExpSn
         viewCuller.stats.treesCulled += ch.count;
       }
     }
+  }
+
+  function getLodStats() {
+    return { highChunks, lowChunks };
   }
 
   // Experimental sleigher helper: knock snow off a single tree instance (no-op when disabled)
@@ -176,6 +210,8 @@ export function buildChunkedForest({ chunksMeta, treesU16, isMobile, enableExpSn
   return {
     group,
     treeMat,
+    treeGeoLow,
+    treeGeoHigh,
     chunks,
     forestBounds,
     treeObstacles,
@@ -183,6 +219,7 @@ export function buildChunkedForest({ chunksMeta, treesU16, isMobile, enableExpSn
     baseTrees: chunksMeta.baseTrees,
     extraTrees: chunksMeta.extraTrees,
     updateVisibility,
+    getLodStats,
     stripTreeSnow,
   };
 }

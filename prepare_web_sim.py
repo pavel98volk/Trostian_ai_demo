@@ -17,6 +17,7 @@ import base64
 import json
 import math
 from pathlib import Path
+import re
 from typing import Any
 
 import geopandas as gpd
@@ -34,9 +35,17 @@ from shapely.ops import split
 from pyproj import Transformer
 import yaml
 
+from springs_pipeline import (
+    build_stream_exclusion_geoms,
+    build_stream_sdf_texture,
+    build_unified_streams,
+    eval_streams_carve_pts,
+)
+
 
 UNIT_PER_M = 0.1  # 1 Three.js unit = 10 meters
 Z_REF_M = 630.0   # Y = 0 at 630m a.s.l.
+EXCLUDED_PISTE_IDS = {757457627}
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -318,9 +327,12 @@ def build_ski_graph(
         g = r.geometry
         if g.geom_type != "LineString" or g.length < 30.0:
             continue
+        oid = int(r["osm_id"])
+        if oid in EXCLUDED_PISTE_IDS or oid in {784964295, 761361948}:
+            continue
         name = str(r.get("name") or "")
-        is_trav = ("Чайник" in name) or (int(r["osm_id"]) in {667441494, 761361948, 761914589, 784964295})
-        lines.append((name or f"Piste {r['osm_id']}", g, is_trav))
+        is_trav = ("Чайник" in name) or (oid in {667441494, 761914589})
+        lines.append((name or f"Piste {oid}", g, is_trav))
 
     for _, r in roads_gdf.iterrows():
         if int(r["osm_id"]) in {187785546, 190913108} and r.geometry.geom_type == "LineString":
@@ -798,7 +810,8 @@ def main() -> None:
 
     # Load OSM layers early so we can carve the spring gully before computing terrain & normals
     pistes = gpd.read_file("data/raw/osm/pistes.geojson")
-    pistes_t = pistes[pistes["is_trostian"] == True].copy()
+    pistes_t = pistes[(pistes["is_trostian"] == True) & (~pistes["osm_id"].isin(EXCLUDED_PISTE_IDS))].copy()
+    pistes_cleared = pistes_t[pistes_t["difficulty"] != "freeride"].copy()
     roads = gpd.read_file("data/raw/osm/roads.geojson")
     ski_tracks = roads[roads["osm_id"].isin([187785546, 190913108])].copy()
     lifts_gdf = gpd.read_file("data/raw/osm/lifts_trostian.geojson")
@@ -811,93 +824,30 @@ def main() -> None:
     xc = 0.5 * (bounds.left + bounds.right)
     yc = 0.5 * (bounds.bottom + bounds.top)
 
-    # Assemble ordered spring polyline under Chairlift L0 (12th station gully):
-    # 829304341 (last 70m) -> 784961384 -> 829304342 -> 835001196 (first 75m)
-    def get_ww_coords(oid: int) -> list[tuple[float, float]]:
-        sub = waterways[waterways["osm_id"] == oid]
-        if sub.empty:
-            return []
-        return list(sub.iloc[0].geometry.coords)
+    # Unified OSM multi-spring drainage network & 0.8x Mexican-hat terrain carving
+    streams_info = build_unified_streams(waterways, dem_3_pre, tf_3, bounds, xc, yc)
+    spring_line = streams_info["chair_spring_line"]
+    stream_segs = streams_info["segs"]
+    streams_export = {
+        "carve": streams_info["carve"],
+        "streams": streams_info["streams"],
+    }
+    streams_json_path = out_dir / "streams.json"
+    streams_json_path.write_text(
+        json.dumps(streams_export, separators=(",", ":"), ensure_ascii=False),
+        encoding="utf-8",
+    )
 
-    c_up = LineString(get_ww_coords(829304341))
-    c_mid1 = get_ww_coords(784961384)
-    c_mid2 = get_ww_coords(829304342)
-    c_dn = LineString(get_ww_coords(835001196))
-    spring_coords: list[tuple[float, float]] = []
-    if c_up.length > 0:
-        for d in np.linspace(max(0.0, c_up.length - 75.0), c_up.length, 16):
-            p = c_up.interpolate(float(d))
-            spring_coords.append((p.x, p.y))
-    if c_mid1:
-        spring_coords.extend(c_mid1[1:])
-    if c_mid2:
-        spring_coords.extend(c_mid2[1:])
-    if c_dn.length > 0:
-        for d in np.linspace(4.0, min(c_dn.length, 80.0), 16):
-            p = c_dn.interpolate(float(d))
-            spring_coords.append((p.x, p.y))
+    gx_3 = tf_3.c + (np.arange(C3, dtype=np.float64) + 0.5) * tf_3.a
+    gy_3 = tf_3.f + (np.arange(R3, dtype=np.float64) + 0.5) * tf_3.e
+    gxx_3, gyy_3 = np.meshgrid(gx_3, gy_3)
+    dz_3m = eval_streams_carve_pts(gxx_3.ravel(), gyy_3.ravel(), stream_segs, include_micro=True).reshape(R3, C3)
+    dem_3 = (dem_3_pre + dz_3m).astype(np.float32)
 
-    raw_spring_line = LineString(spring_coords)
-    # Shift spring eastward into the deeper valley floor (guided by raw DTM + smooth longitudinal filter)
-    n_sp_shift = 80
-    s_shift_vals = np.linspace(0.0, raw_spring_line.length, n_sp_shift)
-    base_sp_pts = np.array([[p.x, p.y] for p in (raw_spring_line.interpolate(float(s)) for s in s_shift_vals)])
-    cand_dx = np.linspace(4.0, 22.0, 37)
-    raw_dx = np.zeros(n_sp_shift, dtype=np.float64)
-    for i in range(n_sp_shift):
-        zs = bilinear_sample(dem_3_pre, tf_3, base_sp_pts[i, 0] + cand_dx, np.full_like(cand_dx, base_sp_pts[i, 1]))
-        score = zs + 0.003 * (cand_dx - 12.0) ** 2
-        raw_dx[i] = cand_dx[int(np.argmin(score))]
-    smooth_dx = gaussian_filter1d(raw_dx, sigma=6.0, mode="nearest")
-    spring_line = LineString(np.column_stack([base_sp_pts[:, 0] + smooth_dx, base_sp_pts[:, 1]]))
-
-    # Apply 15m mean-preserving Mexican-hat valley carve: drop river ~3.6m, gently raise shoulders within 18m
-    carve_depth_m = 3.6
-    gully_lam_m = 4.6
-    gully_w0_m = 2.5
-    carve_outer_r = 18.0
-    mean_preserve_r = 15.0
-
-    def _valley_basis(d_arr: np.ndarray | float) -> tuple[Any, Any]:
-        u = np.clip(d_arr / carve_outer_r, 0.0, 1.0)
-        win = (1.0 - u * u) ** 2
-        g_in = np.exp(-(np.sqrt(d_arr * d_arr + gully_w0_m * gully_w0_m) - gully_w0_m) / gully_lam_m) * win
-        return g_in, win
-
-    dd_basis = np.linspace(0.0, mean_preserve_r, 1001)
-    w_disk = np.sqrt(np.maximum(0.0, mean_preserve_r * mean_preserve_r - dd_basis * dd_basis))
-    gi_1d, gw_1d = _valley_basis(dd_basis)
-    i_in = float(np.trapezoid(gi_1d * w_disk, dd_basis))
-    i_win = float(np.trapezoid(gw_1d * w_disk, dd_basis))
-    uplift_b = carve_depth_m * i_in / (i_win - i_in)
-    carve_a = carve_depth_m + uplift_b
-
-    s_minx, s_miny, s_maxx, s_maxy = spring_line.bounds
-    pad_m = carve_outer_r + 4.0
-    c0_g = max(0, int((s_minx - pad_m - tf_3.c) / tf_3.a))
-    c1_g = min(C3 - 1, int((s_maxx + pad_m - tf_3.c) / tf_3.a))
-    r0_g = max(0, int((s_maxy + pad_m - tf_3.f) / tf_3.e))
-    r1_g = min(R3 - 1, int((s_miny - pad_m - tf_3.f) / tf_3.e))
-    for rr in range(r0_g, r1_g + 1):
-        wy = tf_3.f + (rr + 0.5) * tf_3.e
-        for cc in range(c0_g, c1_g + 1):
-            wx = tf_3.c + (cc + 0.5) * tf_3.a
-            pt = Point(wx, wy)
-            d_perp = spring_line.distance(pt)
-            if d_perp < carve_outer_r:
-                s_along = spring_line.project(pt) / max(spring_line.length, 1.0)
-                t_end = min(1.0, min(s_along / 0.12, (1.0 - s_along) / 0.20))
-                end_taper = 0.5 * (1.0 - math.cos(math.pi * t_end))
-                g_in, g_win = _valley_basis(d_perp)
-                dem_3[rr, cc] += (-carve_a * g_in + uplift_b * g_win) * end_taper
-
-    sp_c_pts = [spring_line.interpolate(float(s)) for s in np.linspace(0.15 * spring_line.length, 0.85 * spring_line.length, 50)]
-    sp_c_x = np.array([p.x for p in sp_c_pts])
-    sp_c_y = np.array([p.y for p in sp_c_pts])
-    ctr_drop_mean = float(np.mean(bilinear_sample(dem_3, tf_3, sp_c_x, sp_c_y) - bilinear_sample(dem_3_pre, tf_3, sp_c_x, sp_c_y)))
     print(
-        f"[WEB-PREP] River shifted east [{smooth_dx.min():.1f}, {smooth_dx.max():.1f}]m (mean +{smooth_dx.mean():.1f}m) | "
-        f"carve_depth={carve_depth_m:.1f}m, uplift_B={uplift_b:.2f}m, 3m_ctr_drop={ctr_drop_mean:+.2f}m"
+        f"[WEB-PREP] streams.json: {len(streams_info['streams'])} streams "
+        f"({streams_info['total_len_m']/1000:.2f} km, {streams_json_path.stat().st_size/1024:.1f} KB) | "
+        f"carve_depth={streams_info['carve']['depth_m']:.2f}m max_width={streams_info['carve']['max_width_u']:.3f}u"
     )
 
     with rasterio.open("data/processed/tree_mask_3m.tif") as ds:
@@ -907,8 +857,8 @@ def main() -> None:
     with rasterio.open("data/processed/canopy_density_3m.tif") as ds:
         dens_3 = ds.read(1).astype(np.float32)
 
-    # 1. Quantized Uint16 513x590 Heightfield
-    dem_hi = dem_3[0::2, 0::2].astype(np.float32)
+    # 1. Quantized Uint16 513x590 Heightfield (pre-carve so runtime high-LOD valley chunks carve cleanly once)
+    dem_hi = dem_3_pre[0::2, 0::2].astype(np.float32)
     if dem_hi.shape[1] < 590:
         dem_hi = np.pad(dem_hi, ((0, 0), (0, 1)), mode="edge")
     R_hi, C_hi = dem_hi.shape
@@ -918,7 +868,7 @@ def main() -> None:
     y_u16.tofile(out_dir / "terrain_hi_u16.bin")
     print(f"[WEB-PREP] terrain_hi_u16.bin: {R_hi}x{C_hi} ({y_u16.nbytes/1024:.0f} KB), Y=[{y_min_u:.2f}, {y_max_u:.2f}]")
 
-    # 2. Full 3m World-Space Normal Map & Surface Map
+    # 2. Full 3m World-Space Normal Map (from carved dem_3 so outer edges blend smoothly)
     dy_s, dx_e = np.gradient(dem_3, 3.0, 3.0)
     nx, ny, nz = -dx_e, np.ones_like(dx_e), -dy_s
     nlen = np.sqrt(nx * nx + ny * ny + nz * nz)
@@ -929,153 +879,19 @@ def main() -> None:
     ], axis=-1).astype(np.uint8)
     Image.fromarray(norm_rgb).save(out_dir / "terrain_normal_3m.png")
 
-    # 2a. LOD 3: 1.0 m Upscaled River Valley Patch (valley_hi_u16.bin + valley_normal_1m.png)
-    v_sub = 6
-    margin_u = 2.6
-    pad_cells = 2
     width_u = roi_w_m * UNIT_PER_M
     height_u = roi_h_m * UNIT_PER_M
-    st_line_u = LineString([((x - xc) * UNIT_PER_M, -(y - yc) * UNIT_PER_M) for x, y in spring_line.coords])
-    st_minx_u, st_minz_u, st_maxx_u, st_maxz_u = st_line_u.bounds
-    v_c0 = max(0, int(math.floor(((st_minx_u - margin_u) / width_u + 0.5) * (C_hi - 1))) - pad_cells)
-    v_c1 = min(C_hi - 1, int(math.ceil(((st_maxx_u + margin_u) / width_u + 0.5) * (C_hi - 1))) + pad_cells)
-    v_r0 = max(0, int(math.floor(((st_minz_u - margin_u) / height_u + 0.5) * (R_hi - 1))) - pad_cells)
-    v_r1 = min(R_hi - 1, int(math.ceil(((st_maxz_u + margin_u) / height_u + 0.5) * (R_hi - 1))) + pad_cells)
-
-    v_nr, v_nc = v_r1 - v_r0, v_c1 - v_c0
-    v_active = np.zeros((v_nr, v_nc), dtype=bool)
-    for rr in range(v_nr):
-        zc0 = ((v_r0 + rr) / (R_hi - 1) - 0.5) * height_u
-        zc1 = ((v_r0 + rr + 1) / (R_hi - 1) - 0.5) * height_u
-        for cc in range(v_nc):
-            xc0 = ((v_c0 + cc) / (C_hi - 1) - 0.5) * width_u
-            xc1 = ((v_c0 + cc + 1) / (C_hi - 1) - 0.5) * width_u
-            if st_line_u.distance(box(xc0, zc0, xc1, zc1)) <= margin_u:
-                v_active[rr, cc] = True
-    v_active = binary_fill_holes(v_active)
-
-    v_rows = v_nr * v_sub + 1
-    v_cols = v_nc * v_sub + 1
-    rf_grid = v_r0 + np.arange(v_rows, dtype=np.float64)[:, None] / v_sub
-    cf_grid = v_c0 + np.arange(v_cols, dtype=np.float64)[None, :] / v_sub
-    rf_2d = np.broadcast_to(2.0 * rf_grid, (v_rows, v_cols))
-    cf_2d = np.broadcast_to(2.0 * cf_grid, (v_rows, v_cols))
-
-    base_1m = map_coordinates(dem_3_pre.astype(np.float64), [rf_2d, cf_2d], order=3, mode="nearest")
-
-    xU_1m = (cf_grid / (C_hi - 1) - 0.5) * width_u
-    zU_1m = (rf_grid / (R_hi - 1) - 0.5) * height_u
-    wx_1m = xc + xU_1m / UNIT_PER_M
-    wy_1m = yc - zU_1m / UNIT_PER_M
-
-    sp_c = np.asarray(spring_line.coords, dtype=np.float64)
-    sp_ax, sp_ay = sp_c[:-1, 0], sp_c[:-1, 1]
-    sp_abx, sp_aby = sp_c[1:, 0] - sp_ax, sp_c[1:, 1] - sp_ay
-    sp_ab2 = np.maximum(sp_abx * sp_abx + sp_aby * sp_aby, 1e-8)
-    sp_slen = np.sqrt(sp_ab2)
-    sp_scum = np.concatenate([[0.0], np.cumsum(sp_slen[:-1])])
-    sp_totlen = max(float(sp_slen.sum()), 1.0)
-
-    wx_grid = np.broadcast_to(wx_1m, (v_rows, v_cols))
-    wy_grid = np.broadcast_to(wy_1m, (v_rows, v_cols))
-    px_flat = wx_grid.ravel()
-    py_flat = wy_grid.ravel()
-    dx_p = px_flat[:, None] - sp_ax[None, :]
-    dy_p = py_flat[:, None] - sp_ay[None, :]
-    t_proj = np.clip((dx_p * sp_abx[None, :] + dy_p * sp_aby[None, :]) / sp_ab2[None, :], 0.0, 1.0)
-    cx_p = sp_ax[None, :] + t_proj * sp_abx[None, :]
-    cy_p = sp_ay[None, :] + t_proj * sp_aby[None, :]
-    dist2 = (px_flat[:, None] - cx_p) ** 2 + (py_flat[:, None] - cy_p) ** 2
-    best_seg = np.argmin(dist2, axis=1)
-    d_1m = np.sqrt(dist2[np.arange(len(px_flat)), best_seg]).reshape(v_rows, v_cols)
-    s_1m = ((sp_scum[best_seg] + t_proj[np.arange(len(px_flat)), best_seg] * sp_slen[best_seg]) / sp_totlen).reshape(v_rows, v_cols)
-
-    t_end_1m = np.clip(np.minimum(s_1m / 0.12, (1.0 - s_1m) / 0.20), 0.0, 1.0)
-    end_taper_1m = 0.5 * (1.0 - np.cos(np.pi * t_end_1m))
-    g_in_1m, g_win_1m = _valley_basis(d_1m)
-    dz_1m = np.where(d_1m < carve_outer_r, (-carve_a * g_in_1m + uplift_b * g_win_1m) * end_taper_1m, 0.0)
-
-    ang1 = 42.0 * 1.7
-    ang2 = 42.0 * 2.9 + 1.1
-    u1 = (wx_grid * math.cos(ang1) + wy_grid * math.sin(ang1)) / 3.2
-    v1 = (-wx_grid * math.sin(ang1) + wy_grid * math.cos(ang1)) / 3.2
-    u2 = (wx_grid * math.cos(ang2) + wy_grid * math.sin(ang2)) / (3.2 * 0.53)
-    v2 = (-wx_grid * math.sin(ang2) + wy_grid * math.cos(ang2)) / (3.2 * 0.53)
-    noise_1m = 0.65 * np.sin(u1) * np.cos(v1 + 0.7) + 0.35 * np.sin(u2 + 1.3) * np.cos(v2 - 0.5)
-    bank_env = np.clip((d_1m - 1.8) / 2.2, 0.0, 1.0) * np.clip((15.5 - d_1m) / 3.5, 0.0, 1.0)
-    bank_env = bank_env * bank_env * (3.0 - 2.0 * bank_env) * end_taper_1m
-    micro_1m = 0.13 * bank_env * noise_1m
-
-    # Exact coarse planar-triangle heightfield on dem_hi for zero-seam outer boundary blending
-    rc_idx = np.minimum(R_hi - 2, np.floor(rf_grid).astype(np.int64))
-    cc_idx = np.minimum(C_hi - 2, np.floor(cf_grid).astype(np.int64))
-    dr_c = rf_grid - rc_idx
-    dc_c = cf_grid - cc_idx
-    ya_c = dem_hi[rc_idx, cc_idx]
-    yb_c = dem_hi[rc_idx + 1, cc_idx]
-    yc_c = dem_hi[rc_idx + 1, cc_idx + 1]
-    yd_c = dem_hi[rc_idx, cc_idx + 1]
-    coarse_planar_1m = np.where(
-        (dc_c + dr_c) <= 1.0,
-        ya_c + dc_c * (yd_c - ya_c) + dr_c * (yb_c - ya_c),
-        yc_c + (1.0 - dc_c) * (yb_c - yc_c) + (1.0 - dr_c) * (yd_c - yc_c),
-    )
-
-    active_quads = np.repeat(np.repeat(v_active, v_sub, axis=0), v_sub, axis=1)
-    interior_verts = np.zeros((v_rows, v_cols), dtype=bool)
-    interior_verts[1:-1, 1:-1] = (
-        active_quads[:-1, :-1] & active_quads[:-1, 1:] & active_quads[1:, :-1] & active_quads[1:, 1:]
-    )
-    dx_1m_m = (roi_w_m / (C_hi - 1)) / v_sub
-    dz_1m_m = (roi_h_m / (R_hi - 1)) / v_sub
-    dist_to_bdry_m = distance_transform_edt(interior_verts) * min(dx_1m_m, dz_1m_m)
-    tb = np.clip(dist_to_bdry_m / 6.0, 0.0, 1.0)
-    w_blend = tb * tb * (3.0 - 2.0 * tb)
-
-    valley_dem_1m = coarse_planar_1m + w_blend * ((base_1m - coarse_planar_1m) + dz_1m + micro_1m)
-    v_y = ((valley_dem_1m - Z_REF_M) * UNIT_PER_M).astype(np.float32)
-    v_y_min, v_y_max = float(v_y.min()), float(v_y.max())
-    v_u16 = np.round(np.clip((v_y - v_y_min) / max(v_y_max - v_y_min, 1e-5), 0.0, 1.0) * 65535.0).astype(np.uint16)
-    v_u16.tofile(out_dir / "valley_hi_u16.bin")
-
-    dy_v, dx_v = np.gradient(valley_dem_1m, dz_1m_m, dx_1m_m)
-    vnx, vny, vnz = -dx_v, np.ones_like(dx_v), -dy_v
-    vlen = np.sqrt(vnx * vnx + vny * vny + vnz * vnz)
-    vnx /= vlen
-    vny /= vlen
-    vnz /= vlen
-
-    n3x_1m = map_coordinates((nx / nlen).astype(np.float64), [rf_2d, cf_2d], order=1, mode="nearest")
-    n3y_1m = map_coordinates((ny / nlen).astype(np.float64), [rf_2d, cf_2d], order=1, mode="nearest")
-    n3z_1m = map_coordinates((nz / nlen).astype(np.float64), [rf_2d, cf_2d], order=1, mode="nearest")
-    bnx = (1.0 - w_blend) * n3x_1m + w_blend * vnx
-    bny = (1.0 - w_blend) * n3y_1m + w_blend * vny
-    bnz = (1.0 - w_blend) * n3z_1m + w_blend * vnz
-    blen = np.sqrt(bnx * bnx + bny * bny + bnz * bnz)
-    bnx /= blen
-    bny /= blen
-    bnz /= blen
-    v_norm_rgb = np.stack([
-        np.clip((bnx * 0.5 + 0.5) * 255.0, 0, 255),
-        np.clip((bny * 0.5 + 0.5) * 255.0, 0, 255),
-        np.clip((bnz * 0.5 + 0.5) * 255.0, 0, 255),
-    ], axis=-1).astype(np.uint8)
-    Image.fromarray(v_norm_rgb).save(out_dir / "valley_normal_1m.png")
-    print(
-        f"[WEB-PREP] valley_hi_u16.bin: {v_rows}x{v_cols} ({v_u16.nbytes/1024:.1f} KB, "
-        f"{int(v_active.sum())}/{v_nr*v_nc} cells @ {dx_1m_m:.2f}m), Y=[{v_y_min:.2f}, {v_y_max:.2f}]"
-    )
 
     def sample_valley_1m(xs_m: np.ndarray, ys_m: np.ndarray) -> np.ndarray:
-        x_u = (xs_m - xc) * UNIT_PER_M
-        z_u = -(ys_m - yc) * UNIT_PER_M
-        cf_s = np.clip(((x_u / width_u + 0.5) * (C_hi - 1) - v_c0) * v_sub, 0.0, v_cols - 1.001)
-        rf_s = np.clip(((z_u / height_u + 0.5) * (R_hi - 1) - v_r0) * v_sub, 0.0, v_rows - 1.001)
-        return map_coordinates(valley_dem_1m, [rf_s, cf_s], order=1, mode="nearest").astype(np.float32)
+        cols_f = np.clip((xs_m - tf_3.c) / tf_3.a - 0.5, 0.0, C3 - 1.001)
+        rows_f = np.clip((ys_m - tf_3.f) / tf_3.e - 0.5, 0.0, R3 - 1.001)
+        base_z = map_coordinates(dem_3_pre.astype(np.float64), [rows_f, cols_f], order=3, mode="nearest")
+        dz = eval_streams_carve_pts(xs_m, ys_m, stream_segs, include_micro=False)
+        return (base_z + dz).astype(np.float32)
 
     # Layer mask adjustments before computing surface texture & trees (already loaded above)
 
-    piste_geoms = [g.buffer(4.5) for g in list(pistes_t.geometry) + list(ski_tracks.geometry) if g is not None and not g.is_empty]
+    piste_geoms = [g.buffer(4.5) for g in list(pistes_cleared.geometry) + list(ski_tracks.geometry) if g is not None and not g.is_empty]
     piste_rast = rasterize([(g, 1.0) for g in piste_geoms], out_shape=(R3, C3), transform=tf_3, fill=0.0, dtype="float32", all_touched=True)
     piste_soft = np.clip(gaussian_filter(piste_rast, sigma=1.4) * 1.2, 0.0, 1.0)
     forest_soft = np.clip(gaussian_filter(tree_mask.astype(np.float32), sigma=2.0), 0.0, 1.0)
@@ -1118,7 +934,23 @@ def main() -> None:
     ], axis=-1)
     Image.fromarray(surf_rgba, mode="RGBA").save(out_dir / "terrain_surface_3m.png")
 
-    # 2b. Slavsko Dirt/Gravel Road SDF (вулиця Августина Волошина: Center T-bar bottom -> Slavsko SE edge)
+    # 2b. 3-Channel Road SDF: R=Slavsko road (190913103+), G=other residential/unclassified, B=service
+    roi_box = box(bounds.left, bounds.bottom, bounds.right, bounds.top)
+
+    def _clip_lines_to_roi(gdf_sub: gpd.GeoDataFrame, min_len_m: float = 5.0) -> list[LineString]:
+        clipped: list[LineString] = []
+        for g in gdf_sub.geometry:
+            if g is None or g.is_empty:
+                continue
+            inter = g.intersection(roi_box)
+            if inter.is_empty:
+                continue
+            parts = list(inter.geoms) if hasattr(inter, "geoms") else [inter]
+            for part in parts:
+                if part.geom_type == "LineString" and part.length >= min_len_m:
+                    clipped.append(part)
+        return clipped
+
     sub_r1 = roads[roads["osm_id"] == 190913103]
     sub_r2 = roads[roads["osm_id"] == 343183152]
     sub_r3 = roads[roads["osm_id"] == 343183150]
@@ -1127,7 +959,6 @@ def main() -> None:
         c2 = list(sub_r2.iloc[0].geometry.coords)[1:]
         c3 = list(reversed(list(sub_r3.iloc[0].geometry.coords)))[1:]
         raw_road = LineString(c1 + c2 + c3)
-        roi_box = box(bounds.left, bounds.bottom, bounds.right, bounds.top)
         inter_road = raw_road.intersection(roi_box)
         if inter_road.geom_type == "MultiLineString":
             inter_road = max(inter_road.geoms, key=lambda g: g.length)
@@ -1136,11 +967,43 @@ def main() -> None:
         slavsko_road_line = None
 
     road_max_dist_m = 6.0
+    res_max_dist_m = 5.5
+    svc_max_dist_m = 4.5
+
     road_sdf = compute_lines_sdf([slavsko_road_line], road_max_dist_m, (R3, C3), tf_3, start_taper_m=10.0) if slavsko_road_line is not None else np.zeros((R3, C3), dtype=np.float32)
+
+    res_roads_sub = roads[roads["highway"].isin(["residential", "unclassified"]) & (~roads["osm_id"].isin([190913103, 343183152, 343183150]))]
+    res_lines = _clip_lines_to_roi(res_roads_sub)
+    res_sdf = compute_lines_sdf(res_lines, res_max_dist_m, (R3, C3), tf_3)
+
+    svc_roads_sub = roads[roads["highway"] == "service"]
+    svc_lines = _clip_lines_to_roi(svc_roads_sub)
+    svc_sdf = compute_lines_sdf(svc_lines, svc_max_dist_m, (R3, C3), tf_3)
+
     road_u8 = np.round(road_sdf * 255.0).astype(np.uint8)
-    if slavsko_road_line is not None:
-        print(f"[WEB-PREP] terrain_road_3m.png: {int((road_u8 > 0).sum()):,} road SDF pixels, len={slavsko_road_line.length:.0f} m")
-    Image.fromarray(road_u8, mode="L").save(out_dir / "terrain_road_3m.png")
+    res_u8 = np.round(res_sdf * 255.0).astype(np.uint8)
+    svc_u8 = np.round(svc_sdf * 255.0).astype(np.uint8)
+    road_rgb = np.stack([road_u8, res_u8, svc_u8], axis=-1)
+    print(
+        f"[WEB-PREP] terrain_road_3m.png (RGB): main={int((road_u8 > 0).sum()):,}px ({slavsko_road_line.length if slavsko_road_line else 0.0:.0f}m) | "
+        f"residential={int((res_u8 > 0).sum()):,}px ({sum(l.length for l in res_lines):.0f}m, {len(res_lines)}seg) | "
+        f"service={int((svc_u8 > 0).sum()):,}px ({sum(l.length for l in svc_lines):.0f}m, {len(svc_lines)}seg)"
+    )
+    Image.fromarray(road_rgb, mode="RGB").save(out_dir / "terrain_road_3m.png")
+
+    # Bake 2x (1.5 m/px) stream coverage/bank/prog SDF texture; fall back to 1.5x (2.0 m/px) if >120 KB
+    stream_sdf_path = out_dir / "terrain_stream_sdf.png"
+    stream_w, stream_h = C3 * 2, R3 * 2
+    stream_rgb = build_stream_sdf_texture(streams_export, bounds, xc, yc, stream_w, stream_h)
+    Image.fromarray(stream_rgb, mode="RGB").save(stream_sdf_path, optimize=True)
+    if stream_sdf_path.stat().st_size > 120 * 1024:
+        stream_w, stream_h = round(C3 * 1.5), round(R3 * 1.5)
+        stream_rgb = build_stream_sdf_texture(streams_export, bounds, xc, yc, stream_w, stream_h)
+        Image.fromarray(stream_rgb, mode="RGB").save(stream_sdf_path, optimize=True)
+    print(
+        f"[WEB-PREP] terrain_stream_sdf.png: {stream_w}x{stream_h} ({stream_sdf_path.stat().st_size / 1024:.1f} KB, "
+        f"water_px={int((stream_rgb[..., 0] > 8).sum()):,})"
+    )
 
     # 3. Lean Low-Poly Carpathian Horizon (reuse cached GEM-15 binary if already generated)
     if (out_dir / "horizon_lo.bin").exists() and (out_dir / "horizon_lo_idx.bin").exists() and (out_dir / "sim_meta.json").exists():
@@ -1236,9 +1099,14 @@ def main() -> None:
         })
         extra_excl_geoms.append(Point(hx, hy).buffer(4.5))
 
-    # T-bar bottom wooden huts (Center L1, West L2/L3/L4/L6; North L5 equalized below)
+    # Center-2 (tilted_green) non-OSM T-bar corridor (from commit ee9372c)
+    center2_bot_m = (676412.3298039904, 5414494.013202324)
+    center2_top_m = (675345.2345997537, 5414243.568498482)
+    extra_excl_geoms.append(LineString([center2_bot_m, center2_top_m]).buffer(6.0))
+
+    # T-bar bottom wooden huts (Center L1/L8, West L2/L3/L4/L6; North L5 equalized below)
     tbar_base_osm_ids = [
-        # Center L1
+        # Center L1 / L8
         194251368, 1461313572, 194251406, 1461313574, 1461313573, 194251475, 194251394,
         # Lower West L3
         1466215052, 1466215053, 1466215051, 1466215050, 1466215056, 1466215040, 1466215057, 1466215055, 1466215058,
@@ -1249,7 +1117,29 @@ def main() -> None:
         sub = buildings[buildings["osm_id"] == oid]
         if sub.empty:
             continue
+        if oid == 194251368:
+            # Inverted-roof Center-2 station house from commit ee9372c
+            bx = xc + 30.132 / UNIT_PER_M
+            by = yc - 35.515 / UNIT_PER_M
+            bz = float(bilinear_sample(dem_3, tf_3, np.array([bx]), np.array([by]))[0])
+            huts_list.append({
+                "osm_id": oid,
+                "kind": "center_station_house",
+                "has_smoke": True,
+                "pos": [round(v, 3) for v in m_to_three(bx, by, bz, xc, yc)],
+                "length_u": 1.9,
+                "width_u": 0.96,
+                "height_u": 0.64,
+                "yaw": -1.3454,
+                "roof_style": "inverted",
+            })
+            extra_excl_geoms.append(Point(bx, by).buffer(5.0))
+            continue
         bx, by, len_m, wid_m, yaw = footprint_params(sub.iloc[0].geometry)
+        if oid == 193280560:
+            # Shift upper lift-base hut slightly up-left in map orientation (along green arrow, clear of cable)
+            bx += 1.0
+            by -= 5.0
         bz = float(bilinear_sample(dem_3, tf_3, np.array([bx]), np.array([by]))[0])
         len_u = max(0.45, min(1.75, len_m * UNIT_PER_M))
         wid_u = max(0.35, min(1.25, wid_m * UNIT_PER_M))
@@ -1263,7 +1153,7 @@ def main() -> None:
             "height_u": 0.44 if len_u > 0.9 else 0.38,
             "yaw": round(yaw, 4),
         })
-        extra_excl_geoms.append(sub.iloc[0].geometry.buffer(4.0))
+        extra_excl_geoms.append(Point(bx, by).buffer(5.5) if oid == 193280560 else sub.iloc[0].geometry.buffer(4.0))
 
     # Additional satellite-clearing base huts right at L2, L4, and L5 lift stations
     lift_bots: dict[int, tuple[float, float]] = {}
@@ -1407,7 +1297,7 @@ def main() -> None:
     e_crest = float(prof_zs[(ds_prof >= 5.0) & (ds_prof <= 14.0)].max())
 
     snow_top_offset_m = 0.58
-    snow_top_z_m = max(stream_mid_z + 4.2, min(w_crest, e_crest) - 0.45)
+    snow_top_z_m = max(stream_mid_z + 2.0, min(w_crest, e_crest) - 0.45)
     deck_z_m = snow_top_z_m - snow_top_offset_m
     bridge_deck_y_u = (deck_z_m - Z_REF_M) * UNIT_PER_M
 
@@ -1436,7 +1326,7 @@ def main() -> None:
         "width_u": 0.30,
         "arch_u": 0.0,
     }
-    extra_excl_geoms.append(spring_line.buffer(5.5))
+    extra_excl_geoms.extend(build_stream_exclusion_geoms(streams_export, xc, yc))
     extra_excl_geoms.append(LineString([(br_x0, br_y0), (br_x1, br_y1)]).buffer(5.0))
     if slavsko_road_line is not None:
         extra_excl_geoms.append(slavsko_road_line.buffer(3.5))
@@ -1457,18 +1347,7 @@ def main() -> None:
     if not p_main_sub.empty:
         extra_excl_geoms.append(p_main_sub.iloc[0].geometry.buffer(3.5))
 
-    # Stream visual ribbon points sampled at 1.0 m spacing from 1.0 m valley LOD (+0.42 m water surface)
-    n_sp = max(48, int(round(spring_line.length / 1.0)) + 1)
-    sp_pts = [spring_line.interpolate(float(d)) for d in np.linspace(0.0, spring_line.length, n_sp)]
-    sp_xs = np.array([p.x for p in sp_pts], dtype=np.float64)
-    sp_ys = np.array([p.y for p in sp_pts], dtype=np.float64)
-    sp_zs = sample_valley_1m(sp_xs, sp_ys)
-    stream_pts = [
-        [round(v, 3) for v in m_to_three(sp_xs[k], sp_ys[k], float(sp_zs[k]) + 0.42, xc, yc)]
-        for k in range(n_sp)
-    ]
-
-    # Simple parked cars waiting on the Slavsko gravel road near Center bottom clearing
+    # Parked cars waiting on the Slavsko gravel road near Center bottom clearing
     cars_list: list[dict[str, Any]] = []
     if slavsko_road_line is not None:
         car_specs = [
@@ -1515,10 +1394,6 @@ def main() -> None:
             "board_pos": [round(v, 4) for v in m_to_three(board_x, board_y, board_z, xc, yc)],
         },
         "bridge": bridge_info,
-        "stream": {
-            "width_u": 0.28,
-            "points": stream_pts,
-        },
         "cars": cars_list,
         "slavsko_road": {
             "name": "вулиця Августина Волошина (до Славського)",
@@ -1532,7 +1407,7 @@ def main() -> None:
     # 4. 2x Denser, More Uniform Trees -> Quantized Uint16 (exclude landmarks/spring/bridge)
     extra_blds = gpd.GeoDataFrame(geometry=list(buildings.geometry) + extra_excl_geoms, crs=buildings.crs)
     tx_m, ty_m, tz_m, th_m, tr_m, tseed = sample_dense_web_trees(
-        dem_3, tf_3, tree_mask, chm_3, dens_3, pistes_t, ski_tracks, lifts_gdf, extra_blds, roads
+        dem_3, tf_3, tree_mask, chm_3, dens_3, pistes_cleared, ski_tracks, lifts_gdf, extra_blds, roads
     )
     t_x = ((tx_m - xc) * UNIT_PER_M).astype(np.float32)
     t_y = ((tz_m - Z_REF_M) * UNIT_PER_M).astype(np.float32)
@@ -1609,6 +1484,48 @@ def main() -> None:
                 "bridge_deck_y_u": float(bridge_deck_y_u),
             }
         lifts_out.append(lift_entry)
+
+    # Restore second Center T-bar (id=8, tilted_green) with current dem_3 elevations
+    base_lifts_for_graph = list(lifts_out)
+    c2_pylons_xz = [
+        (28.733, 36.3487, True, False),
+        (25.7601, 37.0303, False, True),
+        (14.4366, 39.5876, False, False),
+        (3.3908, 41.9943, False, False),
+        (-7.657, 44.368, False, False),
+        (-18.5634, 46.8217, False, False),
+        (-29.4677, 49.3872, False, False),
+        (-40.3919, 51.895, False, False),
+        (-51.256, 54.5047, False, False),
+        (-62.0998, 57.2831, False, False),
+        (-71.4903, 59.7142, False, False),
+        (-77.9765, 61.3932, True, False),
+    ]
+    c2_px_m = np.array([xc + px3 / UNIT_PER_M for px3, _, _, _ in c2_pylons_xz], dtype=np.float64)
+    c2_py_m = np.array([yc - pz3 / UNIT_PER_M for _, pz3, _, _ in c2_pylons_xz], dtype=np.float64)
+    c2_pz_m = bilinear_sample(dem_3, tf_3, c2_px_m, c2_py_m)
+    c2_pylons = [
+        {
+            "pos": [round(px3, 4), round((float(c2_pz_m[k]) - Z_REF_M) * UNIT_PER_M, 4), round(pz3, 4)],
+            "is_station": bool(is_st),
+            "is_mid_station": False,
+            "is_entry": bool(is_ent),
+        }
+        for k, (px3, pz3, is_st, is_ent) in enumerate(c2_pylons_xz)
+    ]
+    lifts_out.append({
+        "id": 8,
+        "name": 'Бугель "Центр-2" (не працює)',
+        "type": "t-bar",
+        "style": "tilted_green",
+        "length_m": 1096.2,
+        "bot_m": [float(center2_bot_m[0]), float(center2_bot_m[1])],
+        "top_m": [float(center2_top_m[0]), float(center2_top_m[1])],
+        "bot_3": list(c2_pylons[0]["pos"]),
+        "top_3": list(c2_pylons[-1]["pos"]),
+        "pylons": c2_pylons,
+    })
+
     (out_dir / "lifts_sim.json").write_text(json.dumps(lifts_out, indent=2, ensure_ascii=False), encoding="utf-8")
 
     # 6. Connected Ski Graph with real asymmetric tree-free corridor widths
@@ -1620,10 +1537,10 @@ def main() -> None:
     obs_huts = [Point(xc + h["pos"][0] * 10.0, yc - h["pos"][2] * 10.0).buffer(max(h["length_u"], h["width_u"]) * 5.0 + 1.5) for h in huts_list]
     obs_huts.append(Point(tower_x, tower_y).buffer(4.0))
     obs_centers |= rasterize_bool(obs_huts, 0.0, (R3, C3), tf_3)
-    obs_centers |= rasterize_bool(list(lifts_gdf.geometry), 1.5, (R3, C3), tf_3)
+    obs_centers |= rasterize_bool(list(lifts_gdf.geometry) + [LineString([center2_bot_m, center2_top_m])], 1.5, (R3, C3), tf_3)
     clear_dist_m = distance_transform_edt(~obs_centers) * 3.0
 
-    ski_graph = build_ski_graph(lifts_out, pistes_t, roads, dem_3, tf_3, xc, yc, clear_dist_m=clear_dist_m)
+    ski_graph = build_ski_graph(base_lifts_for_graph, pistes_t, roads, dem_3, tf_3, xc, yc, clear_dist_m=clear_dist_m)
     (out_dir / "ski_graph.json").write_text(json.dumps(ski_graph, ensure_ascii=False), encoding="utf-8")
 
     # 7. Exact Summit-Below Camera Target at Median Slope Elevation
@@ -1661,22 +1578,6 @@ def main() -> None:
             "z_min_u": round(y_min_u, 4),
             "z_max_u": round(y_max_u, 4),
         },
-        "valley": {
-            "r0": int(v_r0),
-            "r1": int(v_r1),
-            "c0": int(v_c0),
-            "c1": int(v_c1),
-            "sub": int(v_sub),
-            "rows": int(v_rows),
-            "cols": int(v_cols),
-            "x_min_u": round(float(xU_1m[0, 0]), 5),
-            "x_max_u": round(float(xU_1m[0, -1]), 5),
-            "z_min_u": round(float(zU_1m[0, 0]), 5),
-            "z_max_u": round(float(zU_1m[-1, 0]), 5),
-            "z_min_y": round(v_y_min, 5),
-            "z_max_y": round(v_y_max, 5),
-            "cell_mask_b64": base64.b64encode(v_active.astype(np.uint8).tobytes()).decode("ascii"),
-        },
         "horizon": hor_info,
         "trees": {
             "n_trees": int(len(tx_m)),
@@ -1684,7 +1585,131 @@ def main() -> None:
         },
     }
     (out_dir / "sim_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    export_map_routes(Path(__file__).resolve().parent, out_dir)
     print(f"[WEB-PREP] Complete -> {out_dir}")
+
+
+def _normalize_map_feature(raw_feature: dict[str, Any]) -> dict[str, Any]:
+    """Normalize extracted My Maps route/lift metadata into decoupled map-mode schema."""
+    raw_name = str(raw_feature["name"]).strip()
+    raw_cat = str(raw_feature["category"]).strip()
+    geom_type = str(raw_feature["geometry_type"]).strip()
+    style = raw_feature.get("style") or {}
+    width_val = style.get("width")
+    width = None if width_val is None else round(float(width_val), 2)
+
+    if raw_cat == "lift" and raw_name.startswith("Навчальний витяг"):
+        category = "babyLift"
+    else:
+        category = raw_cat
+
+    # Label normalization
+    if category in ("lift", "babyLift"):
+        label = re.sub(r"\s+2шт\.?$", "", raw_name, flags=re.IGNORECASE).strip()
+    elif raw_name == "Trail #5 (K5)":
+        label = "K5"
+    elif raw_name == "Midl West - Wild West":
+        label = "Середній - Дикий захід"
+    else:
+        trasa_m = re.match(r"^Траса\s*\(([^)]+)\)$", raw_name, flags=re.IGNORECASE)
+        label = trasa_m.group(1).strip() if trasa_m else raw_name
+
+    # Badge vs named label classification
+    if category == "babyLift":
+        label_style = "babyLift"
+    elif geom_type == "LineString" and re.match(r"^[СCКKЧ]\d+\.\d+(?:\.\d+)*$", label):
+        label_style = "subBadge"
+    elif geom_type == "LineString" and re.match(r"^[СCКKЧ]\d+$", label):
+        label_style = "badge"
+    else:
+        label_style = "named"
+
+    is_thin = bool(category not in ("lift", "babyLift") and width is not None and width <= 1.5)
+    if category == "lift":
+        tier = 1
+    elif category == "babyLift":
+        tier = 1.2
+    elif is_thin:
+        tier = 3
+    elif label_style in ("badge", "subBadge") or category in ("beginner", "intermediate", "pro"):
+        tier = 1.5
+    else:
+        tier = 2
+
+    include_in_fit = raw_name != "To Ternavka"
+    coords_out = [
+        [round(float(p[0]), 2), None if p[1] is None else round(float(p[1]), 2), round(float(p[2]), 2)]
+        for p in raw_feature.get("coords_three", [])
+    ]
+
+    entry: dict[str, Any] = {
+        "id": int(raw_feature["id"]),
+        "category": category,
+        "label": label,
+        "geometry_type": geom_type,
+        "width": width,
+        "thin": is_thin,
+        "labelStyle": label_style,
+        "tier": tier,
+        "in_roi": str(raw_feature.get("in_roi", "all")),
+        "includeInFit": include_in_fit,
+        "coords": coords_out,
+    }
+    if raw_name == "To Ternavka":
+        entry["anchorFractions"] = [0.22, 0.34, 0.14]
+    return entry
+
+
+def _format_routes_json(features: list[dict[str, Any]]) -> str:
+    """Serialize routes cleanly with one feature block per entry for readable diffs."""
+    blocks = []
+    for f in features:
+        fields = [
+            f'      "id": {json.dumps(f["id"])}',
+            f'      "category": {json.dumps(f["category"], ensure_ascii=False)}',
+            f'      "label": {json.dumps(f["label"], ensure_ascii=False)}',
+            f'      "geometry_type": {json.dumps(f["geometry_type"])}',
+            f'      "width": {json.dumps(f["width"])}',
+            f'      "thin": {json.dumps(f["thin"])}',
+            f'      "labelStyle": {json.dumps(f["labelStyle"])}',
+            f'      "tier": {json.dumps(f["tier"])}',
+            f'      "in_roi": {json.dumps(f["in_roi"])}',
+            f'      "includeInFit": {json.dumps(f["includeInFit"])}',
+        ]
+        if "anchorFractions" in f:
+            fields.append(f'      "anchorFractions": {json.dumps(f["anchorFractions"])}')
+        fields.append(f'      "coords": {json.dumps(f["coords"], separators=(",", ":"))}')
+        blocks.append("    {\n" + ",\n".join(fields) + "\n    }")
+    return "{\n  \"features\": [\n" + ",\n".join(blocks) + "\n  ]\n}\n"
+
+
+def export_map_routes(root_dir: Path, out_dir: Path) -> None:
+    """Export decoupled map route data into paths__original/ and paths__fused/."""
+    src_path = root_dir / "data" / "raw" / "mymaps" / "trostian_routes.json"
+    if not src_path.exists():
+        print(f"[WEB-PREP] Skipping map routes (missing {src_path})")
+        return
+
+    raw = json.loads(src_path.read_text(encoding="utf-8"))
+    features = [_normalize_map_feature(f) for f in raw.get("features", [])]
+    payload = _format_routes_json(features)
+
+    orig_path = out_dir / "paths__original" / "routes.json"
+    orig_path.parent.mkdir(parents=True, exist_ok=True)
+    orig_path.write_text(payload, encoding="utf-8")
+
+    fused_path = out_dir / "paths__fused" / "routes.json"
+    fused_path.parent.mkdir(parents=True, exist_ok=True)
+    if not fused_path.exists():
+        fused_path.write_text(payload, encoding="utf-8")
+        fused_note = "created copy"
+    else:
+        fused_note = "preserved existing"
+
+    print(
+        f"[WEB-PREP] paths__original/routes.json: {len(features)} features "
+        f"({orig_path.stat().st_size / 1024:.1f} KB); paths__fused/routes.json ({fused_note})"
+    )
 
 
 if __name__ == "__main__":

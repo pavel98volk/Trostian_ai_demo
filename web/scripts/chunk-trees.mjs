@@ -20,6 +20,19 @@ function frac(v) {
   return v - Math.floor(v);
 }
 
+const CLEAR_BY_CLASS_U = {
+  major: 0.42, // ~8.4 m clear corridor between tree crowns on major trails
+  narrow: 0.20, // ~4.0 m narrow clear glade on thin/narrow trails
+};
+
+function computeTreeGroundRadius(x, z, h, r, seed) {
+  const hRand = frac(Math.sin(x * 12.9898 + z * 78.233 + seed * 37.719) * 43758.5453);
+  const wRand = frac(Math.sin(x * 39.3467 + z * 11.135 + seed * 83.155) * 24634.6345);
+  const hVar = h * (0.70 + hRand * 0.62) + 0.08;
+  const rVar = r * (0.72 + wRand * 0.58);
+  return rVar * Math.max(0, 1.0 - 0.16 / Math.max(0.1, 0.72 * hVar));
+}
+
 function buildGreenLiftTreeFilter(liftsPath) {
   if (!fs.existsSync(liftsPath)) return () => false;
   const lifts = JSON.parse(fs.readFileSync(liftsPath, 'utf8'));
@@ -53,14 +66,8 @@ function buildGreenLiftTreeFilter(liftsPath) {
   minZ -= 3.0;
   maxZ += 3.0;
 
-  return (x, z, h, r, seed) => {
+  return (x, z, rGnd) => {
     if (x < minX || x > maxX || z < minZ || z > maxZ) return false;
-    const hRand = frac(Math.sin(x * 12.9898 + z * 78.233 + seed * 37.719) * 43758.5453);
-    const wRand = frac(Math.sin(x * 39.3467 + z * 11.135 + seed * 83.155) * 24634.6345);
-    const hVar = h * (0.70 + hRand * 0.62) + 0.08;
-    const rVar = r * (0.72 + wRand * 0.58);
-    const rGnd = rVar * Math.max(0, 1.0 - 0.16 / Math.max(0.1, 0.72 * hVar));
-
     let bestD2 = Infinity;
     let bestRight = 0;
     for (let k = 0; k < segs.length; k++) {
@@ -80,6 +87,76 @@ function buildGreenLiftTreeFilter(liftsPath) {
     const dCl = Math.sqrt(bestD2);
     // Remove only trees strictly south of shifted Blue Lift 1 encroaching on the Green Lift corridor
     return bestRight < 0.70 && dCl < rGnd + 0.55;
+  };
+}
+
+/**
+ * Clear trees encroaching along groomed fused map trails (beginner, intermediate, pro),
+ * scaling clearing width by path thickness (`major` vs `narrow`/`thin`) and skipping `freeride`.
+ */
+function buildMapPathTreeFilter(routesPath) {
+  if (!fs.existsSync(routesPath)) return () => false;
+  const routesData = JSON.parse(fs.readFileSync(routesPath, 'utf8'));
+  const trailCats = new Set(['beginner', 'intermediate', 'pro']);
+  const entries = [];
+
+  for (const f of routesData.features || []) {
+    if (!trailCats.has(f.category)) continue;
+    if (f.geometry_type !== 'LineString' || !Array.isArray(f.coords) || f.coords.length < 2) continue;
+
+    const isNarrow = f.lineClass === 'narrow' || Boolean(f.thin);
+    const clearU = isNarrow ? CLEAR_BY_CLASS_U.narrow : CLEAR_BY_CLASS_U.major;
+    const padU = clearU + 0.95;
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    const segs = [];
+    for (let i = 0; i < f.coords.length - 1; i++) {
+      const a = f.coords[i];
+      const b = f.coords[i + 1];
+      const dx = b[0] - a[0];
+      const dz = b[2] - a[2];
+      const ab2 = Math.max(dx * dx + dz * dz, 1e-8);
+      segs.push({ ax: a[0], az: a[2], dx, dz, invAb2: 1.0 / ab2 });
+      if (a[0] < minX) minX = a[0];
+      if (b[0] < minX) minX = b[0];
+      if (a[0] > maxX) maxX = a[0];
+      if (b[0] > maxX) maxX = b[0];
+      if (a[2] < minZ) minZ = a[2];
+      if (b[2] < minZ) minZ = b[2];
+      if (a[2] > maxZ) maxZ = a[2];
+      if (b[2] > maxZ) maxZ = b[2];
+    }
+    entries.push({
+      minX: minX - padU,
+      maxX: maxX + padU,
+      minZ: minZ - padU,
+      maxZ: maxZ + padU,
+      clearU,
+      segs,
+    });
+  }
+
+  return (x, z, rGnd) => {
+    for (let e = 0; e < entries.length; e++) {
+      const ent = entries[e];
+      if (x < ent.minX || x > ent.maxX || z < ent.minZ || z > ent.maxZ) continue;
+      const lim = rGnd + ent.clearU;
+      const lim2 = lim * lim;
+      const segs = ent.segs;
+      for (let k = 0; k < segs.length; k++) {
+        const s = segs[k];
+        let t = ((x - s.ax) * s.dx + (z - s.az) * s.dz) * s.invAb2;
+        if (t < 0) t = 0;
+        else if (t > 1) t = 1;
+        const rx = x - (s.ax + t * s.dx);
+        const rz = z - (s.az + t * s.dz);
+        if (rx * rx + rz * rz < lim2) return true;
+      }
+    }
+    return false;
   };
 }
 
@@ -124,7 +201,8 @@ function main() {
   const baseF32 = dequantizeLayer(baseU16, baseCountOrig, baseInfo.ranges);
   const extraF32 = dequantizeLayer(extraU16, extraCountOrig, extraInfo.ranges);
 
-  const shouldFilterTree = buildGreenLiftTreeFilter(path.join(OUT_DIR, 'lifts_sim.json'));
+  const shouldFilterGreenLift = buildGreenLiftTreeFilter(path.join(OUT_DIR, 'lifts_sim.json'));
+  const shouldFilterMapPath = buildMapPathTreeFilter(path.join(OUT_DIR, 'paths__fused', 'routes.json'));
 
   const buckets = Array.from({ length: GRID_COLS * GRID_ROWS }, (_, idx) => ({
     gx: idx % GRID_COLS,
@@ -135,6 +213,7 @@ function main() {
 
   let filteredBase = 0;
   let filteredExtra = 0;
+  let pathClearedCount = 0;
   const assignBucket = (arr, count, isExtra) => {
     for (let i = 0; i < count; i++) {
       const b = i * 6;
@@ -143,7 +222,11 @@ function main() {
       const h = arr[b + 3];
       const r = arr[b + 4];
       const seed = arr[b + 5];
-      if (shouldFilterTree(x, z, h, r, seed)) {
+      const rGnd = computeTreeGroundRadius(x, z, h, r, seed);
+      const hitLift = shouldFilterGreenLift(x, z, rGnd);
+      const hitPath = !hitLift && shouldFilterMapPath(x, z, rGnd);
+      if (hitLift || hitPath) {
+        if (hitPath) pathClearedCount += 1;
         if (isExtra) filteredExtra += 1;
         else filteredBase += 1;
         continue;
@@ -285,7 +368,7 @@ function main() {
   const kb = (packedU16.byteLength / 1024).toFixed(0);
   console.log(
     `[CHUNK-TREES] ${GRID_COLS}x${GRID_ROWS} grid -> ${chunks.length} active chunks | ` +
-      `base=${baseCountTotal.toLocaleString()} (-${filteredBase}) + extra=${extraCountTotal.toLocaleString()} (-${filteredExtra}) = ` +
+      `base=${baseCountTotal.toLocaleString()} (-${filteredBase}) + extra=${extraCountTotal.toLocaleString()} (-${filteredExtra}, pathCleared=${pathClearedCount}) = ` +
       `${totalTrees.toLocaleString()} trees (${kb} KB)`
   );
 }

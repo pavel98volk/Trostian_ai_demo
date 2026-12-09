@@ -385,6 +385,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
       );
   };
   const liftSimData = [];
+  const liftPolesById = new Map();
   const yUp = new THREE.Vector3(0, 1, 0);
   const frameRotMat = new THREE.Matrix4();
   const frameTransMat = new THREE.Matrix4();
@@ -413,6 +414,8 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     const rTop = isChair ? 0.055 : 0.040;
 
     const pylons = lift.pylons.map((py) => ({ ...py, pos: [...py.pos] }));
+    const poleHitEntries = isChair || !isRopeTow ? [] : null;
+    if (poleHitEntries) liftPolesById.set(lift.id, poleHitEntries);
     let botExtendU = 0;
     if (isWestTbar && pylons.length >= 2) {
       const dx0 = pylons[1].pos[0] - pylons[0].pos[0];
@@ -507,6 +510,17 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
         const braceR = isMidChair ? 0.015 : 0.019;
         addCylinderBetween(redMetalGeos, neck, cLeft.clone().lerp(top, 0.25), braceR, braceR, 4);
         addCylinderBetween(redMetalGeos, neck, cRight.clone().lerp(top, 0.25), braceR, braceR, 4);
+        if (poleHitEntries) {
+          const yStBase = sampleTerrainY ? sampleTerrainY(p.pos[0], p.pos[2]) : p.pos[1];
+          poleHitEntries.push({
+            base: [p.pos[0], yStBase, p.pos[2]],
+            top: [top.x, top.y, top.z],
+            segments: [
+              [[p.pos[0], yStBase - 0.1, p.pos[2]], [top.x, top.y + 0.03, top.z], 0.13],
+              [[cLeft.x, cLeft.y, cLeft.z], [cRight.x, cRight.y, cRight.z], 0.11],
+            ],
+          });
+        }
       } else if (isTiltedGreen && p.is_station) {
         // Single-post olive-green drive/return terminal (rotating silver bullwheel handled via InstancedMesh)
         const yBase = sampleTerrainY ? sampleTerrainY(p.pos[0], p.pos[2]) : p.pos[1];
@@ -518,6 +532,17 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
         frameTransMat.makeTranslation(p.pos[0], top.y - 0.17, p.pos[2]);
         const stFrame = frameTransMat.clone().multiply(frameRotMat);
         addBoxInFrame(greenMetalGeos, stFrame, 0, 0, 0, 0.26, 0.16, 0.28);
+
+        if (poleHitEntries) {
+          poleHitEntries.push({
+            base: [p.pos[0], yBase, p.pos[2]],
+            top: [top.x, top.y, top.z],
+            segments: [
+              [[p.pos[0], yBase - 0.1, p.pos[2]], [top.x, top.y, top.z], 0.22],
+              [[cLeft.x, cLeft.y, cLeft.z], [cRight.x, cRight.y, cRight.z], 0.16],
+            ],
+          });
+        }
 
         if (lift.id === 8 && i === pylons.length - 1) {
           exitRamp = addExitRampPrism(
@@ -557,6 +582,16 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
 
         frameTransMat.makeTranslation(topAttachPt.x, top.y + 0.025, topAttachPt.z);
         addBoxInFrame(silverMetalGeos, frameTransMat.clone().multiply(frameRotMat), 0, 0, 0, 0.15, 0.048, 0.088);
+        if (poleHitEntries) {
+          poleHitEntries.push({
+            base: [bx, yBase, bz],
+            top: [top.x, top.y, top.z],
+            segments: [
+              [[bx, yBase - 0.05, bz], [topAttachPt.x, topAttachPt.y, topAttachPt.z], 0.13],
+              [[cArmL.x, cArmL.y, cArmL.z], [cArmR.x, cArmR.y, cArmR.z], 0.11],
+            ],
+          });
+        }
       } else if (!isRopeTow && p.is_station) {
         // Ultra-low-poly 4-leg trapezoidal double-П бугель station with hut-like snow roof
         const stTopY = top.y + 0.06;
@@ -604,6 +639,19 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
         addBoxInFrame(targetSnowGeos, roofMat, -slopeOffX, halfRise + 0.036, 0, slopeRun * 1.04, 0.052, roofLen + 0.03, pitch);
         addBoxInFrame(targetSnowGeos, roofMat, slopeOffX, halfRise + 0.036, 0, slopeRun * 1.04, 0.052, roofLen + 0.03, -pitch);
         addBoxInFrame(targetSnowGeos, roofMat, 0, halfRise * 2.0 + 0.044, 0, 0.09, 0.048, roofLen + 0.03, 0);
+        if (poleHitEntries) {
+          const yStBase = sampleTerrainY ? sampleTerrainY(p.pos[0], p.pos[2]) : p.pos[1];
+          const roofPeakY = stTopY + 0.03 + halfRise * 2.0 + 0.05;
+          poleHitEntries.push({
+            base: [p.pos[0], yStBase, p.pos[2]],
+            top: [top.x, roofPeakY, top.z],
+            segments: [
+              [[p.pos[0] - rightVec.x * botLegHalf, yStBase, p.pos[2] - rightVec.z * botLegHalf], [fwd.lTop.x, stTopY, fwd.lTop.z], 0.15],
+              [[p.pos[0] + rightVec.x * botLegHalf, yStBase, p.pos[2] + rightVec.z * botLegHalf], [fwd.rTop.x, stTopY, fwd.rTop.z], 0.15],
+              [[p.pos[0] - rightVec.x * topLegHalf, stTopY + 0.06, p.pos[2] - rightVec.z * topLegHalf], [p.pos[0] + rightVec.x * topLegHalf, stTopY + 0.06, p.pos[2] + rightVec.z * topLegHalf], 0.24],
+            ],
+          });
+        }
 
         if (lift.id === 3 && i === pylons.length - 1) {
           exitRamp = addExitRampPrism(
@@ -633,6 +681,22 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
           sampleTerrainY,
           true
         );
+        if (poleHitEntries) {
+          const yStBase = sampleTerrainY ? sampleTerrainY(p.pos[0], p.pos[2]) : p.pos[1];
+          const lBot = [p.pos[0] - rightVec.x * botLegHalf, yStBase, p.pos[2] - rightVec.z * botLegHalf];
+          const rBot = [p.pos[0] + rightVec.x * botLegHalf, yStBase, p.pos[2] + rightVec.z * botLegHalf];
+          const lTop = [top.x - rightVec.x * topLegHalf, top.y, top.z - rightVec.z * topLegHalf];
+          const rTop = [top.x + rightVec.x * topLegHalf, top.y, top.z + rightVec.z * topLegHalf];
+          poleHitEntries.push({
+            base: [p.pos[0], yStBase, p.pos[2]],
+            top: [top.x, top.y, top.z],
+            segments: [
+              [lBot, lTop, 0.13],
+              [rBot, rTop, 0.13],
+              [lTop, rTop, 0.13],
+            ],
+          });
+        }
       } else {
         // Південний baby lift (id 7): snow-seated compact drive/return housing (no wooden platform)
         frameRotMat.makeBasis(rightVec.clone().negate(), yUp, tVec);
@@ -1935,6 +1999,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     group,
     centerConfig,
     liftSimData,
+    liftPolesById,
     advanceLifts,
     updateCarrierVisuals,
     getCarrierPoseInto,
