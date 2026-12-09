@@ -927,6 +927,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
           : lift.id === 8
           ? CENTER2_RAMP_START_OFFSET_U
           : 0,
+      fallStop: { state: 'RUN', t: 0, jolt: 0 },
     });
   }
 
@@ -1364,6 +1365,31 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     };
   }
 
+  function triggerLiftFallStop(ls) {
+    if (!ls || !ls.active || ls.isChair || ls.isBabyLift || ls.isGhost) return;
+    if (!ls.fallStop) ls.fallStop = { state: 'RUN', t: 0, jolt: 0 };
+    if (ls.fallStop.state === 'RUN') {
+      ls.fallStop.state = 'STOP_DELAY';
+      ls.fallStop.t = 0;
+    }
+  }
+
+  function startFallRetract(ls, car, barPos, barYaw) {
+    const looseX = barPos.x;
+    const looseZ = barPos.z;
+    const groundY = sampleTerrainY ? sampleTerrainY(looseX, looseZ) : barPos.y - 0.19;
+    const looseY = Math.max(groundY + 0.04, barPos.y - 0.14);
+    car.anim = {
+      type: 'fall_retract',
+      t: 0,
+      dropDur: 0.28,
+      retractDur: 3.65,
+      startPos: barPos.clone(),
+      loosePos: new THREE.Vector3(looseX, looseY, looseZ),
+      startYaw: barYaw,
+    };
+  }
+
   // Static 1-draw-call anisotropic compressed-snow ribbon under non-ghost T-bar uptracks
   let tbarTracksMat = null;
   {
@@ -1635,6 +1661,32 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
       yaw = lerpAngleLocal(a.startYaw, cableYaw, ease);
       stemMax = 0.28 + (0.18 - 0.28) * ease;
       stemFrac = 0.60;
+    } else if (car.anim?.type === 'fall_retract') {
+      const a = car.anim;
+      if (a.t < a.dropDur) {
+        const p = Math.max(0, a.t / a.dropDur);
+        const dropEase = p * p;
+        sBar.lerpVectors(a.startPos, a.loosePos, dropEase);
+        const groundY = sampleTerrainY ? sampleTerrainY(sBar.x, sBar.z) : sBar.y - 0.04;
+        sBar.y = Math.max(sBar.y, groundY + 0.04);
+        yaw = a.startYaw + Math.sin(p * Math.PI * 0.5) * 0.45;
+        stemMax = 0.28;
+      } else {
+        const r = Math.min(1, (a.t - a.dropDur) / a.retractDur);
+        const ease = smooth01Local(r);
+        const retX = sPosOut.x;
+        const retY = sPosOut.y - 0.32;
+        const retZ = sPosOut.z;
+        const swing = Math.sin(r * Math.PI * 3.5) * (1 - r) * r * 0.11;
+        sBar.x = a.loosePos.x + (retX - a.loosePos.x) * ease - sDirOut.x * swing;
+        sBar.y = a.loosePos.y + (retY - a.loosePos.y) * ease;
+        sBar.z = a.loosePos.z + (retZ - a.loosePos.z) * ease - sDirOut.z * swing;
+        const groundY = sampleTerrainY ? sampleTerrainY(sBar.x, sBar.z) : sBar.y - 0.04;
+        sBar.y = Math.max(sBar.y, groundY + 0.04);
+        yaw = lerpAngleLocal(a.startYaw + 0.45, cableYaw, ease);
+        stemMax = 0.28 + (0.18 - 0.28) * ease;
+      }
+      stemFrac = 0.55;
     } else if (car.isBroken && car.brokenType === 'no_stem_stick') {
       // Broken bugel: dangling cable only (no orange stem, no perpendicular stick)
       sBar.set(sPosOut.x, sPosOut.y - 0.24, sPosOut.z);
@@ -1688,22 +1740,63 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
 
   function advanceLifts(dt) {
     for (const ls of liftSimData) {
-      if (!ls.active || ls.speedU === 0) continue;
+      if (!ls.active) continue;
+      if (ls.fallStop && !ls.isChair && !ls.isBabyLift && !ls.isGhost) {
+        const fs = ls.fallStop;
+        fs.jolt = Math.max(0, fs.jolt - dt * 4.5);
+        if (fs.state === 'STOP_DELAY') {
+          fs.t += dt;
+          if (fs.t >= 1.0) {
+            fs.state = 'STOPPED';
+            fs.t = 0;
+            ls.speedU = 0;
+          } else if (fs.t > 0.55) {
+            const brakeFrac = 1.0 - (fs.t - 0.55) / 0.45;
+            ls.speedU = ls.activeSpeedU * Math.max(0, brakeFrac);
+          } else {
+            ls.speedU = ls.activeSpeedU;
+          }
+        } else if (fs.state === 'STOPPED') {
+          fs.t += dt;
+          ls.speedU = 0;
+          if (fs.t >= 3.2) {
+            fs.state = 'RESTART';
+            fs.t = 0;
+            fs.jolt = 1.0;
+            ls.speedU = ls.activeSpeedU * 0.78;
+          }
+        } else if (fs.state === 'RESTART') {
+          fs.t += dt;
+          if (fs.t >= 0.14) {
+            fs.state = 'RUN';
+            fs.t = 0;
+            ls.speedU = ls.activeSpeedU;
+          } else {
+            ls.speedU = ls.activeSpeedU * (0.78 + 0.22 * (fs.t / 0.14));
+          }
+        }
+      }
       if (ls.isClosedLoop) {
-        ls.loopDist += dt * ls.speedU;
-        ls.phase = (ls.loopDist / ls.upCable.totalLen) % 1.0;
+        if (ls.speedU > 0) {
+          ls.loopDist += dt * ls.speedU;
+          ls.phase = (ls.loopDist / ls.upCable.totalLen) % 1.0;
+        }
         for (const car of ls.carriers) {
-          syncCarrierLoopPos(ls, car);
+          if (ls.speedU > 0) syncCarrierLoopPos(ls, car);
           if (car.anim) {
             car.anim.t += dt;
             const totalDur =
-              car.anim.type === 'ramp_throw' ? car.anim.fallDur + car.anim.retractDur : car.anim.dur;
+              car.anim.type === 'ramp_throw'
+                ? car.anim.fallDur + car.anim.retractDur
+                : car.anim.type === 'fall_retract'
+                ? car.anim.dropDur + car.anim.retractDur
+                : car.anim.dur;
             if (car.anim.t >= totalDur) {
               car.anim = null;
             }
           }
         }
-      } else {
+      } else if (ls.speedU > 0) {
         ls.phase = (ls.phase + (dt * ls.speedU) / ls.upCable.totalLen) % 1.0;
       }
     }
@@ -1716,6 +1809,11 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     if (ls.active === nextActive && (nextActive || !hideCarriers)) return nextActive;
     ls.active = nextActive;
     ls.speedU = nextActive ? ls.activeSpeedU : 0;
+    if (ls.fallStop) {
+      ls.fallStop.state = 'RUN';
+      ls.fallStop.t = 0;
+      ls.fallStop.jolt = 0;
+    }
     let chairsDirty = false;
     let tbarsDirty = false;
     let ghostTbarsDirty = false;
@@ -2007,6 +2105,8 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     sampleCableDistInto,
     startRampThrow,
     startGuideRetract,
+    startFallRetract,
+    triggerLiftFallStop,
     setLiftActive,
     setSnowVisible,
     setSeason,

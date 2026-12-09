@@ -2,6 +2,12 @@ import * as THREE from 'three';
 import { HIDDEN_MATRIX } from './culling.js';
 import { createSkierAvoidance } from './skierAvoidance.js';
 import { updateSkierPropulsion, decaySkierPropulsion } from './skierPropulsion.js';
+import {
+  initTbarSwayTraits,
+  resetTbarSwayOnBoard,
+  updateTbarRiderSway,
+  createTbarFallScheduler,
+} from './tbarFalls.js';
 
 // Feature toggle (#ifdef-style): set to false to completely disable winter pedestrians,
 // radio tower climbers, electrocution sparks, and night flashlights.
@@ -907,6 +913,8 @@ export function buildSkiersSimulation(
     sampleCableDistInto,
     startRampThrow,
     startGuideRetract,
+    startFallRetract,
+    triggerLiftFallStop,
   } = liftsController;
   const centerConfig = liftsController.centerConfig || { CENTER_1: true, CENTER_2: false };
   const routes = skiGraph.routes;
@@ -2142,6 +2150,7 @@ export function buildSkiersSimulation(
               sk.state !== 'SKIING' ||
               !sk.route ||
               !sk.posInitialized ||
+              sk.rejoiningRoute ||
               sk.standUpTimer > 0 ||
               sk.resumeBlend > 0
             ) {
@@ -2167,6 +2176,12 @@ export function buildSkiersSimulation(
               sk.state = 'FALLING';
               sk.fallPhase = 'SLIDING';
               sk.fallPhaseT = 0;
+              sk.fromTbarFall = false;
+              sk.rejoiningRoute = false;
+              sk.tbarFallLiftId = -1;
+              sk.fallMaxSlide = 6.5;
+              sk.fallLyingDur = 2.20;
+              sk.fallRightingDur = 0.65;
               sk.fallSide = Math.abs(sk.roll) > 0.05 ? Math.sign(sk.roll) : Math.random() < 0.5 ? -1 : 1;
               const v0 = Math.max(sk.isBaby ? 0.25 : 0.45, sk.lastMoveSpd);
               sk.fallVx = Math.sin(sk.moveYaw) * v0;
@@ -2324,12 +2339,26 @@ export function buildSkiersSimulation(
   }
   let tbarSeedCursor = 0;
 
+  const sRejoinHit = { route: null, segIdx: 0, dist: 0, pointX: 0, pointZ: 0, edgeDist: 0 };
+
   function randomizeRunLine(person) {
     person.laneBias = (Math.random() * 2 - 1) * 0.82;
     person.driftAmp = 0.18 + Math.random() * 0.24;
     person.driftFreq = 0.045 + Math.random() * 0.065;
     person.driftPhase = Math.random() * Math.PI * 2;
   }
+
+  const tbarFallScheduler = createTbarFallScheduler({
+    liftSimData,
+    routesByLift,
+    isLiftEnabled,
+    sampleCableDistInto,
+    sampleTerrainY,
+    sampleTerrainNormal,
+    startFallRetract,
+    triggerLiftFallStop,
+    randomizeRunLine,
+  });
 
   const l4Lift = liftSimData[4];
   const l4UpCarriers = l4Lift
@@ -2583,6 +2612,7 @@ export function buildSkiersSimulation(
       lastTrailBirth: 0,
       sprayAccum: Math.random(),
     };
+    initTbarSwayTraits(person);
     randomizeRunLine(person);
 
     const nLiftEnds = nL0Seed + nMidRouteSeed + nMidQueueSeed;
@@ -2702,7 +2732,14 @@ export function buildSkiersSimulation(
   for (const ls of liftSimData) {
     syncTbarBatch(ls, liftQueues[ls.id]);
   }
-  const skierAvoidance = createSkierAvoidance(skiers.length);
+  const bugelLiftMask = new Uint8Array(liftSimData.length);
+  for (let li = 0; li < liftSimData.length; li++) {
+    const ls = liftSimData[li];
+    if (!ls.isChair && !ls.isBabyLift && !ls.isGhost) {
+      bugelLiftMask[li] = 1;
+    }
+  }
+  const skierAvoidance = createSkierAvoidance(skiers.length, { bugelLiftMask });
 
   geos.stdBodyGeo.setAttribute('aHelmetColor', new THREE.InstancedBufferAttribute(stdHelmetBuf, 3));
   geos.aeroBodyGeo.setAttribute('aHelmetColor', new THREE.InstancedBufferAttribute(aeroHelmetBuf, 3));
@@ -4282,6 +4319,12 @@ export function buildSkiersSimulation(
       sk.fallLieAngle = 0;
       sk.hasLastTrail = false;
       sk.hasLastGrade = false;
+      sk.tbarSwayLat = 0;
+      sk.tbarSwayVelLat = 0;
+      sk.tbarSwayBlend = 0;
+      sk.fromTbarFall = false;
+      sk.rejoiningRoute = false;
+      sk.tbarFallLiftId = -1;
       randomizeRunLine(sk);
       sk.moveYaw = sk.yaw;
       sk.posInitialized = true;
@@ -4301,7 +4344,7 @@ export function buildSkiersSimulation(
 
     // 1. Pair waiting skiers & snowboarders onto passing empty uphill carriers
     for (const ls of liftSimData) {
-      if (!ls.active) continue;
+      if (!ls.active || ls.speedU < 0.05) continue;
       const q = liftQueues[ls.id];
       const mq = midQueues[ls.id];
       const midU = ls.midCableU;
@@ -4370,6 +4413,7 @@ export function buildSkiersSimulation(
                   sk.posInitialized = false;
                   sk.hasLastTrail = false;
                   sk.queueSnap = false;
+                  resetTbarSwayOnBoard(sk);
                   car.riders.push(sk);
                 }
                 car.curLagU = 0;
@@ -4438,23 +4482,25 @@ export function buildSkiersSimulation(
         const boardFrac = smoothstep(ls.boardU, ls.boardU + 0.032, sCarUp / Math.max(1e-4, upLen));
 
         let targetLag = TBAR_BASE_LAG_U;
-        for (let iter = 0; iter < 2; iter++) {
-          sampleCableDistInto(ls.upCable, Math.max(0, sCarUp - targetLag), sRiderPos, sRiderDir);
-          const hLen = Math.hypot(sRiderDir.x, sRiderDir.z) || 1.0;
-          const bx = sRiderPos.x - (sRiderDir.x / hLen) * 0.055;
-          const bz = sRiderPos.z - (sRiderDir.z / hLen) * 0.055;
-          const by = sampleTerrainY(bx, bz) + 0.19;
-          const dy = sCarPos.y - by;
-          const dh = Math.hypot(sCarPos.x - bx, sCarPos.z - bz);
-          if (dy > dh * TBAR_MAX_ROPE_TAN) {
-            const denom = Math.max(0.25, hLen - Math.max(0, sRiderDir.y) / TBAR_MAX_ROPE_TAN);
-            targetLag = Math.min(TBAR_MAX_LAG_U, targetLag + (dy / TBAR_MAX_ROPE_TAN - dh) / denom);
+        if (ls.speedU > 0.01) {
+          for (let iter = 0; iter < 2; iter++) {
+            sampleCableDistInto(ls.upCable, Math.max(0, sCarUp - targetLag), sRiderPos, sRiderDir);
+            const hLen = Math.hypot(sRiderDir.x, sRiderDir.z) || 1.0;
+            const bx = sRiderPos.x - (sRiderDir.x / hLen) * 0.055;
+            const bz = sRiderPos.z - (sRiderDir.z / hLen) * 0.055;
+            const by = sampleTerrainY(bx, bz) + 0.19;
+            const dy = sCarPos.y - by;
+            const dh = Math.hypot(sCarPos.x - bx, sCarPos.z - bz);
+            if (dy > dh * TBAR_MAX_ROPE_TAN) {
+              const denom = Math.max(0.25, hLen - Math.max(0, sRiderDir.y) / TBAR_MAX_ROPE_TAN);
+              targetLag = Math.min(TBAR_MAX_LAG_U, targetLag + (dy / TBAR_MAX_ROPE_TAN - dh) / denom);
+            }
           }
+          targetLag = (targetLag + (ls.fallStop?.jolt || 0) * 0.035) * boardFrac;
+          car.curLagU += (targetLag - car.curLagU) * Math.min(1, dt * 5.0);
+          car.riderS = Math.max(0, Math.min(upLen, sCarUp - car.curLagU));
         }
-        targetLag *= boardFrac;
-        car.curLagU += (targetLag - car.curLagU) * Math.min(1, dt * 5.0);
-        const sRider = Math.max(0, Math.min(upLen, sCarUp - car.curLagU));
-        car.riderS = sRider;
+        const sRider = car.riderS;
 
         if (sRider >= disembarkS || car.side === 'down' || car.side === 'bot_turn') {
           sampleCableDistInto(ls.upCable, Math.min(sRider, disembarkS), sRiderPos, sRiderDir);
@@ -4524,6 +4570,7 @@ export function buildSkiersSimulation(
     }
 
     fallHandler.update(dt);
+    tbarFallScheduler.update(dt);
 
     // 2. Advance every person
     for (let i = 0; i < skiers.length; i++) {
@@ -4854,6 +4901,7 @@ export function buildSkiersSimulation(
             }
           }
         } else {
+          updateTbarRiderSway(sk, ls, car, dt);
           sampleCableDistInto(ls.upCable, car.riderS, sRiderPos, sRiderDir);
           inVisual = forceVis || !culler || culler.isInVisualView(sRiderPos, 1.8);
           if (!inVisual) {
@@ -4866,22 +4914,33 @@ export function buildSkiersSimulation(
             const rx = -dirHz;
             const rz = dirHx;
 
-            const px = sRiderPos.x + rx * sk.slotOffset;
-            const pz = sRiderPos.z + rz * sk.slotOffset;
-            sk.yaw = Math.atan2(dirHx, dirHz);
+            const latOff = sk.slotOffset + sk.tbarSwayLat;
+            const px = sRiderPos.x + rx * latOff;
+            const pz = sRiderPos.z + rz * latOff;
+            const swayYaw = ls.speedU > 0.05 ? THREE.MathUtils.clamp(sk.tbarSwayVelLat * 1.15, -0.28, 0.28) : 0;
+            sk.yaw = wrapAngle(Math.atan2(dirHx, dirHz) + swayYaw);
             sk.bodyYaw = sk.yaw;
             sampleSkiSurface(px, pz, sk.yaw);
             sk.pos.set(px, sSkiSurf.y, pz);
             sk.skiPitch = sSkiSurf.pitch;
             sk.terrainRoll = sSkiSurf.terrainRoll;
-            sk.roll = 0;
+            sk.roll = ls.speedU > 0.05 ? THREE.MathUtils.clamp(-sk.tbarSwayVelLat * 0.45, -0.16, 0.16) : 0;
+            sk.posInitialized = true;
 
             if (!car.isOccupied) {
-              const barX = sRiderPos.x - dirHx * 0.055;
-              const barZ = sRiderPos.z - dirHz * 0.055;
+              let barLat = 0;
+              if (car.riders.length === 1) {
+                barLat = car.riders[0].tbarSwayLat * 0.85;
+              } else if (car.riders.length >= 2) {
+                const r0 = car.riders[0];
+                const r1 = car.riders[1];
+                barLat = 0.5 * (r0.slotOffset + r0.tbarSwayLat + r1.slotOffset + r1.tbarSwayLat);
+              }
+              const barX = sRiderPos.x - dirHx * 0.055 + rx * barLat;
+              const barZ = sRiderPos.z - dirHz * 0.055 + rz * barLat;
               const barGroundY = sampleTerrainY(barX, barZ);
               car.barPos.set(barX, barGroundY + 0.19, barZ);
-              car.barYaw = sk.yaw;
+              car.barYaw = Math.atan2(dirHx, dirHz);
               car.isOccupied = true;
             }
           }
@@ -4894,7 +4953,7 @@ export function buildSkiersSimulation(
           continue;
         }
 
-        sk.exitTimer += dt;
+        if (ls.speedU > 0.05) sk.exitTimer += dt;
         getCarrierPoseInto(ls, car, sCarPos, sCarDir);
 
         const moveAlpha = Math.min(1, dt * 3.8);
@@ -5056,11 +5115,17 @@ export function buildSkiersSimulation(
           const tipT = smoothstep(0, 0.28, sk.fallPhaseT);
           sk.fallLieAngle = THREE.MathUtils.lerp(sk.fallStartAngle, sk.fallSide * 1.48, tipT);
 
-          const gPull = 2.55;
+          const gPull = sk.fromTbarFall ? 1.45 : 2.55;
           sk.fallVx += sNormal.x * gPull * dt;
           sk.fallVz += sNormal.z * gPull * dt;
           const spd = Math.hypot(sk.fallVx, sk.fallVz);
-          const extraStopBrake = sk.fallPhaseT > 4.2 ? (sk.fallPhaseT - 4.2) * 1.4 : 0;
+          const extraStopBrake = sk.fromTbarFall
+            ? sk.fallPhaseT > 0.32
+              ? (sk.fallPhaseT - 0.32) * 3.8
+              : 0
+            : sk.fallPhaseT > 4.2
+              ? (sk.fallPhaseT - 4.2) * 1.4
+              : 0;
           const decel = (1.38 + 0.34 * spd + extraStopBrake) * dt;
           if (spd <= decel || spd < 0.04) {
             sk.fallVx = 0;
@@ -5073,26 +5138,28 @@ export function buildSkiersSimulation(
 
           sk.pos.x += sk.fallVx * dt;
           sk.pos.z += sk.fallVz * dt;
-          projectOntoRouteInto(rt, sk.pos.x, sk.pos.z, sk.segIdx, sProj);
-          sk.segIdx = sProj.segIdx;
-          sk.dist = Math.min(rt.totalLen - 1.0, Math.max(0, Math.max(sk.dist, sProj.dist)));
+          if (!sk.fromTbarFall) {
+            projectOntoRouteInto(rt, sk.pos.x, sk.pos.z, sk.segIdx, sProj);
+            sk.segIdx = sProj.segIdx;
+            sk.dist = Math.min(rt.totalLen - 1.0, Math.max(0, Math.max(sk.dist, sProj.dist)));
 
-          const gk = sk.segIdx;
-          const gt = sProj.t;
-          const gpx = rt.pts[gk].x + (rt.pts[gk + 1].x - rt.pts[gk].x) * gt;
-          const gpz = rt.pts[gk].z + (rt.pts[gk + 1].z - rt.pts[gk].z) * gt;
-          const grx = rt.rightX[gk] + (rt.rightX[gk + 1] - rt.rightX[gk]) * gt;
-          const grz = rt.rightZ[gk] + (rt.rightZ[gk + 1] - rt.rightZ[gk]) * gt;
-          const gLW = rt.leftWidths[gk] + (rt.leftWidths[gk + 1] - rt.leftWidths[gk]) * gt;
-          const gRW = rt.rightWidths[gk] + (rt.rightWidths[gk + 1] - rt.rightWidths[gk]) * gt;
-          const latErr = (sk.pos.x - gpx) * grx + (sk.pos.z - gpz) * grz;
-          const minLat = -(gLW + 0.35);
-          const maxLat = gRW + 0.35;
-          if (latErr < minLat || latErr > maxLat) {
-            const clampedLat = THREE.MathUtils.clamp(latErr, minLat, maxLat);
-            const corr = clampedLat - latErr;
-            sk.pos.x += grx * corr;
-            sk.pos.z += grz * corr;
+            const gk = sk.segIdx;
+            const gt = sProj.t;
+            const gpx = rt.pts[gk].x + (rt.pts[gk + 1].x - rt.pts[gk].x) * gt;
+            const gpz = rt.pts[gk].z + (rt.pts[gk + 1].z - rt.pts[gk].z) * gt;
+            const grx = rt.rightX[gk] + (rt.rightX[gk + 1] - rt.rightX[gk]) * gt;
+            const grz = rt.rightZ[gk] + (rt.rightZ[gk + 1] - rt.rightZ[gk]) * gt;
+            const gLW = rt.leftWidths[gk] + (rt.leftWidths[gk + 1] - rt.leftWidths[gk]) * gt;
+            const gRW = rt.rightWidths[gk] + (rt.rightWidths[gk + 1] - rt.rightWidths[gk]) * gt;
+            const latErr = (sk.pos.x - gpx) * grx + (sk.pos.z - gpz) * grz;
+            const minLat = -(gLW + 0.35);
+            const maxLat = gRW + 0.35;
+            if (latErr < minLat || latErr > maxLat) {
+              const clampedLat = THREE.MathUtils.clamp(latErr, minLat, maxLat);
+              const corr = clampedLat - latErr;
+              sk.pos.x += grx * corr;
+              sk.pos.z += grz * corr;
+            }
           }
           pushOutOfHuts(sk.pos);
 
@@ -5114,7 +5181,9 @@ export function buildSkiersSimulation(
             sk.hasLastTrail = false;
           }
 
-          if ((curSpdF <= 0.05 && sk.fallPhaseT >= 0.40) || sk.fallPhaseT >= 6.5) {
+          const maxSlideDur = sk.fallMaxSlide || 6.5;
+          const minSlideDur = sk.fromTbarFall ? 0.35 : 0.40;
+          if ((curSpdF <= 0.05 && sk.fallPhaseT >= minSlideDur) || sk.fallPhaseT >= maxSlideDur) {
             sk.fallVx = 0;
             sk.fallVz = 0;
             sk.fallLieAngle = sk.fallSide * 1.48;
@@ -5126,10 +5195,12 @@ export function buildSkiersSimulation(
           sk.fallVx = 0;
           sk.fallVz = 0;
           sk.fallLieAngle = sk.fallSide * 1.48;
-          sk.squatAmt = smoothstep(1.65, 2.20, sk.fallPhaseT);
+          const lyingDur = sk.fallLyingDur || 2.20;
+          const squatStart = Math.max(0.08, lyingDur - 0.55);
+          sk.squatAmt = smoothstep(squatStart, lyingDur, sk.fallPhaseT);
           sk.pos.y = sampleTerrainY(sk.pos.x, sk.pos.z) + 0.016 - (1 - sk.scale) * 0.010;
           inVisual = forceVis || !culler || culler.isInVisualView(sk.pos, 1.4);
-          if (sk.fallPhaseT >= 2.20) {
+          if (sk.fallPhaseT >= lyingDur) {
             sk.squatAmt = 1.0;
             sk.fallPhase = 'RIGHTING';
             sk.fallPhaseT = 0;
@@ -5139,23 +5210,48 @@ export function buildSkiersSimulation(
           sk.fallVx = 0;
           sk.fallVz = 0;
           sk.squatAmt = 1.0;
-          const rightT = smoothstep(0, 0.65, sk.fallPhaseT);
+          const rightDur = sk.fallRightingDur || 0.65;
+          const rightT = smoothstep(0, rightDur, sk.fallPhaseT);
           sk.fallLieAngle = sk.fallSide * 1.48 * (1.0 - rightT);
           sk.pos.y = sampleTerrainY(sk.pos.x, sk.pos.z) + 0.016 - (1 - sk.scale) * 0.010;
           inVisual = forceVis || !culler || culler.isInVisualView(sk.pos, 1.4);
-          if (sk.fallPhaseT >= 0.65) {
+          if (sk.fallPhaseT >= rightDur) {
             sk.state = 'SKIING';
             sk.fallPhase = '';
             sk.fallLieAngle = 0;
             sk.squatAmt = 1.0;
-            sk.standUpDur = 1.15;
-            sk.standUpTimer = 1.15;
             sk.posInitialized = true;
-            sk.moveYaw = sk.yaw;
-            sk.curSpeed = sk.desiredSpeed * 0.18;
-            sk.accelStart = 0.20;
-            sk.accelDuration = 1.6;
-            sk.accelTimer = 1.6;
+            if (sk.fromTbarFall) {
+              const choseElev = tbarFallScheduler.choosePostTbarFallRouteInto(sk, sRejoinHit);
+              if (sRejoinHit.route) {
+                sk.route = sRejoinHit.route;
+                sk.segIdx = sRejoinHit.segIdx;
+                sk.dist = sRejoinHit.dist;
+                sk.centerDecided = false;
+                randomizeRunLine(sk);
+              }
+              sk.rejoiningRoute = !choseElev;
+              sk.elevSwitchTimer = 0.25;
+              sk.fromTbarFall = false;
+              sk.tbarFallLiftId = -1;
+              sk.standUpDur = 0.55;
+              sk.standUpTimer = 0.55;
+              const dxR = sRejoinHit.pointX - sk.pos.x;
+              const dzR = sRejoinHit.pointZ - sk.pos.z;
+              sk.moveYaw = dxR * dxR + dzR * dzR > 0.0064 ? Math.atan2(dxR, dzR) : sk.yaw;
+              sk.curSpeed = sk.desiredSpeed * 0.32;
+              sk.accelStart = 0.35;
+              sk.accelDuration = 1.1;
+              sk.accelTimer = 1.1;
+            } else {
+              sk.standUpDur = 1.15;
+              sk.standUpTimer = 1.15;
+              sk.moveYaw = sk.yaw;
+              sk.curSpeed = sk.desiredSpeed * 0.18;
+              sk.accelStart = 0.20;
+              sk.accelDuration = 1.6;
+              sk.accelTimer = 1.6;
+            }
             sk.resumeBlend = 1.2;
             sk.pauseCooldown = 14 + Math.random() * 18;
             sk.hasLastTrail = false;
@@ -5192,7 +5288,7 @@ export function buildSkiersSimulation(
             sk.route = chosen;
           }
         }
-        const rt = sk.route;
+        let rt = sk.route;
         if (!sk.posInitialized) {
           const initHalfW = sampleRouteInto(rt, sk.dist, sCurPos, sCurDir, sCurWidths, sCurRight);
           const initLat = computeCorridorLatInto(sk, rt, sk.dist, initHalfW, sCurWidths, sLatInfo).lat;
@@ -5206,6 +5302,21 @@ export function buildSkiersSimulation(
           sk.carveEffort = 0;
           sk.hasLastGrade = false;
           sk.posInitialized = true;
+        }
+        if (rt.isElevatorReturn) {
+          sk.elevSwitchTimer -= dt;
+          if (sk.elevSwitchTimer <= 0 && rt.totalLen - sk.dist > 6.0) {
+            sk.elevSwitchTimer = 0.25;
+            if (tbarFallScheduler.findNearbyNonElevatorRouteInto(sk.pos.x, sk.pos.y, sk.pos.z, sk.isSnowboarder, sRejoinHit)) {
+              rt = sRejoinHit.route;
+              sk.route = rt;
+              sk.segIdx = sRejoinHit.segIdx;
+              sk.dist = sRejoinHit.dist;
+              sk.centerDecided = false;
+              randomizeRunLine(sk);
+              sk.rejoiningRoute = sRejoinHit.edgeDist > 0.05;
+            }
+          }
         }
 
         const maxSegCur = rt.pts.length - 2;
@@ -5229,7 +5340,9 @@ export function buildSkiersSimulation(
         const endCarveFade = Math.min(1.0, (rt.totalLen - sk.dist) / 5.5);
         const roomScale = onCenter2Tail ? 0 : smoothstep(0.26, 0.72, curHalfW) * startFade * endCarveFade;
 
-        const lookAhead = onCenter2Tail
+        const lookAhead = sk.rejoiningRoute
+          ? Math.max(1.5, Math.min(4.5, Math.abs(curLatErr) * 0.45))
+          : onCenter2Tail
           ? 0.55
           : curHalfW < 0.28 || rt.totalLen - sk.dist < 4.5
             ? 0.85
@@ -5240,7 +5353,7 @@ export function buildSkiersSimulation(
         const safeRightW = Math.min(curRightW, sWidths.rightW);
         const latInfo = computeCorridorLatInto(sk, rt, dLook, lookHalfW, sWidths, sLatInfo);
         let latTarget = latInfo.lat;
-        if (sk.avoidLiftTrack && dLook > 2.8 && rt.totalLen - dLook > 2.8 && curHalfW > 0.35) {
+        if (sk.avoidLiftTrack && !rt.isElevatorReturn && dLook > 2.8 && rt.totalLen - dLook > 2.8 && curHalfW > 0.35) {
           latTarget = discourageTbarCorridor(
             sLookPos.x,
             sLookPos.z,
@@ -5265,7 +5378,8 @@ export function buildSkiersSimulation(
         const aeroCap = sk.isAero ? 0.55 : 1.0;
         const targetCarve =
           THREE.MathUtils.clamp((0.12 * sk.swivelTrait + slopeExcess * 0.78 + speedExcess * 1.15) * aeroCap, 0, 1.0) *
-          roomScale;
+          roomScale *
+          (sk.rejoiningRoute ? 0.35 : 1.0);
         sk.carveEffort += (targetCarve - sk.carveEffort) * Math.min(1, dt * 3.2);
 
         const widthFreqBoost = curHalfW < 0.80 ? 1.35 : 1.0;
@@ -5315,7 +5429,7 @@ export function buildSkiersSimulation(
         const fwdX = Math.sin(sk.moveYaw);
         const fwdZ = Math.cos(sk.moveYaw);
 
-        sk.pos.y = curPosY;
+        sk.pos.y = sk.rejoiningRoute ? sampleTerrainY(sk.pos.x, sk.pos.z) + 0.016 : curPosY;
         inVisual = forceVis || !culler || culler.isInVisualView(sk.pos, 1.2);
         const inTrail = inVisual || !culler || culler.isInTrailView(sk.pos, 1.5);
 
@@ -5344,6 +5458,8 @@ export function buildSkiersSimulation(
             : sk.desiredSpeed * 0.62 * (1.0 - crossFactor * 0.45);
         const flatTarget = onCenter2Tail
           ? Math.max(baseFlatTarget, sk.desiredSpeed * 0.90)
+          : sk.rejoiningRoute
+          ? Math.max(baseFlatTarget, sk.desiredSpeed * 0.65)
           : baseFlatTarget;
         updateSkierPropulsion(sk, {
           dt,
@@ -5399,27 +5515,43 @@ export function buildSkiersSimulation(
         }
         projectOntoRouteInto(rt, sk.pos.x, sk.pos.z, sk.segIdx, sProj);
         sk.segIdx = sProj.segIdx;
-        sk.dist = Math.max(sk.dist + curSpd * dt * 0.10, Math.min(rt.totalLen, sProj.dist));
+        if (sk.rejoiningRoute) {
+          sk.dist = Math.min(rt.totalLen, Math.max(sk.dist, sProj.dist));
+          const rk = sk.segIdx;
+          const rtT = sProj.t;
+          const rpx = rt.pts[rk].x + (rt.pts[rk + 1].x - rt.pts[rk].x) * rtT;
+          const rpz = rt.pts[rk].z + (rt.pts[rk + 1].z - rt.pts[rk].z) * rtT;
+          const rrx = rt.rightX[rk] + (rt.rightX[rk + 1] - rt.rightX[rk]) * rtT;
+          const rrz = rt.rightZ[rk] + (rt.rightZ[rk + 1] - rt.rightZ[rk]) * rtT;
+          const rLW = rt.leftWidths[rk] + (rt.leftWidths[rk + 1] - rt.leftWidths[rk]) * rtT;
+          const rRW = rt.rightWidths[rk] + (rt.rightWidths[rk + 1] - rt.rightWidths[rk]) * rtT;
+          const rLatErr = (sk.pos.x - rpx) * rrx + (sk.pos.z - rpz) * rrz;
+          if ((rLatErr >= -rLW && rLatErr <= rRW) || sk.dist >= rt.totalLen - 2.0) {
+            sk.rejoiningRoute = false;
+          }
+        } else {
+          sk.dist = Math.max(sk.dist + curSpd * dt * 0.10, Math.min(rt.totalLen, sProj.dist));
 
-        if (curHalfW < 0.28 || curLatErr < -curLeftW || curLatErr > curRightW) {
-          const gk = sk.segIdx;
-          const gt = sProj.t;
-          const gpx = rt.pts[gk].x + (rt.pts[gk + 1].x - rt.pts[gk].x) * gt;
-          const gpz = rt.pts[gk].z + (rt.pts[gk + 1].z - rt.pts[gk].z) * gt;
-          const grx = rt.rightX[gk] + (rt.rightX[gk + 1] - rt.rightX[gk]) * gt;
-          const grz = rt.rightZ[gk] + (rt.rightZ[gk + 1] - rt.rightZ[gk]) * gt;
-          const gLW = rt.leftWidths[gk] + (rt.leftWidths[gk + 1] - rt.leftWidths[gk]) * gt;
-          const gRW = rt.rightWidths[gk] + (rt.rightWidths[gk + 1] - rt.rightWidths[gk]) * gt;
-          const dxE = sk.pos.x - gpx;
-          const dzE = sk.pos.z - gpz;
-          const latErr = dxE * grx + dzE * grz;
-          const minLat = -(gLW + 0.02);
-          const maxLat = gRW + 0.02;
-          if (latErr < minLat || latErr > maxLat) {
-            const clampedLat = THREE.MathUtils.clamp(latErr, minLat, maxLat);
-            const corr = (clampedLat - latErr) * Math.min(1, dt * 10.0);
-            sk.pos.x += grx * corr;
-            sk.pos.z += grz * corr;
+          if (curHalfW < 0.28 || curLatErr < -curLeftW || curLatErr > curRightW) {
+            const gk = sk.segIdx;
+            const gt = sProj.t;
+            const gpx = rt.pts[gk].x + (rt.pts[gk + 1].x - rt.pts[gk].x) * gt;
+            const gpz = rt.pts[gk].z + (rt.pts[gk + 1].z - rt.pts[gk].z) * gt;
+            const grx = rt.rightX[gk] + (rt.rightX[gk + 1] - rt.rightX[gk]) * gt;
+            const grz = rt.rightZ[gk] + (rt.rightZ[gk + 1] - rt.rightZ[gk]) * gt;
+            const gLW = rt.leftWidths[gk] + (rt.leftWidths[gk + 1] - rt.leftWidths[gk]) * gt;
+            const gRW = rt.rightWidths[gk] + (rt.rightWidths[gk + 1] - rt.rightWidths[gk]) * gt;
+            const dxE = sk.pos.x - gpx;
+            const dzE = sk.pos.z - gpz;
+            const latErr = dxE * grx + dzE * grz;
+            const minLat = -(gLW + 0.02);
+            const maxLat = gRW + 0.02;
+            if (latErr < minLat || latErr > maxLat) {
+              const clampedLat = THREE.MathUtils.clamp(latErr, minLat, maxLat);
+              const corr = (clampedLat - latErr) * Math.min(1, dt * 10.0);
+              sk.pos.x += grx * corr;
+              sk.pos.z += grz * corr;
+            }
           }
         }
         pushOutOfHuts(sk.pos);
@@ -5447,9 +5579,20 @@ export function buildSkiersSimulation(
           sk.hasLastTrail = false;
           sk.hasLastGrade = false;
           sk.posInitialized = false;
+          sk.rejoiningRoute = false;
+          sk.fromTbarFall = false;
           sk.squatAmt = 0;
           sk.standUpTimer = 0;
           sk.fallLieAngle = 0;
+          if (rt.isElevatorReturn) {
+            const nextLift = rt.to_lift;
+            sk.state = 'QUEUE';
+            sk.liftId = nextLift;
+            sk.queueSnap = false;
+            liftQueues[nextLift].unshift(sk);
+            syncTbarBatch(liftSimData[nextLift], liftQueues[nextLift]);
+            continue;
+          }
           if (rt.continue_from_lift != null && !sk.isBaby && !sk.isGhost) {
             const contRt = pickRoute(rt.continue_from_lift, sk.isSnowboarder, false);
             if (contRt) {
@@ -5533,7 +5676,7 @@ export function buildSkiersSimulation(
           const carveIntensity = Math.min(1.0, Math.sin(Math.min(slipAngle, Math.PI * 0.5)) * 1.4 + Math.abs(sk.roll) * 1.6);
 
           if (inVisual) {
-            if (curHalfW < 0.10) {
+            if (curHalfW < 0.10 && !sk.rejoiningRoute) {
               const groundY = sampleTerrainY(px, pz);
               sk.pos.y = Math.max(groundY + 0.014, curPosY);
               const curDirY = (rt.pts[kCur + 1].y - rt.pts[kCur].y) / segLenCur;
@@ -5572,6 +5715,8 @@ export function buildSkiersSimulation(
         sk.pauseCooldown -= dt;
         if (
           !sk.isBaby &&
+          !sk.rejoiningRoute &&
+          !rt.isElevatorReturn &&
           sk.pauseCooldown <= 0 &&
           sk.resumeBlend <= 0 &&
           curHalfW > 0.35 &&

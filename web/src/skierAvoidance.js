@@ -15,6 +15,7 @@ export function createSkierAvoidance(
     maxPushStep = 0.09,
     yieldDistU = 0.85,
     minSpeedScale = 0.62,
+    bugelLiftMask = null,
   } = {}
 ) {
   const camRadiusSq = camRadiusU * camRadiusU;
@@ -54,13 +55,18 @@ export function createSkierAvoidance(
       const movable =
         (sk.state === 'SKIING' || sk.state === 'BRAKING') &&
         sk.posInitialized &&
-        (sk.lastHalfW ?? 1.0) >= 0.14;
+        ((sk.lastHalfW ?? 1.0) >= 0.14 || sk.rejoiningRoute || Boolean(sk.route?.isElevatorReturn));
+      const onBugel =
+        (sk.state === 'RIDING' || sk.state === 'EXIT_GUIDE') &&
+        sk.posInitialized &&
+        Boolean(bugelLiftMask && bugelLiftMask[sk.liftId]);
       const obstacle =
         !movable &&
         (sk.state === 'RESTING' ||
           sk.state === 'FALLING' ||
           sk.state === 'QUEUE' ||
-          sk.state === 'QUEUE_MID');
+          sk.state === 'QUEUE_MID' ||
+          onBugel);
       if (!movable && !obstacle) continue;
 
       const dxC = sk.pos.x - camX;
