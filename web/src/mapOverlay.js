@@ -24,8 +24,9 @@ const VERTEX_SHADER = /* glsl */ `
 const FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uColor;
   uniform float uOpacity;
+  uniform float uFade;
   void main() {
-    gl_FragColor = vec4(uColor, uOpacity);
+    gl_FragColor = vec4(uColor, uOpacity * uFade);
   }
 `;
 
@@ -46,6 +47,7 @@ const TRAIL_VERTEX_SHADER = /* glsl */ `
 const TRAIL_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uColor;
   uniform float uOpacity;
+  uniform float uFade;
   uniform vec3 uCasingColor;
   uniform float uCasingOpacity;
   varying float vAcross;
@@ -55,14 +57,15 @@ const TRAIL_FRAGMENT_SHADER = /* glsl */ `
     float t = smoothstep(vCoreFrac - 0.04, vCoreFrac + 0.04, d);
     vec3 col = mix(uColor, uCasingColor, t);
     float alpha = mix(uOpacity, uCasingOpacity, t);
-    gl_FragColor = vec4(col, alpha);
+    gl_FragColor = vec4(col, alpha * uFade);
   }
 `;
 
-function createRibbonMaterial(colorHex, opacity, sharedWidthUniform) {
+function createRibbonMaterial(colorHex, opacity, sharedWidthUniform, sharedFadeUniform) {
   return new THREE.ShaderMaterial({
     uniforms: {
       uWidthScale: sharedWidthUniform,
+      uFade: sharedFadeUniform,
       uColor: { value: new THREE.Color(colorHex) },
       uOpacity: { value: opacity },
     },
@@ -76,10 +79,11 @@ function createRibbonMaterial(colorHex, opacity, sharedWidthUniform) {
   });
 }
 
-function createCasedTrailMaterial(colorHex, opacity, casingHex, casingOpacity, sharedWidthUniform) {
+function createCasedTrailMaterial(colorHex, opacity, casingHex, casingOpacity, sharedWidthUniform, sharedFadeUniform) {
   return new THREE.ShaderMaterial({
     uniforms: {
       uWidthScale: sharedWidthUniform,
+      uFade: sharedFadeUniform,
       uColor: { value: new THREE.Color(colorHex) },
       uOpacity: { value: opacity },
       uCasingColor: { value: new THREE.Color(casingHex) },
@@ -375,6 +379,7 @@ export function buildMapOverlay({ mapRoutesData, sampleTerrainY, horizonMesh = n
 
   const features = mapRoutesData?.features || [];
   const sharedWidthUniform = { value: 1.0 };
+  const sharedFadeUniform = { value: 1.0 };
 
   const raycaster = horizonMesh ? new THREE.Raycaster() : null;
   const rayOrigin = new THREE.Vector3();
@@ -576,7 +581,7 @@ export function buildMapOverlay({ mapRoutesData, sampleTerrainY, horizonMesh = n
   const addLayerMesh = (buf, colorHex, opacity, renderOrder) => {
     if (buf.idx.length === 0) return;
     const geo = buildGeometryFromBuffers(buf.pos, buf.side, buf.idx);
-    const mat = createRibbonMaterial(colorHex, opacity, sharedWidthUniform);
+    const mat = createRibbonMaterial(colorHex, opacity, sharedWidthUniform, sharedFadeUniform);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.renderOrder = renderOrder;
     mesh.frustumCulled = false;
@@ -587,7 +592,7 @@ export function buildMapOverlay({ mapRoutesData, sampleTerrainY, horizonMesh = n
   const addCasedTrailMesh = (buf, colorHex, opacity, casingHex, casingOpacity, renderOrder) => {
     if (buf.idx.length === 0) return;
     const geo = buildGeometryFromBuffers(buf.pos, buf.side, buf.idx, buf.edge);
-    const mat = createCasedTrailMaterial(colorHex, opacity, casingHex, casingOpacity, sharedWidthUniform);
+    const mat = createCasedTrailMaterial(colorHex, opacity, casingHex, casingOpacity, sharedWidthUniform, sharedFadeUniform);
     const mesh = new THREE.Mesh(geo, mat);
     mesh.renderOrder = renderOrder;
     mesh.frustumCulled = false;
@@ -652,13 +657,25 @@ export function buildMapOverlay({ mapRoutesData, sampleTerrainY, horizonMesh = n
     return false;
   }
 
+  function setFade(alpha) {
+    const a = THREE.MathUtils.clamp(alpha, 0, 1);
+    sharedFadeUniform.value = a;
+    if (labelsCanvas) {
+      labelsCanvas.style.opacity = String(a);
+    }
+  }
+
   function setVisible(visible) {
     const show = Boolean(visible);
     group.visible = show;
     if (labelsCanvas) {
       labelsCanvas.style.display = show ? 'block' : 'none';
     }
-    if (show) lastRenderSig = '';
+    if (!show) {
+      setFade(1);
+    } else {
+      lastRenderSig = '';
+    }
   }
 
   function update(camera, camDist, fitDist, forceRedraw = false) {
@@ -886,6 +903,7 @@ export function buildMapOverlay({ mapRoutesData, sampleTerrainY, horizonMesh = n
   return {
     group,
     bounds,
+    setFade,
     setVisible,
     update,
     dispose,

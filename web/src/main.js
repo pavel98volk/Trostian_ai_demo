@@ -23,6 +23,15 @@ import { buildChunkedForest } from './forest.js';
 import { createShadowSystem } from './shadows.js';
 import { createMacroDofEffect } from './macroDof.js';
 import { buildMapOverlay, MAP_AZIMUTH_RAD, MAP_POLAR_RAD } from './mapOverlay.js';
+import {
+  NORMAL_FOV,
+  MAP_FOV,
+  easeInOutCubic,
+  createMapTransitionState,
+  initMapTransition,
+  sampleMapTransition,
+  sampleMapExitTransition,
+} from './mapTransition.js';
 import { createStreamField, prepareSpringCarveData, buildStreamsWaterMesh } from './springs.js';
 import { buildChunkedTerrain } from './terrain.js';
 import { createPerfProfiler } from './perf.js';
@@ -91,7 +100,7 @@ async function init() {
   const scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2('#d2e2f2', NORMAL_FOG_DENSITY);
 
-  const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.5, 4000);
+  const camera = new THREE.PerspectiveCamera(NORMAL_FOV, window.innerWidth / window.innerHeight, 0.5, 4000);
 
   let currentTimeH = DEFAULT_TIME_H;
   const initTod = evaluateTimeOfDay(currentTimeH);
@@ -761,7 +770,7 @@ async function init() {
   function computeMapFitPose(outTarget, outCamPos) {
     const b = mapOverlay.bounds;
     outTarget.set(b.centerX, b.centerY, b.centerZ);
-    const vFov = THREE.MathUtils.degToRad(camera.fov);
+    const vFov = THREE.MathUtils.degToRad(MAP_FOV);
     const tanHalfV = Math.max(1e-4, Math.tan(vFov * 0.5));
     const tanHalfH = Math.max(1e-4, tanHalfV * camera.aspect);
     const distH = (b.spanW * 0.5 * 1.05) / tanHalfH;
@@ -874,7 +883,18 @@ async function init() {
 
   function enterMapMode({ immediate = false } = {}) {
     hud.closeMenus();
-    if (flyMode) exitFlyCleanup();
+    transFromMap = false;
+    const wasAlreadyMap = mapMode;
+    const wasFly = flyMode;
+    const startFog = scene.fog.density;
+    if (wasFly) {
+      sFlyStartFwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
+      sStartTgt.copy(camera.position).addScaledVector(sFlyStartFwd, 40);
+      sStartTgt.y = Math.max(sStartTgt.y, sampleTerrainY(sStartTgt.x, sStartTgt.z));
+      exitFlyCleanup();
+    } else {
+      sStartTgt.copy(controls.target);
+    }
     if (activeMode === 'mount' && transMode !== 'to_mount') {
       savedMountCamPos.copy(camera.position);
       savedMountTarget.copy(mountPivot);
@@ -888,9 +908,7 @@ async function init() {
     mapMode = true;
     applyEffectiveLowGraphics({ skipForestBake: true });
     hud.setMapModeActive(true);
-    mapOverlay.setVisible(true);
     setSimulationVisible(false);
-    scene.fog.density = MAP_FOG_DENSITY;
     renderer.domElement.style.cursor = 'grab';
 
     mapFitDist = computeMapFitPose(transEndTgt, transEndCam);
@@ -917,6 +935,13 @@ async function init() {
 
     if (immediate) {
       transMode = 'none';
+      if (Math.abs(camera.fov - MAP_FOV) > 1e-3) {
+        camera.fov = MAP_FOV;
+        camera.updateProjectionMatrix();
+      }
+      scene.fog.density = MAP_FOG_DENSITY;
+      mapOverlay.setFade(1);
+      mapOverlay.setVisible(true);
       controls.target.copy(transEndTgt);
       camera.position.copy(transEndCam);
       camera.quaternion.copy(transEndQuat);
@@ -930,21 +955,39 @@ async function init() {
       controls.zoomToCursor = false;
       transMode = 'to_map';
       transElapsed = 0;
-      transDuration = 0.85;
+      transDuration = wasAlreadyMap ? 0.75 : 1.45;
       transStartCam.copy(camera.position);
-      transStartTgt.copy(controls.target);
+      transStartTgt.copy(sStartTgt);
       transStartQuat.copy(camera.quaternion);
+      transStartFov = camera.fov;
+      transEndFov = MAP_FOV;
+      initMapTransition(mapTransState, {
+        startCam: transStartCam,
+        startTgt: transStartTgt,
+        endCam: transEndCam,
+        endTgt: transEndTgt,
+        startFov: camera.fov,
+        endFov: MAP_FOV,
+        startFog,
+        endFog: MAP_FOG_DENSITY,
+        alreadyInMap: wasAlreadyMap,
+      });
+      mapOverlay.setFade(wasAlreadyMap ? 1 : 0);
+      mapOverlay.setVisible(true);
     }
     updateModeSliderUI('map', !immediate);
   }
 
-  function exitMapMode() {
+  function exitMapMode({ keepOverlayForFade = false } = {}) {
     if (!mapMode) return;
     mapCtxMenu.close();
     mapMode = false;
     hud.setMapModeActive(false);
-    mapOverlay.setVisible(false);
-    scene.fog.density = NORMAL_FOG_DENSITY;
+    if (!keepOverlayForFade) {
+      mapOverlay.setFade(1);
+      mapOverlay.setVisible(false);
+      scene.fog.density = NORMAL_FOG_DENSITY;
+    }
     restore3DControls();
     applyEffectiveLowGraphics();
     if (simInitialized) {
@@ -952,16 +995,51 @@ async function init() {
     }
   }
 
+  function startFromMapTransition(duration = 1.45) {
+    transFromMap = true;
+    transDuration = duration;
+    initMapTransition(mapTransState, {
+      startCam: transStartCam,
+      startTgt: transStartTgt,
+      endCam: transEndCam,
+      endTgt: transEndTgt,
+      startFov: camera.fov,
+      endFov: NORMAL_FOV,
+      startFog: scene.fog.density,
+      endFog: NORMAL_FOG_DENSITY,
+      alreadyInMap: false,
+    });
+  }
+
   // Smooth camera transition state ('none' | 'to_follow' | 'to_follow_dog' | 'to_inspect' | 'to_mount' | 'to_map')
   let transMode = 'none';
+  let transFromMap = false;
   let transElapsed = 0;
   let transDuration = 0.7;
+  let transStartFov = NORMAL_FOV;
+  let transEndFov = NORMAL_FOV;
   const transStartCam = new THREE.Vector3();
   const transStartTgt = new THREE.Vector3();
   const transEndCam = new THREE.Vector3();
   const transEndTgt = new THREE.Vector3();
   const transStartQuat = new THREE.Quaternion();
   const transEndQuat = new THREE.Quaternion();
+  const mapTransState = createMapTransitionState();
+  const sMapTransOut = {
+    tgtX: 0,
+    tgtY: 0,
+    tgtZ: 0,
+    camX: 0,
+    camY: 0,
+    camZ: 0,
+    fov: NORMAL_FOV,
+    fog: NORMAL_FOG_DENSITY,
+    overlayFade: 1,
+    lookBlend: 1,
+  };
+  const sMapLookQuat = new THREE.Quaternion();
+  const sFlyStartFwd = new THREE.Vector3();
+  const sStartTgt = new THREE.Vector3();
   let lastStatusUpdate = 0;
 
   // ---- Floating camera (free-fly) mode ----
@@ -1021,6 +1099,13 @@ async function init() {
     inspectTarget = null;
     customFocusPoint = null;
     transMode = 'none';
+    transFromMap = false;
+    if (mapOverlay.group.visible) mapOverlay.setVisible(false);
+    scene.fog.density = NORMAL_FOG_DENSITY;
+    if (Math.abs(camera.fov - NORMAL_FOV) > 1e-3) {
+      camera.fov = NORMAL_FOV;
+      camera.updateProjectionMatrix();
+    }
     hud.setFollowPillVisible(false);
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
     flyEuler.setFromQuaternion(camera.quaternion, 'YXZ');
@@ -1197,10 +1282,14 @@ async function init() {
     return pool[Math.floor(Math.random() * pool.length)];
   }
 
-  function enterFollowMode(skierId) {
+  function enterFollowMode(skierId, { fromMap = false } = {}) {
     const sk = skiersCtrl.getActivePeople()[skierId];
     if (!sk) return;
 
+    if (mapMode) {
+      fromMap = true;
+      exitMapMode({ keepOverlayForFade: true });
+    }
     if (flyMode) exitFlyCleanup();
     if (activeMode === 'mount' && transMode !== 'to_mount') {
       savedMountCamPos.copy(camera.position);
@@ -1224,6 +1313,8 @@ async function init() {
     transMode = 'to_follow';
     transElapsed = 0;
     transDuration = 0.72;
+    transStartFov = camera.fov;
+    transEndFov = NORMAL_FOV;
     transStartCam.copy(camera.position);
     transStartTgt.copy(controls.target);
     transStartQuat.copy(camera.quaternion);
@@ -1241,6 +1332,13 @@ async function init() {
       transEndTgt.z + (backZ * 0.85 + backX * 0.52) * hDist
     );
 
+    if (fromMap) {
+      startFromMapTransition(1.45);
+    } else {
+      transFromMap = false;
+      if (mapOverlay.group.visible) mapOverlay.setVisible(false);
+    }
+
     hud.setFollowStatus(formatFollowLabel(sk, skierId));
     hud.setFollowPillVisible(true);
     updateModeSliderUI('follow');
@@ -1248,7 +1346,11 @@ async function init() {
 
   async function enterFollowDogMode() {
     if (currentSeason === 'summer') return;
-    if (mapMode) exitMapMode();
+    let wasMap = false;
+    if (mapMode) {
+      wasMap = true;
+      exitMapMode({ keepOverlayForFade: true });
+    }
     if (flyMode) exitFlyCleanup();
     if (!simInitialized) await ensureSimulationInitialized();
     if (activeMode === 'mount' && transMode !== 'to_mount') {
@@ -1272,6 +1374,8 @@ async function init() {
     transMode = 'to_follow_dog';
     transElapsed = 0;
     transDuration = 0.72;
+    transStartFov = camera.fov;
+    transEndFov = NORMAL_FOV;
     transStartCam.copy(camera.position);
     transStartTgt.copy(controls.target);
     transStartQuat.copy(camera.quaternion);
@@ -1289,12 +1393,19 @@ async function init() {
       transEndTgt.z + (backZ * 0.85 + backX * 0.52) * hDist
     );
 
+    if (wasMap) {
+      startFromMapTransition(1.45);
+    } else {
+      transFromMap = false;
+      if (mapOverlay.group.visible) mapOverlay.setVisible(false);
+    }
+
     hud.setFollowStatus(`Following Dog - ${dogCtrl.getStatusText()}`);
     hud.setFollowPillVisible(true);
     updateModeSliderUI('follow');
   }
 
-  function enterInspectLandmark(modeKey, label, tx, ty, tz, offX, offY, offZ) {
+  function enterInspectLandmark(modeKey, label, tx, ty, tz, offX, offY, offZ, { fromMap = false } = {}) {
     if (activeMode === 'mount' && transMode !== 'to_mount') {
       savedMountCamPos.copy(camera.position);
       savedMountTarget.copy(mountPivot);
@@ -1314,18 +1425,28 @@ async function init() {
     transMode = 'to_inspect';
     transElapsed = 0;
     transDuration = 0.72;
+    transStartFov = camera.fov;
+    transEndFov = NORMAL_FOV;
     transStartCam.copy(camera.position);
     transStartTgt.copy(controls.target);
     transEndTgt.copy(inspectTarget);
     transEndCam.set(tx + offX, Math.max(sampleTerrainY(tx + offX, tz + offZ) + 2.0, ty + offY), tz + offZ);
 
+    if (fromMap) {
+      startFromMapTransition(1.45);
+    } else {
+      transFromMap = false;
+      if (mapOverlay.group.visible) mapOverlay.setVisible(false);
+    }
+
     hud.setFollowPillVisible(false);
     updateModeSliderUI(modeKey);
   }
 
-  function returnToMountView(force = false) {
+  function returnToMountView(force = false, { fromMap = false } = {}) {
     if (mapMode) {
-      exitMapMode();
+      fromMap = true;
+      exitMapMode({ keepOverlayForFade: true });
       force = true;
     }
     const wasFly = flyMode;
@@ -1347,12 +1468,21 @@ async function init() {
     transMode = 'to_mount';
     transElapsed = 0;
     transDuration = 0.65;
+    transStartFov = camera.fov;
+    transEndFov = NORMAL_FOV;
     transStartCam.copy(camera.position);
     transStartTgt.copy(controls.target);
     transStartQuat.copy(camera.quaternion);
     transEndCam.copy(savedMountCamPos);
     transEndTgt.copy(mountPivot);
     computeMountViewQuaternion(savedMountCamPos, transEndQuat);
+
+    if (fromMap) {
+      startFromMapTransition(1.45);
+    } else {
+      transFromMap = false;
+      if (mapOverlay.group.visible) mapOverlay.setVisible(false);
+    }
   }
 
   async function selectViewMode(mode, westVariant = 'high') {
@@ -1363,43 +1493,43 @@ async function init() {
     }
     const wasMap = mapMode;
     if (mapMode) {
-      exitMapMode();
+      exitMapMode({ keepOverlayForFade: mode !== 'fly' });
     }
     if (!simInitialized) {
       await ensureSimulationInitialized();
     }
     if (mode === 'mount') {
-      returnToMountView(wasMap);
+      returnToMountView(wasMap, { fromMap: wasMap });
     } else if (mode === 'top') {
       const sy = sampleTerrainY(-82, 56);
-      enterInspectLandmark('top', 'Summit Huts & 50m Radio Tower', -82, sy + 1.2, 56, 14, 10, -14);
+      enterInspectLandmark('top', 'Summit Huts & 50m Radio Tower', -82, sy + 1.2, 56, 14, 10, -14, { fromMap: wasMap });
     } else if (mode === 'seat') {
       const bp = landmarksData.mid_station?.platform_pos || landmarksData.bridge?.p1 || [51, 13.1, 96.3];
       const by = sampleTerrainY(bp[0] + 1.5, bp[2] + 1.0);
-      enterInspectLandmark('seat', 'Chairlift Spring, Bridge & 12-та станція', bp[0] + 1.0, by + 0.5, bp[2] + 1.0, 9, 7, -10);
+      enterInspectLandmark('seat', 'Chairlift Spring, Bridge & 12-та станція', bp[0] + 1.0, by + 0.5, bp[2] + 1.0, 9, 7, -10, { fromMap: wasMap });
     } else if (mode === 'center') {
       const cy = sampleTerrainY(30.5, 35.5);
-      enterInspectLandmark('center', 'Center Бугель Base Huts', 30.5, cy + 0.5, 35.5, 11, 7.5, -11);
+      enterInspectLandmark('center', 'Center Бугель Base Huts', 30.5, cy + 0.5, 35.5, 11, 7.5, -11, { fromMap: wasMap });
     } else if (mode === 'north') {
       const ny = sampleTerrainY(-24.5, -47.5);
-      enterInspectLandmark('north', 'North Бугель Base Huts', -24.5, ny + 0.5, -47.5, 10, 7, -11);
+      enterInspectLandmark('north', 'North Бугель Base Huts', -24.5, ny + 0.5, -47.5, 10, 7, -11, { fromMap: wasMap });
     } else if (mode === 'west') {
       activeWest = westVariant === 'mid' || westVariant === 'low' ? westVariant : 'high';
       if (activeWest === 'mid') {
         const my = sampleTerrainY(-149.2, -80.4);
-        enterInspectLandmark('west', 'Mid West Бугель', -149.2, my + 0.5, -80.4, 11, 8, -12);
+        enterInspectLandmark('west', 'Mid West Бугель', -149.2, my + 0.5, -80.4, 11, 8, -12, { fromMap: wasMap });
       } else if (activeWest === 'low') {
         const ly = sampleTerrainY(-131.6, -128.3);
-        enterInspectLandmark('west', 'Low West Бугель', -131.6, ly + 0.5, -128.3, 11, 8, -12);
+        enterInspectLandmark('west', 'Low West Бугель', -131.6, ly + 0.5, -128.3, 11, 8, -12, { fromMap: wasMap });
       } else {
         const wy = sampleTerrainY(-122.0, -49.5);
-        enterInspectLandmark('west', 'High West Бугель', -122.0, wy + 0.5, -49.5, 11, 8, -12);
+        enterInspectLandmark('west', 'High West Бугель', -122.0, wy + 0.5, -49.5, 11, 8, -12, { fromMap: wasMap });
       }
     } else if (mode === 'fly') {
       enterFlyMode();
     } else if (mode === 'follow') {
       const nextId = pickRandomPersonId(followedSkierId);
-      if (nextId >= 0) enterFollowMode(nextId);
+      if (nextId >= 0) enterFollowMode(nextId, { fromMap: wasMap });
     }
   }
 
@@ -1846,6 +1976,13 @@ async function init() {
 
   function focusPoint(x, y, z, dist, polarDeg, azimDeg) {
     transMode = 'none';
+    transFromMap = false;
+    if (!mapMode && mapOverlay.group.visible) mapOverlay.setVisible(false);
+    if (!mapMode) scene.fog.density = NORMAL_FOG_DENSITY;
+    if (Math.abs(camera.fov - NORMAL_FOV) > 1e-3) {
+      camera.fov = NORMAL_FOV;
+      camera.updateProjectionMatrix();
+    }
     setFollowedSkierId(null);
     followingDog = false;
     customFocusPoint = null;
@@ -2119,10 +2256,128 @@ async function init() {
     const tCtrl0 = profiler ? performance.now() : 0;
     if (flyMode) {
       updateFlyCamera(dt);
+    } else if (transMode === 'to_map') {
+      transElapsed += dt;
+      const rawT = Math.min(1, transElapsed / transDuration);
+      sampleMapTransition(mapTransState, rawT, sMapTransOut);
+
+      controls.target.set(sMapTransOut.tgtX, sMapTransOut.tgtY, sMapTransOut.tgtZ);
+      const camGroundY = sampleTerrainY(sMapTransOut.camX, sMapTransOut.camZ);
+      camera.position.set(
+        sMapTransOut.camX,
+        Math.max(camGroundY + 2.5, sMapTransOut.camY),
+        sMapTransOut.camZ
+      );
+      sMapMat.lookAt(camera.position, controls.target, sWorldUp);
+      sMapLookQuat.setFromRotationMatrix(sMapMat);
+      camera.quaternion.slerpQuaternions(transStartQuat, sMapLookQuat, sMapTransOut.lookBlend);
+
+      if (Math.abs(camera.fov - sMapTransOut.fov) > 1e-4) {
+        camera.fov = sMapTransOut.fov;
+        camera.updateProjectionMatrix();
+      }
+      scene.fog.density = sMapTransOut.fog;
+      mapOverlay.setFade(sMapTransOut.overlayFade);
+
+      if (rawT >= 1) {
+        controls.target.copy(transEndTgt);
+        camera.position.copy(transEndCam);
+        camera.quaternion.copy(transEndQuat);
+        if (Math.abs(camera.fov - MAP_FOV) > 1e-4) {
+          camera.fov = MAP_FOV;
+          camera.updateProjectionMatrix();
+        }
+        scene.fog.density = MAP_FOG_DENSITY;
+        mapOverlay.setFade(1);
+        applyMapControlsLock(mapFitDist);
+        controls.update();
+        updateCompassFromCamera();
+        transMode = 'none';
+      }
+    } else if (transMode !== 'none' && transFromMap) {
+      transElapsed += dt;
+      const rawT = Math.min(1, transElapsed / transDuration);
+
+      if (transMode === 'to_follow' && followedSkierId !== null && skiersCtrl) {
+        const sk = skiersCtrl.getActivePeople()[followedSkierId];
+        if (sk) {
+          sSkierDelta.subVectors(sk.pos, prevSkierPos);
+          transEndTgt.add(sSkierDelta);
+          transEndCam.add(sSkierDelta);
+          mapTransState.endTgtX += sSkierDelta.x;
+          mapTransState.endTgtY += sSkierDelta.y;
+          mapTransState.endTgtZ += sSkierDelta.z;
+          prevSkierPos.copy(sk.pos);
+        }
+      } else if (transMode === 'to_follow_dog' && followingDog && dogCtrl) {
+        sSkierDelta.subVectors(dogCtrl.pos, prevSkierPos);
+        transEndTgt.add(sSkierDelta);
+        transEndCam.add(sSkierDelta);
+        mapTransState.endTgtX += sSkierDelta.x;
+        mapTransState.endTgtY += sSkierDelta.y;
+        mapTransState.endTgtZ += sSkierDelta.z;
+        prevSkierPos.copy(dogCtrl.pos);
+      }
+
+      sampleMapExitTransition(mapTransState, rawT, sMapTransOut);
+
+      controls.target.set(sMapTransOut.tgtX, sMapTransOut.tgtY, sMapTransOut.tgtZ);
+      const camGroundY = sampleTerrainY(sMapTransOut.camX, sMapTransOut.camZ);
+      camera.position.set(
+        sMapTransOut.camX,
+        Math.max(camGroundY + 2.5, sMapTransOut.camY),
+        sMapTransOut.camZ
+      );
+      sMapMat.lookAt(camera.position, controls.target, sWorldUp);
+      sMapLookQuat.setFromRotationMatrix(sMapMat);
+      if (transMode === 'to_mount') {
+        camera.quaternion.slerpQuaternions(sMapLookQuat, transEndQuat, sMapTransOut.lookBlend);
+      } else {
+        camera.quaternion.copy(sMapLookQuat);
+      }
+
+      if (Math.abs(camera.fov - sMapTransOut.fov) > 1e-4) {
+        camera.fov = sMapTransOut.fov;
+        camera.updateProjectionMatrix();
+      }
+      scene.fog.density = sMapTransOut.fog;
+      if (sMapTransOut.overlayFade > 0.001) {
+        mapOverlay.setFade(sMapTransOut.overlayFade);
+      } else if (mapOverlay.group.visible) {
+        mapOverlay.setVisible(false);
+      }
+
+      if (rawT >= 1) {
+        controls.target.copy(transEndTgt);
+        camera.position.copy(transEndCam);
+        if (Math.abs(camera.fov - NORMAL_FOV) > 1e-4) {
+          camera.fov = NORMAL_FOV;
+          camera.updateProjectionMatrix();
+        }
+        scene.fog.density = NORMAL_FOG_DENSITY;
+        if (mapOverlay.group.visible) mapOverlay.setVisible(false);
+        if (transMode === 'to_mount') {
+          controls.target.copy(mountPivot);
+          controls.update();
+          computeMountViewQuaternion(camera.position, camera.quaternion);
+        } else {
+          controls.update();
+        }
+        transFromMap = false;
+        transMode = 'none';
+      }
     } else if (transMode !== 'none') {
       transElapsed += dt;
       const rawT = Math.min(1, transElapsed / transDuration);
       const ease = 1 - Math.pow(1 - rawT, 3);
+
+      if (Math.abs(transStartFov - transEndFov) > 1e-3) {
+        const nextFov = THREE.MathUtils.lerp(transStartFov, transEndFov, easeInOutCubic(rawT));
+        if (Math.abs(camera.fov - nextFov) > 1e-4) {
+          camera.fov = nextFov;
+          camera.updateProjectionMatrix();
+        }
+      }
 
       if (transMode === 'to_follow' && followedSkierId !== null && skiersCtrl) {
         const sk = skiersCtrl.getActivePeople()[followedSkierId];
@@ -2141,20 +2396,21 @@ async function init() {
 
       controls.target.lerpVectors(transStartTgt, transEndTgt, ease);
       camera.position.lerpVectors(transStartCam, transEndCam, ease);
-      if (transMode === 'to_mount' || transMode === 'to_map') {
+      if (transMode === 'to_mount') {
         camera.quaternion.slerpQuaternions(transStartQuat, transEndQuat, ease);
       } else {
         controls.update();
       }
 
       if (rawT >= 1) {
+        if (Math.abs(camera.fov - transEndFov) > 1e-4) {
+          camera.fov = transEndFov;
+          camera.updateProjectionMatrix();
+        }
         if (transMode === 'to_mount') {
           controls.target.copy(mountPivot);
           controls.update();
           computeMountViewQuaternion(camera.position, camera.quaternion);
-        } else if (transMode === 'to_map') {
-          applyMapControlsLock(mapFitDist);
-          controls.update();
         }
         transMode = 'none';
       }
@@ -2239,6 +2495,8 @@ async function init() {
     const tMap0 = profiler ? performance.now() : 0;
     if (mapMode) {
       updateCompassFromCamera();
+      mapOverlay.update(camera, camera.position.distanceTo(controls.target), mapFitDist);
+    } else if (transFromMap && mapOverlay.group.visible) {
       mapOverlay.update(camera, camera.position.distanceTo(controls.target), mapFitDist);
     }
     if (profiler) profiler.record('mapOverlay', performance.now() - tMap0);
