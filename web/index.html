@@ -272,6 +272,12 @@
               </svg>
               <span>Follow Dog</span>
             </button>
+            <button class="menu-item" type="button" role="menuitem" data-action="follow-medic" style="display: none;">
+              <svg class="medic-cross-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M9.5 3.5h5v6h6v5h-6v6h-5v-6h-6v-5h6z" />
+              </svg>
+              <span>Follow Medic</span>
+            </button>
             <button class="menu-item" type="button" role="menuitem" data-action="switch-season">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="4" />
@@ -297,6 +303,7 @@
       <div id="follow-pill">
         <span id="follow-status">Following #1</span>
       </div>
+      <div id="hud-toast" role="status" aria-live="polite"></div>
     </div>
     <div id="fly-hint" aria-hidden="true"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><kbd>Shift</kbd><kbd>Space</kbd></div>
     <div id="fly-pad" aria-hidden="true">

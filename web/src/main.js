@@ -516,6 +516,7 @@ async function init() {
   let activeWest = 'high';
   let followedSkierId = null;
   let followingDog = false;
+  let medicsDispatched = false;
   let mapMode = false;
 
   const hud = createHud({
@@ -528,12 +529,22 @@ async function init() {
     onTimeChange: (hours, immediateBake) => applyTimeOfDay(hours, { immediateBake }),
     onToggleDof: () => setDofEnabled(!dofEnabled),
     onFollowDog: () => enterFollowDogMode(),
+    onFollowMedic: () => {
+      hud.showToast('Help is on the way', 3000);
+    },
     onSwitchSeason: () => triggerSeasonSwitch(),
     onToggleLowGraphics: () => setLowGraphics(!userLowGraphics),
     onResetMapView: () => enterMapMode({ immediate: false }),
     onRotateMap: (deltaRad) => rotateMapByAzimuth(deltaRad),
   });
   hud.setLowGraphicsActive(lowGraphics);
+
+  function dispatch_medics(person) {
+    medicsDispatched = true;
+    hud.showToast('Help is on the way', 3500);
+    hud.setMedicButtonVisible(currentSeason === 'winter');
+    return person;
+  }
 
   function setSimulationVisible(visible) {
     const show = Boolean(visible);
@@ -1552,6 +1563,7 @@ async function init() {
       if (dogCtrl) dogCtrl.group.visible = false;
       if (trailsCtrl) trailsCtrl.mesh.visible = false;
       hud.setDogButtonVisible(false);
+      hud.setMedicButtonVisible(false);
       if (followingDog || followedSkierId !== null) {
         returnToMountView();
       }
@@ -1586,6 +1598,7 @@ async function init() {
             if (dogCtrl) dogCtrl.group.visible = !mapMode;
             if (trailsCtrl) trailsCtrl.mesh.visible = !mapMode;
             hud.setDogButtonVisible(true);
+            hud.setMedicButtonVisible(medicsDispatched);
             hud.setSeasonLabel('Switch to Summer');
             applyTimeOfDay(savedSeasonTimeH, { immediateBake: true });
             hud.setUiHidden(false);
@@ -1642,6 +1655,12 @@ async function init() {
     pointerNdc.set((xPx / rect.width) * 2 - 1, -(yPx / rect.height) * 2 + 1);
 
     raycaster.setFromCamera(pointerNdc, camera);
+    if (currentSeason === 'winter' && seasonPhase === 'idle' && skiersCtrl) {
+      const helpSkier = skiersCtrl.pickHelpAtClientXY(clientX, clientY, camera, renderer.domElement, maxScreenPx);
+      if (helpSkier) {
+        return { type: 'help', skier: helpSkier };
+      }
+    }
     if (currentSeason === 'winter' && seasonPhase === 'idle') {
       const dogHits = raycaster.intersectObjects(dogMeshes, false);
       if (dogHits.length > 0) {
@@ -1880,7 +1899,10 @@ async function init() {
     const pressMs = performance.now() - downTime;
     if (moveDist > 6 || pressMs > 260 || e.button === 2 || mapMode) return;
     const target = pickTargetAtClientXY(e.clientX, e.clientY, 28);
-    if (target?.type === 'dog') {
+    if (target?.type === 'help') {
+      skiersCtrl.dismissHelpForSkier(target.skier);
+      dispatch_medics(target.skier);
+    } else if (target?.type === 'dog') {
       enterFollowDogMode();
     } else if (target?.type === 'skier') {
       enterFollowMode(target.id);
@@ -2213,6 +2235,7 @@ async function init() {
           if (dogCtrl) dogCtrl.group.visible = !mapMode;
           if (trailsCtrl) trailsCtrl.mesh.visible = !mapMode;
           hud.setDogButtonVisible(true);
+          hud.setMedicButtonVisible(medicsDispatched);
         }
         applyTimeOfDay(savedSeasonTimeH, { immediateBake: true });
         hud.setUiHidden(false);

@@ -24,6 +24,7 @@ export function createHud({
   onTimeChange,
   onToggleDof,
   onFollowDog,
+  onFollowMedic,
   onSwitchSeason,
   onToggleLowGraphics,
   onResetMapView,
@@ -43,6 +44,7 @@ export function createHud({
   const menuWrap = document.getElementById('menu-wrap');
   const menuToggleBtn = document.getElementById('menu-toggle-btn');
   const menuFollowDogBtn = document.querySelector('#menu-dropdown [data-action="follow-dog"]');
+  const menuFollowMedicBtn = document.querySelector('#menu-dropdown [data-action="follow-medic"]');
   const menuSwitchSeasonBtn = document.querySelector('#menu-dropdown [data-action="switch-season"]');
   const menuLowGraphicsBtn = document.querySelector('#menu-dropdown [data-action="low-graphics"]');
   const menuFpsEl = document.getElementById('menu-fps');
@@ -52,6 +54,7 @@ export function createHud({
   const timeLabelEl = document.getElementById('time-label');
   const followPill = document.getElementById('follow-pill');
   const followStatusEl = document.getElementById('follow-status');
+  const hudToastEl = document.getElementById('hud-toast');
   const focusPingEl = document.getElementById('focus-ping');
 
   let lastMode = 'mount';
@@ -60,6 +63,7 @@ export function createHud({
   let menuOpen = false;
   let lastCompassDeg = NaN;
   let uiHidden = false;
+  let toastTimer = null;
 
   function getActiveLocationKey(mode = lastMode, activeWest = lastWest) {
     if (mode === 'west') return `west-${activeWest}`;
@@ -190,6 +194,21 @@ export function createHud({
 
   function setDogButtonVisible(visible) {
     if (menuFollowDogBtn) menuFollowDogBtn.style.display = visible ? '' : 'none';
+  }
+
+  function setMedicButtonVisible(visible) {
+    if (menuFollowMedicBtn) menuFollowMedicBtn.style.display = visible ? '' : 'none';
+  }
+
+  function showToast(text, durationMs = 3500) {
+    if (!hudToastEl) return;
+    hudToastEl.textContent = text;
+    hudToastEl.classList.add('is-visible');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      hudToastEl.classList.remove('is-visible');
+      toastTimer = null;
+    }, durationMs);
   }
 
   function setSeasonLabel(text) {
@@ -384,6 +403,13 @@ export function createHud({
       onFollowDog();
     });
   }
+  if (menuFollowMedicBtn) {
+    menuFollowMedicBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setMenuOpen(false);
+      onFollowMedic?.();
+    });
+  }
   if (menuSwitchSeasonBtn) {
     menuSwitchSeasonBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -465,6 +491,8 @@ export function createHud({
     setFollowPillVisible,
     setFollowStatus,
     setDogButtonVisible,
+    setMedicButtonVisible,
+    showToast,
     setSeasonLabel,
     setLowGraphicsActive,
     setFpsText,

@@ -108,6 +108,7 @@ export function createTbarFallScheduler({
   startFallRetract,
   triggerLiftFallStop,
   randomizeRunLine,
+  triggerFall = null,
 }) {
   const sPos = new THREE.Vector3();
   const sDir = new THREE.Vector3();
@@ -144,7 +145,6 @@ export function createTbarFallScheduler({
         maxX,
         minZ,
         maxZ,
-        snbOk: !r.to_mid_station,
       });
     }
   }
@@ -257,7 +257,6 @@ export function createTbarFallScheduler({
 
     for (let ri = 0; ri < rejoinRoutes.length; ri++) {
       const entry = rejoinRoutes[ri];
-      if (isSnowboarder && !entry.snbOk) continue;
 
       const dxBox = px < entry.minX ? entry.minX - px : px > entry.maxX ? px - entry.maxX : 0;
       const dzBox = pz < entry.minZ ? entry.minZ - pz : pz > entry.maxZ ? pz - entry.maxZ : 0;
@@ -444,7 +443,6 @@ export function createTbarFallScheduler({
 
     for (let ri = 0; ri < rejoinRoutes.length; ri++) {
       const entry = rejoinRoutes[ri];
-      if (isSnowboarder && !entry.snbOk) continue;
 
       const dxBox = px < entry.minX ? entry.minX - px : px > entry.maxX ? px - entry.maxX : 0;
       const dzBox = pz < entry.minZ ? entry.minZ - pz : pz > entry.maxZ ? pz - entry.maxZ : 0;
@@ -614,8 +612,8 @@ export function createTbarFallScheduler({
         sampleTerrainNormal(px, pz, sNormal);
         const latKick = sk.fallSide * (0.28 + Math.random() * 0.18);
         const downKick = 0.25 + Math.random() * 0.25;
-        sk.fallVx = rx * latKick + sNormal.x * downKick - dirHx * 0.18;
-        sk.fallVz = rz * latKick + sNormal.z * downKick - dirHz * 0.18;
+        const vx = rx * latKick + sNormal.x * downKick - dirHx * 0.18;
+        const vz = rz * latKick + sNormal.z * downKick - dirHz * 0.18;
 
         sk.carrier = null;
         sk.tbarSwayLat = 0;
@@ -630,24 +628,45 @@ export function createTbarFallScheduler({
         sk.centerDecided = false;
         randomizeRunLine(sk);
 
-        sk.state = 'FALLING';
-        sk.fallPhase = 'SLIDING';
-        sk.fallPhaseT = 0;
-        sk.fromTbarFall = true;
-        sk.rejoiningRoute = false;
-        sk.tbarFallLiftId = ls.id;
-        sk.elevSwitchTimer = 0;
-        sk.fallMaxSlide = 0.75;
-        sk.fallLyingDur = 2.52;
-        sk.fallRightingDur = 0.48;
-        sk.fallSpinDir = (Math.random() < 0.5 ? -1 : 1) * (1.8 + Math.random() * 2.0);
-        sk.fallStartAngle = sk.roll * 0.65;
-        sk.fallLieAngle = sk.fallStartAngle;
-        sk.squatAmt = 0;
-        sk.standUpTimer = 0;
-        sk.hasLastTrail = false;
-        sk.hasLastGrade = false;
-        sk.posInitialized = true;
+        const spinDir = (Math.random() < 0.5 ? -1 : 1) * (1.8 + Math.random() * 2.0);
+        const startAngle = sk.roll * 0.65;
+
+        if (triggerFall) {
+          triggerFall(sk, {
+            injury: 0,
+            vx,
+            vz,
+            fallSide: sk.fallSide,
+            spinDir,
+            startAngle,
+            fromTbarFall: true,
+            tbarFallLiftId: ls.id,
+            maxSlide: 0.75,
+            lyingDur: 2.52,
+            rightingDur: 0.48,
+          });
+        } else {
+          sk.fallVx = vx;
+          sk.fallVz = vz;
+          sk.state = 'FALLING';
+          sk.fallPhase = 'SLIDING';
+          sk.fallPhaseT = 0;
+          sk.fromTbarFall = true;
+          sk.rejoiningRoute = false;
+          sk.tbarFallLiftId = ls.id;
+          sk.elevSwitchTimer = 0;
+          sk.fallMaxSlide = 0.75;
+          sk.fallLyingDur = 2.52;
+          sk.fallRightingDur = 0.48;
+          sk.fallSpinDir = spinDir;
+          sk.fallStartAngle = startAngle;
+          sk.fallLieAngle = startAngle;
+          sk.squatAmt = 0;
+          sk.standUpTimer = 0;
+          sk.hasLastTrail = false;
+          sk.hasLastGrade = false;
+          sk.posInitialized = true;
+        }
       }
 
       pickedCar.riders.length = 0;

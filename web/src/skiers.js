@@ -8,6 +8,12 @@ import {
   updateTbarRiderSway,
   createTbarFallScheduler,
 } from './tbarFalls.js';
+import {
+  initChairHangFields,
+  maybeStartMidStationChairHang,
+  startChairFallFromHang,
+  createHelpTextManager,
+} from './chairFalls.js';
 
 // Feature toggle (#ifdef-style): set to false to completely disable winter pedestrians,
 // radio tower climbers, electrocution sparks, and night flashlights.
@@ -698,13 +704,81 @@ function createPedestrianBodyMaterial() {
   return mat;
 }
 
+function createGearMaterial() {
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.40,
+    metalness: 0.14,
+  });
+  mat.customProgramCacheKey = () => 'person_gear_hang_walk_v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         attribute vec4 aGearAnim;
+         vec2 rot2DGear(vec2 v, float a) {
+           float c = cos(a);
+           float s = sin(a);
+           return vec2(c * v.x - s * v.y, s * v.x + c * v.y);
+         }`
+      )
+      .replace(
+        '#include <beginnormal_vertex>',
+        `#include <beginnormal_vertex>
+         #ifdef USE_INSTANCING
+           float gAmpN = aGearAnim.y;
+           if (gAmpN > 0.001) {
+             float gPhN = aGearAnim.x;
+             if (aGearAnim.z > 0.5) {
+               objectNormal.yz = rot2DGear(objectNormal.yz, -0.45 * gAmpN + sin(gPhN) * 0.56 * gAmpN);
+             } else {
+               float gLegSideN = position.x >= 0.0 ? 1.0 : -1.0;
+               objectNormal.yz = rot2DGear(objectNormal.yz, 0.16 * gAmpN + sin(gPhN) * 0.56 * gLegSideN * gAmpN);
+             }
+           }
+         #endif`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+         #ifdef USE_INSTANCING
+           float gAmp = aGearAnim.y;
+           if (gAmp > 0.001) {
+             float gPh = aGearAnim.x;
+             vec3 gHipP = vec3(0.0, 0.145, 0.0);
+             if (aGearAnim.z > 0.5) {
+               vec3 gAnkleP = vec3(0.0, 0.012, 0.076);
+               transformed -= gAnkleP;
+               transformed.yz = rot2DGear(transformed.yz, -0.45 * gAmp);
+               transformed += gAnkleP;
+               transformed -= gHipP;
+               transformed.yz = rot2DGear(transformed.yz, sin(gPh) * 0.56 * gAmp);
+               transformed += gHipP;
+             } else {
+               float gLegSide = position.x >= 0.0 ? 1.0 : -1.0;
+               vec3 gAnkleP = vec3(0.0, 0.012, 0.0);
+               transformed -= gAnkleP;
+               transformed.yz = rot2DGear(transformed.yz, 0.16 * gAmp);
+               transformed += gAnkleP;
+               transformed -= gHipP;
+               transformed.yz = rot2DGear(transformed.yz, sin(gPh) * 0.56 * gLegSide * gAmp);
+               transformed += gHipP;
+             }
+           }
+         #endif`
+      );
+  };
+  return mat;
+}
+
 function createPersonBodyMaterial() {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.28,
     metalness: 0.04,
   });
-  mat.customProgramCacheKey = () => 'person_body_sit_squat_propel_v4';
+  mat.customProgramCacheKey = () => 'person_body_sit_squat_propel_hang_v6';
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -731,36 +805,54 @@ function createPersonBodyMaterial() {
            float squatAmtN = max(0.0, -aAnim.w);
            float limbN = aPartLimb.y;
            float pAmpN = aAnim.y * (1.0 - sitAmtN) * (1.0 - squatAmtN);
-           if (pAmpN > 0.001 && limbN > 0.5) {
+           if (pAmpN > 0.001) {
              float phN = aAnim.x;
-             if (aAnim.z < 0.5) {
-               // Skier double-pole push normal rotation
-               float armAngN = sin(phN) * 0.68 * pAmpN;
-               float torsoLeanN = (0.12 + 0.22 * max(0.0, cos(phN))) * pAmpN;
-               if (limbN > 4.5 && limbN < 5.5) {
-                 pNorm.yz = rot2D(pNorm.yz, armAngN * 1.18 + torsoLeanN * 0.55);
-               } else if (limbN > 5.5 && limbN < 6.5) {
-                 pNorm.yz = rot2D(pNorm.yz, -1.15 * pAmpN + armAngN * 0.95);
+             if (aAnim.z > 1.5) {
+               if (limbN < 0.5) {
+                 float legSideN = abs(position.x) < 0.020 ? (position.z >= 0.0 ? 1.0 : -1.0) : (position.x >= 0.0 ? 1.0 : -1.0);
+                 pNorm.yz = rot2D(pNorm.yz, sin(phN) * 0.56 * legSideN * pAmpN);
                } else if (limbN > 6.5) {
-                 pNorm.yz = rot2D(pNorm.yz, -0.65 * pAmpN + armAngN + torsoLeanN * 0.65);
-               } else if (limbN > 2.5) {
-                 pNorm.yz = rot2D(pNorm.yz, armAngN + torsoLeanN * 0.65);
-               } else {
-                 pNorm.yz = rot2D(pNorm.yz, torsoLeanN);
+                 pNorm.yz = rot2D(pNorm.yz, 2.55 * pAmpN);
+               } else if (limbN > 5.5) {
+                 pNorm.yz = rot2D(pNorm.yz, -1.45 * pAmpN);
+               } else if (limbN > 2.5 && limbN < 4.5) {
+                 if (abs(position.x) < 0.045) {
+                   float sgnZN = limbN < 3.5 ? 1.0 : -1.0;
+                   pNorm.yz = rot2D(pNorm.yz, -sgnZN * 1.95 * pAmpN);
+                 } else {
+                   pNorm.yz = rot2D(pNorm.yz, -2.62 * pAmpN);
+                 }
                }
-             } else {
-               // Snowboarder upper-body heel/toe + fore/aft pump normal rotation
-               float sLeanN = sin(phN) * 0.25 * pAmpN;
-               float sForeN = cos(phN) * 0.11 * pAmpN;
-               float sTwistN = -sin(phN) * 0.18 * pAmpN;
-               if (limbN > 2.5) {
-                 float aSignN = limbN < 3.5 ? 1.0 : -1.0;
-                 pNorm.xy = rot2D(pNorm.xy, sLeanN + aSignN * sin(phN) * 0.16 * pAmpN);
-                 pNorm.yz = rot2D(pNorm.yz, sForeN + aSignN * cos(phN) * 0.12 * pAmpN);
+             } else if (limbN > 0.5) {
+               if (aAnim.z < 0.5) {
+                 // Skier double-pole push normal rotation
+                 float armAngN = sin(phN) * 0.68 * pAmpN;
+                 float torsoLeanN = (0.12 + 0.22 * max(0.0, cos(phN))) * pAmpN;
+                 if (limbN > 4.5 && limbN < 5.5) {
+                   pNorm.yz = rot2D(pNorm.yz, armAngN * 1.18 + torsoLeanN * 0.55);
+                 } else if (limbN > 5.5 && limbN < 6.5) {
+                   pNorm.yz = rot2D(pNorm.yz, -1.15 * pAmpN + armAngN * 0.95);
+                 } else if (limbN > 6.5) {
+                   pNorm.yz = rot2D(pNorm.yz, -0.65 * pAmpN + armAngN + torsoLeanN * 0.65);
+                 } else if (limbN > 2.5) {
+                   pNorm.yz = rot2D(pNorm.yz, armAngN + torsoLeanN * 0.65);
+                 } else {
+                   pNorm.yz = rot2D(pNorm.yz, torsoLeanN);
+                 }
                } else {
-                 pNorm.xz = rot2D(pNorm.xz, sTwistN);
-                 pNorm.xy = rot2D(pNorm.xy, sLeanN);
-                 pNorm.yz = rot2D(pNorm.yz, sForeN);
+                 // Snowboarder upper-body heel/toe + fore/aft pump normal rotation
+                 float sLeanN = sin(phN) * 0.25 * pAmpN;
+                 float sForeN = cos(phN) * 0.11 * pAmpN;
+                 float sTwistN = -sin(phN) * 0.18 * pAmpN;
+                 if (limbN > 2.5) {
+                   float aSignN = limbN < 3.5 ? 1.0 : -1.0;
+                   pNorm.xy = rot2D(pNorm.xy, sLeanN + aSignN * sin(phN) * 0.16 * pAmpN);
+                   pNorm.yz = rot2D(pNorm.yz, sForeN + aSignN * cos(phN) * 0.12 * pAmpN);
+                 } else {
+                   pNorm.xz = rot2D(pNorm.xz, sTwistN);
+                   pNorm.xy = rot2D(pNorm.xy, sLeanN);
+                   pNorm.yz = rot2D(pNorm.yz, sForeN);
+                 }
                }
              }
            }
@@ -776,81 +868,119 @@ function createPersonBodyMaterial() {
            float squatAmt = max(0.0, -aAnim.w);
            float limbV = aPartLimb.y;
            float pAmp = aAnim.y * (1.0 - sitAmt) * (1.0 - squatAmt);
-           if (pAmp > 0.001 && limbV > 0.5) {
+           if (pAmp > 0.001) {
              float ph = aAnim.x;
-             if (aAnim.z < 0.5) {
-               // Skier poling: upper-body forward crunch + rhythmic dual arm & pole push
-               float armAng = sin(ph) * 0.68 * pAmp;
-               float torsoLean = (0.12 + 0.22 * max(0.0, cos(ph))) * pAmp;
+             if (aAnim.z > 1.5) {
                vec3 hipP = vec3(0.0, 0.145, 0.0);
-               if (limbV > 4.5 && limbV < 5.5) {
-                 // Standard ski poles follow shoulder swing + subtle wrist kickback + torso lean
-                 vec3 wristP = vec3(0.0, 0.175, 0.068);
-                 pPos -= wristP;
-                 pPos.yz = rot2D(pPos.yz, armAng * 0.18);
-                 pPos += wristP;
-                 vec3 shP = vec3(0.0, 0.258, 0.015);
-                 pPos -= shP;
-                 pPos.yz = rot2D(pPos.yz, armAng);
-                 pPos += shP;
+               if (limbV < 0.5) {
+                 float legSide = abs(pPos.x) < 0.020 ? (pPos.z >= 0.0 ? 1.0 : -1.0) : (pPos.x >= 0.0 ? 1.0 : -1.0);
                  pPos -= hipP;
-                 pPos.yz = rot2D(pPos.yz, torsoLean * 0.55);
+                 pPos.yz = rot2D(pPos.yz, sin(ph) * 0.56 * legSide * pAmp);
                  pPos += hipP;
-               } else if (limbV > 5.5 && limbV < 6.5) {
-                 // Aero racer poles drop from tucked horizontal pose into active poling
+               } else if (limbV > 6.5) {
+                 vec3 aShP = vec3(0.0, 0.250, 0.055);
+                 pPos -= aShP;
+                 pPos.yz = rot2D(pPos.yz, 2.55 * pAmp);
+                 pPos += aShP;
+                 pPos.y += 0.012 * pAmp;
+               } else if (limbV > 5.5) {
                  vec3 aGrip = vec3(0.0, 0.205, 0.025);
                  pPos -= aGrip;
-                 pPos.yz = rot2D(pPos.yz, -1.15 * pAmp + armAng * 0.95);
+                 pPos.yz = rot2D(pPos.yz, -1.45 * pAmp);
                  pPos += aGrip;
-                 pPos.y -= 0.045 * pAmp;
-                 pPos.z += 0.030 * pAmp;
-               } else if (limbV > 6.5) {
-                 // Aero racer arms un-tuck smoothly & swing with poles
-                 vec3 aShP = vec3(0.0, 0.255, 0.040);
-                 pPos -= aShP;
-                 pPos.yz = rot2D(pPos.yz, -0.65 * pAmp + armAng + torsoLean * 0.65);
-                 pPos += aShP;
+                 pPos.y += 0.14 * pAmp;
+               } else if (limbV > 4.5) {
+                 pPos.y += 0.155 * pAmp;
+                 pPos.z -= 0.035 * pAmp;
                } else if (limbV > 2.5) {
-                 // Standard arms swing from shoulder pivot + follow upper-body crunch
-                 vec3 shP = vec3(0.0, 0.258, 0.015);
-                 pPos -= shP;
-                 pPos.yz = rot2D(pPos.yz, armAng);
-                 pPos += shP;
-                 pPos -= hipP;
-                 pPos.yz = rot2D(pPos.yz, torsoLean * 0.65);
-                 pPos += hipP;
-               } else {
-                 // Torso & head lean forward into each power stroke
-                 pPos -= hipP;
-                 pPos.yz = rot2D(pPos.yz, torsoLean);
-                 pPos += hipP;
+                 if (abs(pPos.x) < 0.045) {
+                   float sgnZ = limbV < 3.5 ? 1.0 : -1.0;
+                   vec3 shP = vec3(sgnZ * 0.012, 0.258, sgnZ * 0.032);
+                   pPos -= shP;
+                   pPos.yz = rot2D(pPos.yz, -sgnZ * 1.95 * pAmp);
+                   pPos += shP;
+                 } else {
+                   vec3 shP = vec3(0.0, 0.258, 0.015);
+                   pPos -= shP;
+                   pPos.yz = rot2D(pPos.yz, -2.62 * pAmp);
+                   pPos += shP;
+                 }
                }
-             } else {
-               // Snowboarder upper-body forward/backward incline pumping + counterbalance arms
-               float sLean = sin(ph) * 0.25 * pAmp;
-               float sFore = cos(ph) * 0.11 * pAmp;
-               float sTwist = -sin(ph) * 0.18 * pAmp;
-               vec3 hipP = vec3(0.0, 0.145, 0.0);
-               if (limbV > 2.5) {
-                 float aSign = limbV < 3.5 ? 1.0 : -1.0;
-                 vec3 shP = vec3(0.0, 0.240, aSign * 0.032);
-                 pPos -= shP;
-                 pPos.xy = rot2D(pPos.xy, aSign * sin(ph) * 0.16 * pAmp);
-                 pPos.yz = rot2D(pPos.yz, aSign * cos(ph) * 0.12 * pAmp);
-                 pPos += shP;
-                 pPos -= hipP;
-                 pPos.xy = rot2D(pPos.xy, sLean);
-                 pPos.yz = rot2D(pPos.yz, sFore);
-                 pPos += hipP;
+             } else if (limbV > 0.5) {
+               if (aAnim.z < 0.5) {
+                 // Skier poling: upper-body forward crunch + rhythmic dual arm & pole push
+                 float armAng = sin(ph) * 0.68 * pAmp;
+                 float torsoLean = (0.12 + 0.22 * max(0.0, cos(ph))) * pAmp;
+                 vec3 hipP = vec3(0.0, 0.145, 0.0);
+                 if (limbV > 4.5 && limbV < 5.5) {
+                   // Standard ski poles follow shoulder swing + subtle wrist kickback + torso lean
+                   vec3 wristP = vec3(0.0, 0.175, 0.068);
+                   pPos -= wristP;
+                   pPos.yz = rot2D(pPos.yz, armAng * 0.18);
+                   pPos += wristP;
+                   vec3 shP = vec3(0.0, 0.258, 0.015);
+                   pPos -= shP;
+                   pPos.yz = rot2D(pPos.yz, armAng);
+                   pPos += shP;
+                   pPos -= hipP;
+                   pPos.yz = rot2D(pPos.yz, torsoLean * 0.55);
+                   pPos += hipP;
+                 } else if (limbV > 5.5 && limbV < 6.5) {
+                   // Aero racer poles drop from tucked horizontal pose into active poling
+                   vec3 aGrip = vec3(0.0, 0.205, 0.025);
+                   pPos -= aGrip;
+                   pPos.yz = rot2D(pPos.yz, -1.15 * pAmp + armAng * 0.95);
+                   pPos += aGrip;
+                   pPos.y -= 0.045 * pAmp;
+                   pPos.z += 0.030 * pAmp;
+                 } else if (limbV > 6.5) {
+                   // Aero racer arms un-tuck smoothly & swing with poles
+                   vec3 aShP = vec3(0.0, 0.255, 0.040);
+                   pPos -= aShP;
+                   pPos.yz = rot2D(pPos.yz, -0.65 * pAmp + armAng + torsoLean * 0.65);
+                   pPos += aShP;
+                 } else if (limbV > 2.5) {
+                   // Standard arms swing from shoulder pivot + follow upper-body crunch
+                   vec3 shP = vec3(0.0, 0.258, 0.015);
+                   pPos -= shP;
+                   pPos.yz = rot2D(pPos.yz, armAng);
+                   pPos += shP;
+                   pPos -= hipP;
+                   pPos.yz = rot2D(pPos.yz, torsoLean * 0.65);
+                   pPos += hipP;
+                 } else {
+                   // Torso & head lean forward into each power stroke
+                   pPos -= hipP;
+                   pPos.yz = rot2D(pPos.yz, torsoLean);
+                   pPos += hipP;
+                 }
                } else {
-                 vec3 twP = vec3(0.0, 0.20, 0.0);
-                 pPos -= twP;
-                 pPos.xz = rot2D(pPos.xz, sTwist);
-                 pPos += twP;
-                 pPos -= hipP;
-                 pPos.xy = rot2D(pPos.xy, sLean);
-                 pPos.yz = rot2D(pPos.yz, sFore);
-                 pPos += hipP;
+                 // Snowboarder upper-body forward/backward incline pumping + counterbalance arms
+                 float sLean = sin(ph) * 0.25 * pAmp;
+                 float sFore = cos(ph) * 0.11 * pAmp;
+                 float sTwist = -sin(ph) * 0.18 * pAmp;
+                 vec3 hipP = vec3(0.0, 0.145, 0.0);
+                 if (limbV > 2.5) {
+                   float aSign = limbV < 3.5 ? 1.0 : -1.0;
+                   vec3 shP = vec3(0.0, 0.240, aSign * 0.032);
+                   pPos -= shP;
+                   pPos.xy = rot2D(pPos.xy, aSign * sin(ph) * 0.16 * pAmp);
+                   pPos.yz = rot2D(pPos.yz, aSign * cos(ph) * 0.12 * pAmp);
+                   pPos += shP;
+                   pPos -= hipP;
+                   pPos.xy = rot2D(pPos.xy, sLean);
+                   pPos.yz = rot2D(pPos.yz, sFore);
+                   pPos += hipP;
+                 } else {
+                   vec3 twP = vec3(0.0, 0.20, 0.0);
+                   pPos -= twP;
+                   pPos.xz = rot2D(pPos.xz, sTwist);
+                   pPos += twP;
+                   pPos -= hipP;
+                   pPos.xy = rot2D(pPos.xy, sLean);
+                   pPos.yz = rot2D(pPos.yz, sFore);
+                   pPos += hipP;
+                 }
                }
              }
            }
@@ -971,7 +1101,6 @@ export function buildSkiersSimulation(
   const center2Enabled = Boolean(centerConfig.CENTER_2 && center2Lift);
   const isLiftEnabled = (lid) => (lid === 1 ? center1Enabled : lid === 8 ? center2Enabled : lid !== 4 && lid !== 7);
   const activeTbarIds = [...(center1Enabled ? [1] : []), ...(center2Enabled ? [8] : []), 2, 3, 5, 6];
-  const snbFallbackIds = [...(center1Enabled ? [1] : []), ...(center2Enabled ? [8] : []), 5, 6];
 
   const centerBotPt = centerLift ? centerLift.upCable.samples[0] : null;
   const centerBotUp = centerLift
@@ -1546,11 +1675,7 @@ export function buildSkiersSimulation(
 
   const geos = createPersonGeometries();
   const bodyMat = createPersonBodyMaterial();
-  const gearMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    roughness: 0.40,
-    metalness: 0.14,
-  });
+  const gearMat = createGearMaterial();
   const effGhostMat = ghostMat || bodyMat;
 
   // 0.5x balanced crowd: 288 desktop (144 mobile), with Far West (L4) isolated & reduced 2x + 4 baby-lift kids
@@ -1592,9 +1717,8 @@ export function buildSkiersSimulation(
       else ghostStdCount++;
     } else {
       const mod = i % 12;
-      const isL0Boarder = i < nL0Seed && (mod === 3 || mod === 11);
-      const isMainBoarder = i >= nL0Seed + nMidRouteSeed + nMidQueueSeed && (mod === 3 || mod === 7 || mod === 11);
-      role = isL0Boarder || isMainBoarder ? 'snb' : mod === 2 || mod === 5 || mod === 9 ? 'aero' : 'std';
+      const isBoarder = i < nL0Seed ? mod === 3 || mod === 11 : mod === 3 || mod === 7 || mod === 11;
+      role = isBoarder ? 'snb' : mod === 2 || mod === 5 || mod === 9 ? 'aero' : 'std';
       if (role === 'snb') snbCount++;
       else if (role === 'aero') aeroCount++;
       else stdCount++;
@@ -2079,6 +2203,7 @@ export function buildSkiersSimulation(
     ghostSnbBodyInst,
     summerBodyInst
   );
+  const helpTextManager = createHelpTextManager(group);
 
   const jacketPalette = [
     new THREE.Color('#e21d24'),
@@ -2121,9 +2246,63 @@ export function buildSkiersSimulation(
   geos.aeroBodyGeo.setAttribute('aAnim', aeroAnimAttr);
   geos.snbBodyGeo.setAttribute('aAnim', snbAnimAttr);
 
+  const skisAnimBuf = new Float32Array(Math.max(1, nSkiers) * 4);
+  const boardAnimBuf = new Float32Array(Math.max(1, nBoarders) * 4);
+  const skisAnimAttr = new THREE.InstancedBufferAttribute(skisAnimBuf, 4);
+  const boardAnimAttr = new THREE.InstancedBufferAttribute(boardAnimBuf, 4);
+  skisAnimAttr.setUsage(THREE.DynamicDrawUsage);
+  boardAnimAttr.setUsage(THREE.DynamicDrawUsage);
+  geos.skisGeo.setAttribute('aGearAnim', skisAnimAttr);
+  geos.boardGeo.setAttribute('aGearAnim', boardAnimAttr);
+
   const liftQueues = liftSimData.map(() => []);
   const midQueues = liftSimData.map(() => []);
   const skiers = [];
+
+  function fall(
+    sk,
+    {
+      injury = 5,
+      vx = 0,
+      vz = 0,
+      fallSide = 1,
+      spinDir = 0,
+      startAngle = 0,
+      fromTbarFall = false,
+      fromChairFall = false,
+      tbarFallLiftId = -1,
+      maxSlide = 6.5,
+      lyingDur = 2.20,
+      rightingDur = 0.65,
+    } = {}
+  ) {
+    const injuryPct = Math.max(0, Math.min(100, Math.round(injury)));
+    sk.isInjured = !sk.isGhost && injuryPct > 0 && Math.random() * 100 < injuryPct;
+    sk.helpDismissed = false;
+    helpTextManager.hideForSkier(sk);
+    sk.state = 'FALLING';
+    sk.fallPhase = 'SLIDING';
+    sk.fallPhaseT = 0;
+    sk.fromTbarFall = fromTbarFall;
+    sk.fromChairFall = fromChairFall;
+    sk.tbarFallLiftId = tbarFallLiftId;
+    sk.rejoiningRoute = false;
+    sk.elevSwitchTimer = 0;
+    sk.fallMaxSlide = maxSlide;
+    sk.fallLyingDur = lyingDur;
+    sk.fallRightingDur = rightingDur;
+    sk.fallSide = fallSide;
+    sk.fallVx = vx;
+    sk.fallVz = vz;
+    sk.fallSpinDir = spinDir;
+    sk.fallStartAngle = startAngle;
+    sk.fallLieAngle = startAngle;
+    sk.squatAmt = 0;
+    sk.standUpTimer = 0;
+    sk.hasLastTrail = false;
+    sk.hasLastGrade = false;
+    sk.posInitialized = true;
+  }
 
   const FALL_GROUP_COUNT = 3;
   const FALL_GROUP_STEP_SEC = 2.0;
@@ -2173,24 +2352,16 @@ export function buildSkiersSimulation(
             if (rate <= 0) continue;
             const pWindow = 1.0 - Math.exp(-rate * FALL_CHECK_INTERVAL);
             if (Math.random() < pWindow) {
-              sk.state = 'FALLING';
-              sk.fallPhase = 'SLIDING';
-              sk.fallPhaseT = 0;
-              sk.fromTbarFall = false;
-              sk.rejoiningRoute = false;
-              sk.tbarFallLiftId = -1;
-              sk.fallMaxSlide = 6.5;
-              sk.fallLyingDur = 2.20;
-              sk.fallRightingDur = 0.65;
-              sk.fallSide = Math.abs(sk.roll) > 0.05 ? Math.sign(sk.roll) : Math.random() < 0.5 ? -1 : 1;
+              const fallSide = Math.abs(sk.roll) > 0.05 ? Math.sign(sk.roll) : Math.random() < 0.5 ? -1 : 1;
               const v0 = Math.max(sk.isBaby ? 0.25 : 0.45, sk.lastMoveSpd);
-              sk.fallVx = Math.sin(sk.moveYaw) * v0;
-              sk.fallVz = Math.cos(sk.moveYaw) * v0;
-              sk.fallSpinDir = (Math.random() < 0.5 ? -1 : 1) * (1.4 + Math.random() * 2.2);
-              sk.fallStartAngle = sk.roll * 0.65;
-              sk.fallLieAngle = sk.fallStartAngle;
-              sk.squatAmt = 0;
-              sk.hasLastTrail = false;
+              fall(sk, {
+                injury: sk.isBaby ? 0 : 5,
+                vx: Math.sin(sk.moveYaw) * v0,
+                vz: Math.cos(sk.moveYaw) * v0,
+                fallSide,
+                spinDir: (Math.random() < 0.5 ? -1 : 1) * (1.4 + Math.random() * 2.2),
+                startAngle: sk.roll * 0.65,
+              });
             }
           }
         }
@@ -2285,18 +2456,13 @@ export function buildSkiersSimulation(
       (r) => r.to_lift !== 4 && (r.to_mid_station || isLiftEnabled(r.to_lift))
     );
     if (opts.length === 0) return routesByLift.get(5)[0];
-    let pool = opts;
-    if (isSnowboarder) {
-      const snbOpts = opts.filter((r) => !r.to_mid_station && r.to_lift !== 7);
-      if (snbOpts.length > 0) pool = snbOpts;
-    }
-    const normalOpts = pool.filter((r) => !r.is_rare_connector);
-    const rareOpts = pool.filter((r) => r.is_rare_connector);
+    const normalOpts = opts.filter((r) => !r.is_rare_connector);
+    const rareOpts = opts.filter((r) => r.is_rare_connector);
     if (rareOpts.length > 0 && (normalOpts.length === 0 || Math.random() < 0.02)) {
       return rareOpts[Math.floor(Math.random() * rareOpts.length)];
     }
-    const finalPool = normalOpts.length > 0 ? normalOpts : pool;
-    if (!isSnowboarder && liftId === 0) {
+    const finalPool = normalOpts.length > 0 ? normalOpts : opts;
+    if (liftId === 0) {
       const midOpt = finalPool.find((r) => r.to_mid_station);
       if (midOpt && Math.random() < 0.30) return midOpt;
       const nonMidPool = finalPool.filter((r) => !r.to_mid_station);
@@ -2358,6 +2524,7 @@ export function buildSkiersSimulation(
     startFallRetract,
     triggerLiftFallStop,
     randomizeRunLine,
+    triggerFall: fall,
   });
 
   const l4Lift = liftSimData[4];
@@ -2613,6 +2780,7 @@ export function buildSkiersSimulation(
       sprayAccum: Math.random(),
     };
     initTbarSwayTraits(person);
+    initChairHangFields(person);
     randomizeRunLine(person);
 
     const nLiftEnds = nL0Seed + nMidRouteSeed + nMidQueueSeed;
@@ -2703,9 +2871,8 @@ export function buildSkiersSimulation(
       slot.car.curLagU = TBAR_BASE_LAG_U;
     } else if (i < nSlopeEnd) {
       // Spread evenly across active non-ghost slopes & lifts
-      const tbarPool = activeTbarIds;
       const allPool = [0, ...activeTbarIds];
-      const srcLift = isSnowboarder ? tbarPool[i % tbarPool.length] : allPool[i % allPool.length];
+      const srcLift = allPool[i % allPool.length];
       const rt = pickRoute(srcLift, isSnowboarder);
       person.state = 'SKIING';
       person.route = rt;
@@ -4174,6 +4341,7 @@ export function buildSkiersSimulation(
   function setSeason(season) {
     currentSeason = season === 'summer' ? 'summer' : 'winter';
     const isSummer = currentSeason === 'summer';
+    helpTextManager.setSummer(isSummer);
     skisInst.visible = !isSummer;
     boardInst.visible = !isSummer;
     stdBodyInst.visible = !isSummer;
@@ -4231,7 +4399,7 @@ export function buildSkiersSimulation(
     let ghostAeroDirty = false;
     let ghostSnbDirty = false;
 
-    const writeGearMatrix = (sk, mat) => {
+    const writeGearMatrix = (sk, mat, hangAmp = 0, hangPhase = 0) => {
       if (sk.isGhost) {
         if (sk.isSnowboarder) {
           ghostBoardInst.setMatrixAt(sk.gearSlot, mat);
@@ -4242,16 +4410,25 @@ export function buildSkiersSimulation(
         }
         return;
       }
+      const g4 = sk.gearSlot * 4;
       if (sk.isSnowboarder) {
         boardInst.setMatrixAt(sk.gearSlot, mat);
+        boardAnimBuf[g4] = hangPhase;
+        boardAnimBuf[g4 + 1] = hangAmp;
+        boardAnimBuf[g4 + 2] = 1;
+        boardAnimBuf[g4 + 3] = 0;
         boardsDirty = true;
       } else {
         skisInst.setMatrixAt(sk.gearSlot, mat);
+        skisAnimBuf[g4] = hangPhase;
+        skisAnimBuf[g4 + 1] = hangAmp;
+        skisAnimBuf[g4 + 2] = 0;
+        skisAnimBuf[g4 + 3] = 0;
         skisDirty = true;
       }
     };
 
-    const writeBodyMatrix = (sk, mat, isSitVal, squatVal = 0) => {
+    const writeBodyMatrix = (sk, mat, isSitVal, squatVal = 0, hangAmp = 0, hangPhase = 0) => {
       if (sk.isGhost) {
         if (sk.role === 'snb') {
           ghostSnbBodyInst.setMatrixAt(sk.modelSlot, mat);
@@ -4269,23 +4446,23 @@ export function buildSkiersSimulation(
       const a4 = sk.modelSlot * 4;
       if (sk.role === 'snb') {
         snbBodyInst.setMatrixAt(sk.modelSlot, mat);
-        snbAnimBuf[a4] = sk.propelPhase;
-        snbAnimBuf[a4 + 1] = sk.propelAmp;
-        snbAnimBuf[a4 + 2] = 1;
+        snbAnimBuf[a4] = hangAmp > 0 ? hangPhase : sk.propelPhase;
+        snbAnimBuf[a4 + 1] = hangAmp > 0 ? hangAmp : sk.propelAmp;
+        snbAnimBuf[a4 + 2] = hangAmp > 0 ? 2 : 1;
         snbAnimBuf[a4 + 3] = animW;
         snbDirty = true;
       } else if (sk.role === 'aero') {
         aeroBodyInst.setMatrixAt(sk.modelSlot, mat);
-        aeroAnimBuf[a4] = sk.propelPhase;
-        aeroAnimBuf[a4 + 1] = sk.propelAmp;
-        aeroAnimBuf[a4 + 2] = 0;
+        aeroAnimBuf[a4] = hangAmp > 0 ? hangPhase : sk.propelPhase;
+        aeroAnimBuf[a4 + 1] = hangAmp > 0 ? hangAmp : sk.propelAmp;
+        aeroAnimBuf[a4 + 2] = hangAmp > 0 ? 2 : 0;
         aeroAnimBuf[a4 + 3] = animW;
         aeroDirty = true;
       } else {
         stdBodyInst.setMatrixAt(sk.modelSlot, mat);
-        stdAnimBuf[a4] = sk.propelPhase;
-        stdAnimBuf[a4 + 1] = sk.propelAmp;
-        stdAnimBuf[a4 + 2] = 0;
+        stdAnimBuf[a4] = hangAmp > 0 ? hangPhase : sk.propelPhase;
+        stdAnimBuf[a4 + 1] = hangAmp > 0 ? hangAmp : sk.propelAmp;
+        stdAnimBuf[a4 + 2] = hangAmp > 0 ? 2 : 0;
         stdAnimBuf[a4 + 3] = animW;
         stdDirty = true;
       }
@@ -4294,6 +4471,7 @@ export function buildSkiersSimulation(
     const hideSkierVisuals = (sk) => {
       writeGearMatrix(sk, HIDDEN_MATRIX);
       writeBodyMatrix(sk, HIDDEN_MATRIX, 0, 0);
+      helpTextManager.hideForSkier(sk);
     };
 
     for (const ls of liftSimData) {
@@ -4364,6 +4542,7 @@ export function buildSkiersSimulation(
             sk.liftId = ls.id;
             sk.carrier = car;
             sk.slotOffset = 0.0;
+            sk.chairHang = false;
             sk.posInitialized = false;
             sk.hasLastTrail = false;
             sk.queueSnap = false;
@@ -4438,6 +4617,7 @@ export function buildSkiersSimulation(
             sk.posInitialized = false;
             sk.hasLastTrail = false;
             sk.queueSnap = false;
+            maybeStartMidStationChairHang(sk, ls);
             car.riders.push(sk);
           }
         }
@@ -4588,6 +4768,10 @@ export function buildSkiersSimulation(
       let bodyYOff = 0;
       let gearYaw = sk.yaw;
       let isSitting = 0;
+      let useChairBodyPos = false;
+      let hangAmp = 0;
+      let gearHangAmp = 0;
+      let hangPhase = 0;
 
       if (sk.state === 'QUEUE') {
         const ls = liftSimData[sk.liftId];
@@ -4819,7 +5003,84 @@ export function buildSkiersSimulation(
 
         if (ls.isChair) {
           const uCable = getCarrierPoseInto(ls, car, sCarPos, sCarDir);
-          if (uCable > ls.disembarkU) {
+          if (sk.chairHang) {
+            sk.chairHangTimer -= dt;
+            sk.chairHangElapsed += dt;
+            if (sk.chairHangTimer <= 0 || uCable >= ls.disembarkU - 0.02) {
+              startChairFallFromHang(sk, ls, car, sCarPos, sCarDir, sampleTerrainY);
+              continue;
+            }
+            inVisual = forceVis || !culler || culler.isInForestView(sCarPos, 2.5);
+            if (!inVisual) {
+              sk.pos.copy(sCarPos);
+              sk.hasLastTrail = false;
+            } else {
+              const chairYaw = Math.atan2(sCarDir.x, sCarDir.z);
+              const dirHx = Math.sin(chairYaw);
+              const dirHz = Math.cos(chairYaw);
+              const seatGearX = sCarPos.x + dirHx * 0.072;
+              const seatGearY = sCarPos.y - 0.635;
+              const seatGearZ = sCarPos.z + dirHz * 0.072;
+              const seatBodyX = sCarPos.x;
+              const seatBodyY = sCarPos.y - 0.688;
+              const seatBodyZ = sCarPos.z;
+              const hangX = sCarPos.x + dirHx * 0.060;
+              const hangY = sCarPos.y - 0.574 - 0.374 * sk.scale;
+              const hangZ = sCarPos.z + dirHz * 0.060;
+
+              sk.yaw = chairYaw;
+              sk.bodyYaw = chairYaw;
+              sk.roll = 0;
+              sk.hasLastTrail = false;
+
+              if (sk.chairHangElapsed < sk.chairHangDelay) {
+                isSitting = 1;
+                useChairBodyPos = true;
+                hangAmp = 0;
+                gearHangAmp = 0;
+                gearYaw = sk.isSnowboarder ? chairYaw + Math.PI * 0.47 : chairYaw;
+                sk.skiPitch = sk.isSnowboarder ? 0.05 : 0.18;
+                sk.terrainRoll = sk.isSnowboarder ? 0.22 : 0;
+                sk.pos.set(seatGearX, seatGearY, seatGearZ);
+                sChairBodyPos.set(seatBodyX, seatBodyY, seatBodyZ);
+              } else {
+                const slipElapsed = sk.chairHangElapsed - sk.chairHangDelay;
+                const slipT = Math.min(1, slipElapsed / Math.max(0.05, sk.chairSlipDur || 0.45));
+                hangPhase = slipElapsed * 6.8 + sk.chairHangPhase;
+                if (slipT < 1) {
+                  const dropP = slipT * slipT;
+                  isSitting = 1 - smoothstep(0, 0.55, slipT);
+                  useChairBodyPos = true;
+                  hangAmp = smoothstep(0.15, 0.95, slipT);
+                  gearHangAmp = smoothstep(0.35, 1.0, slipT);
+                  gearYaw = sk.isSnowboarder ? lerpAngle(chairYaw + Math.PI * 0.47, chairYaw, slipT) : chairYaw;
+                  const fade = 1 - slipT;
+                  sk.skiPitch = (sk.isSnowboarder ? 0.05 : 0.18) * fade;
+                  sk.terrainRoll = (sk.isSnowboarder ? 0.22 : 0) * fade;
+                  sk.pos.set(
+                    seatGearX + (hangX - seatGearX) * dropP,
+                    seatGearY + (hangY - seatGearY) * dropP,
+                    seatGearZ + (hangZ - seatGearZ) * dropP
+                  );
+                  sChairBodyPos.set(
+                    seatBodyX + (hangX - seatBodyX) * dropP,
+                    seatBodyY + (hangY - seatBodyY) * dropP,
+                    seatBodyZ + (hangZ - seatBodyZ) * dropP
+                  );
+                } else {
+                  isSitting = 0;
+                  useChairBodyPos = false;
+                  hangAmp = 1.0;
+                  gearHangAmp = 1.0;
+                  gearYaw = chairYaw;
+                  sk.skiPitch = 0;
+                  sk.terrainRoll = 0;
+                  sk.pos.set(hangX, hangY, hangZ);
+                }
+              }
+              sk.posInitialized = true;
+            }
+          } else if (uCable > ls.disembarkU) {
             car.riders = car.riders.filter((r) => r !== sk);
             sk.carrier = null;
             sk.state = 'SKIING';
@@ -5138,7 +5399,7 @@ export function buildSkiersSimulation(
 
           sk.pos.x += sk.fallVx * dt;
           sk.pos.z += sk.fallVz * dt;
-          if (!sk.fromTbarFall) {
+          if (!sk.fromTbarFall && !sk.fromChairFall) {
             projectOntoRouteInto(rt, sk.pos.x, sk.pos.z, sk.segIdx, sProj);
             sk.segIdx = sProj.segIdx;
             sk.dist = Math.min(rt.totalLen - 1.0, Math.max(0, Math.max(sk.dist, sProj.dist)));
@@ -5182,15 +5443,24 @@ export function buildSkiersSimulation(
           }
 
           const maxSlideDur = sk.fallMaxSlide || 6.5;
-          const minSlideDur = sk.fromTbarFall ? 0.35 : 0.40;
+          const minSlideDur = sk.fromTbarFall || sk.fromChairFall ? 0.35 : 0.40;
           if ((curSpdF <= 0.05 && sk.fallPhaseT >= minSlideDur) || sk.fallPhaseT >= maxSlideDur) {
             sk.fallVx = 0;
             sk.fallVz = 0;
             sk.fallLieAngle = sk.fallSide * 1.48;
-            sk.fallPhase = 'SQUAT_LYING';
+            sk.squatAmt = 0;
+            sk.fallPhase = sk.isInjured ? 'INJURED' : 'SQUAT_LYING';
             sk.fallPhaseT = 0;
             sk.hasLastTrail = false;
           }
+        } else if (sk.fallPhase === 'INJURED') {
+          sk.fallVx = 0;
+          sk.fallVz = 0;
+          sk.fallLieAngle = sk.fallSide * 1.48;
+          sk.squatAmt = 0;
+          sk.pos.y = sampleTerrainY(sk.pos.x, sk.pos.z) + 0.016 - (1 - sk.scale) * 0.010;
+          inVisual = forceVis || !culler || culler.isInVisualView(sk.pos, 1.4);
+          helpTextManager.updateForSkier(sk, elapsedSec, inVisual);
         } else if (sk.fallPhase === 'SQUAT_LYING') {
           sk.fallVx = 0;
           sk.fallVz = 0;
@@ -5221,8 +5491,13 @@ export function buildSkiersSimulation(
             sk.fallLieAngle = 0;
             sk.squatAmt = 1.0;
             sk.posInitialized = true;
-            if (sk.fromTbarFall) {
-              const choseElev = tbarFallScheduler.choosePostTbarFallRouteInto(sk, sRejoinHit);
+            if (sk.fromTbarFall || sk.fromChairFall) {
+              let choseElev = false;
+              if (sk.fromTbarFall) {
+                choseElev = tbarFallScheduler.choosePostTbarFallRouteInto(sk, sRejoinHit);
+              } else {
+                tbarFallScheduler.findNearestGraphPathInto(sk.pos.x, sk.pos.y, sk.pos.z, sk.isSnowboarder, sRejoinHit);
+              }
               if (sRejoinHit.route) {
                 sk.route = sRejoinHit.route;
                 sk.segIdx = sRejoinHit.segIdx;
@@ -5233,6 +5508,7 @@ export function buildSkiersSimulation(
               sk.rejoiningRoute = !choseElev;
               sk.elevSwitchTimer = 0.25;
               sk.fromTbarFall = false;
+              sk.fromChairFall = false;
               sk.tbarFallLiftId = -1;
               sk.standUpDur = 0.55;
               sk.standUpTimer = 0.55;
@@ -5258,6 +5534,50 @@ export function buildSkiersSimulation(
             sk.hasLastGrade = false;
           }
         }
+      } else if (sk.state === 'CHAIR_FALL') {
+        sk.fallVy -= 3.8 * dt;
+        sk.pos.x += sk.fallVx * dt;
+        sk.pos.y += sk.fallVy * dt;
+        sk.pos.z += sk.fallVz * dt;
+        sk.yaw = wrapAngle(sk.yaw + sk.fallSpinDir * dt);
+        sk.bodyYaw = sk.yaw;
+        sk.fallLieAngle = THREE.MathUtils.clamp(sk.fallLieAngle + sk.fallPitchVel * dt, -1.35, 1.35);
+        sk.roll = THREE.MathUtils.clamp(sk.roll + sk.fallRollVel * dt, -1.10, 1.10);
+        const groundY = sampleTerrainY(sk.pos.x, sk.pos.z);
+        if (sk.pos.y <= groundY + 0.016) {
+          sk.pos.y = groundY + 0.016 - (1 - sk.scale) * 0.010;
+          pushOutOfHuts(sk.pos);
+          sampleTerrainNormal(sk.pos.x, sk.pos.z, sNormal);
+          if (sprayController) {
+            emitFallDust(sk, 0.20, elapsedSec, camPos, 1.6);
+          }
+          tbarFallScheduler.findNearestGraphPathInto(sk.pos.x, sk.pos.y, sk.pos.z, sk.isSnowboarder, sRejoinHit);
+          if (sRejoinHit.route) {
+            sk.route = sRejoinHit.route;
+            sk.segIdx = sRejoinHit.segIdx;
+            sk.dist = sRejoinHit.dist;
+            sk.centerDecided = false;
+            randomizeRunLine(sk);
+          }
+          const sideSign = Math.abs(sk.roll) > 0.05 ? Math.sign(sk.roll) : Math.random() < 0.5 ? -1 : 1;
+          fall(sk, {
+            injury: 50,
+            vx: sk.fallVx * 0.42,
+            vz: sk.fallVz * 0.42,
+            fallSide: sideSign,
+            spinDir: sk.fallSpinDir * 0.8,
+            startAngle: sideSign * 1.15,
+            fromChairFall: true,
+            maxSlide: 0.55,
+            lyingDur: 2.20,
+            rightingDur: 0.65,
+          });
+        } else {
+          hangAmp = 0.65;
+          gearHangAmp = 0.65;
+          hangPhase = elapsedSec * 7.5 + sk.id;
+        }
+        inVisual = forceVis || !culler || culler.isInVisualView(sk.pos, 1.8);
       } else {
         // SKIING / SNOWBOARDING via desired-speed slope-carving physics along corridor graph
         if (sk.standUpTimer > 0) {
@@ -5623,7 +5943,7 @@ export function buildSkiersSimulation(
             syncTbarBatch(liftSimData[4], liftQueues[4]);
             continue;
           }
-          if (!sk.isSnowboarder && rt.to_mid_station && liftSimData[rt.to_lift]?.midStation) {
+          if (rt.to_mid_station && liftSimData[rt.to_lift]?.midStation) {
             sk.state = 'QUEUE_MID';
             sk.liftId = rt.to_lift;
             sk.queueSnap = false;
@@ -5631,11 +5951,9 @@ export function buildSkiersSimulation(
             continue;
           }
           let nextLift = rt.to_lift;
-          if (nextLift === 4) {
+          if (nextLift === 4 || nextLift === 7) {
             nextLift = activeTbarIds[i % activeTbarIds.length];
-          } else if (sk.isSnowboarder && nextLift === 7) {
-            nextLift = snbFallbackIds[i % snbFallbackIds.length];
-          } else if (sk.id < nL0Seed && !sk.isSnowboarder) {
+          } else if (sk.id < nL0Seed) {
             const l0 = liftSimData[0];
             const emptyUp = l0.carriers.find((c) => c.side === 'up' && c.riders.length === 0);
             if (emptyUp) {
@@ -5756,7 +6074,16 @@ export function buildSkiersSimulation(
 
       skierScale.setScalar(sk.scale);
 
-      if (sk.state === 'FALLING') {
+      if (sk.state === 'CHAIR_FALL') {
+        euler.set(sk.fallLieAngle, sk.yaw, sk.roll, 'YXZ');
+        dummyQuat.setFromEuler(euler);
+        const pivotY = 0.18 * sk.scale;
+        fallPos.set(0, -pivotY, 0).applyQuaternion(dummyQuat).add(sk.pos);
+        fallPos.y += pivotY;
+        dummyMat.compose(fallPos, dummyQuat, skierScale);
+        writeGearMatrix(sk, dummyMat, hangAmp, hangPhase);
+        writeBodyMatrix(sk, dummyMat, 0, 0, hangAmp, hangPhase);
+      } else if (sk.state === 'FALLING') {
         const lieT = Math.min(1, Math.abs(sk.fallLieAngle) / 1.48);
         slopeQuat.setFromUnitVectors(yUpVec, sNormal);
         fallBaseQuat.identity().slerp(slopeQuat, lieT);
@@ -5769,26 +6096,32 @@ export function buildSkiersSimulation(
         writeBodyMatrix(sk, dummyMat, 0, sk.squatAmt);
       } else {
         // 1) Skis or Snowboard matrix: rotated by skiPitch + terrainRoll so both tips and edges stay above snow
-        euler.set(sk.skiPitch, isSitting ? gearYaw : sk.yaw, sk.terrainRoll + sk.roll * 0.25, 'YXZ');
+        euler.set(sk.skiPitch, isSitting > 0 || useChairBodyPos ? gearYaw : sk.yaw, sk.terrainRoll + sk.roll * 0.25, 'YXZ');
         dummyQuat.setFromEuler(euler);
         dummyMat.compose(sk.pos, dummyQuat, skierScale);
-        writeGearMatrix(sk, dummyMat);
+        writeGearMatrix(sk, dummyMat, gearHangAmp, hangPhase);
 
         // 2) Body matrix: kept upright (pitch = 0), morphing to seated pose when on chairlift or squat when recovering
         euler.set(0, sk.bodyYaw, sk.roll * 0.65, 'YXZ');
         dummyQuat.setFromEuler(euler);
-        if (isSitting) {
+        if (isSitting > 0 || useChairBodyPos) {
           dummyMat.compose(sChairBodyPos, dummyQuat, skierScale);
         } else {
           sWaitPos.set(sk.pos.x, sk.pos.y + bodyYOff * sk.scale, sk.pos.z);
           dummyMat.compose(sWaitPos, dummyQuat, skierScale);
         }
-        writeBodyMatrix(sk, dummyMat, isSitting, sk.squatAmt);
+        writeBodyMatrix(sk, dummyMat, isSitting, sk.squatAmt, hangAmp, hangPhase);
       }
     }
 
-    if (skisDirty) skisInst.instanceMatrix.needsUpdate = true;
-    if (boardsDirty) boardInst.instanceMatrix.needsUpdate = true;
+    if (skisDirty) {
+      skisInst.instanceMatrix.needsUpdate = true;
+      skisAnimAttr.needsUpdate = true;
+    }
+    if (boardsDirty) {
+      boardInst.instanceMatrix.needsUpdate = true;
+      boardAnimAttr.needsUpdate = true;
+    }
     if (stdDirty) {
       stdBodyInst.instanceMatrix.needsUpdate = true;
       stdAnimAttr.needsUpdate = true;
@@ -6831,7 +7164,11 @@ export function buildSkiersSimulation(
       return 'Annihilated by 180+ km/h sleigh!';
     }
     if (sk.state === 'RIDING') {
+      if (sk.chairHang && sk.chairHangElapsed >= sk.chairHangDelay) return 'Hanging from Chairlift!';
       return `Riding ${liftSimData[sk.liftId]?.name || 'Lift'}`;
+    }
+    if (sk.state === 'CHAIR_FALL') {
+      return 'Falling from Chairlift!';
     }
     if (sk.state === 'EXIT_GUIDE') {
       return `Exiting ${liftSimData[sk.liftId]?.name || 'Lift'}`;
@@ -6843,6 +7180,7 @@ export function buildSkiersSimulation(
       return `Queuing at ${liftSimData[sk.liftId]?.name || 'Lift'}`;
     }
     if (sk.state === 'FALLING') {
+      if (sk.isInjured) return 'Injured — Help!';
       return sk.fallPhase === 'SQUAT_LYING' || sk.fallPhase === 'RIGHTING' ? 'Getting up' : 'Fallen';
     }
     if (sk.state === 'BRAKING') {
@@ -6866,6 +7204,8 @@ export function buildSkiersSimulation(
     pickableMeshes,
     resolveSkierId,
     getSkierStatus,
+    pickHelpAtClientXY: (cx, cy, cam, domEl, maxPx) => helpTextManager.pickHelpAtClientXY(cx, cy, cam, domEl, maxPx),
+    dismissHelpForSkier: (sk) => helpTextManager.dismissForSkier(sk),
     summonSleigherAt,
     defocusTempSleigher,
   };
