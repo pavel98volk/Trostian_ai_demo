@@ -368,7 +368,7 @@ function drawRoundedRect(ctx, x, y, w, h, r) {
  * Builds the Map Mode 3D terrain-hugging route/lift ribbons, rotated bounds,
  * and HiDPI 2D canvas overlay for line-embedded Ukrainian trail & lift labels.
  */
-export function buildMapOverlay({ mapRoutesData, sampleTerrainY, horizonMesh = null }) {
+export function buildMapOverlay({ mapRoutesData, sampleTerrainY, horizonMesh = null, isMobile = false }) {
   const group = new THREE.Group();
   group.name = 'MapModeOverlay';
   group.visible = false;
@@ -595,10 +595,12 @@ export function buildMapOverlay({ mapRoutesData, sampleTerrainY, horizonMesh = n
     meshes.push(mesh);
   };
 
-  addCasedTrailMesh(coreByCat.freeride, CATEGORY_COLORS.freeride, 0.54, '#141c2b', 0.42, 10);
-  addCasedTrailMesh(coreByCat.beginner, CATEGORY_COLORS.beginner, 0.54, '#ffffff', 0.42, 10);
-  addCasedTrailMesh(coreByCat.intermediate, CATEGORY_COLORS.intermediate, 0.54, '#ffffff', 0.42, 10);
-  addCasedTrailMesh(coreByCat.pro, CATEGORY_COLORS.pro, 0.54, '#ffffff', 0.42, 10);
+  const trailOpacity = isMobile ? 0.80 : 0.54;
+  const trailCasingOpacity = isMobile ? 0.62 : 0.42;
+  addCasedTrailMesh(coreByCat.freeride, CATEGORY_COLORS.freeride, trailOpacity, '#141c2b', trailCasingOpacity, 10);
+  addCasedTrailMesh(coreByCat.beginner, CATEGORY_COLORS.beginner, trailOpacity, '#ffffff', trailCasingOpacity, 10);
+  addCasedTrailMesh(coreByCat.intermediate, CATEGORY_COLORS.intermediate, trailOpacity, '#ffffff', trailCasingOpacity, 10);
+  addCasedTrailMesh(coreByCat.pro, CATEGORY_COLORS.pro, trailOpacity, '#ffffff', trailCasingOpacity, 10);
   addLayerMesh(whiteCasing, '#ffffff', 0.92, 11);
   addLayerMesh(coreByCat.lift, CATEGORY_COLORS.lift, 0.98, 12);
   addLayerMesh(coreByCat.babyLift, CATEGORY_COLORS.babyLift, 0.98, 12);

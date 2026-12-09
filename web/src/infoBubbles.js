@@ -938,7 +938,8 @@ export function createInfoBubbleSystem({ container = document.body, isMobile = f
     // Clickable Map Mode badge marker(s)
     let mapBadgeEl = null;
     if (showInMapMode && badges.length > 0) {
-      const mapR = isMobile ? 8 : 9;
+      const mapR = isMobile ? 16 : 18;
+      const mapIconScale = isMobile ? 0.96 : 1.08;
       const gap = mapR * 1.45;
       const w = Math.ceil(mapR * 2 + gap * Math.max(0, badges.length - 1) + 6);
       const h = Math.ceil(mapR * 2 + 6);
@@ -969,7 +970,7 @@ export function createInfoBubbleSystem({ container = document.body, isMobile = f
           })
         );
         const iconG = createBadgeIconGroup(badges[i]);
-        iconG.setAttribute('transform', 'scale(0.54)');
+        iconG.setAttribute('transform', `scale(${mapIconScale})`);
         g.appendChild(iconG);
         mapSvg.appendChild(g);
       }

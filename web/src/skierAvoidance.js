@@ -3,25 +3,31 @@
  *
  * Only processes skiers that are currently visible (`wasVisible`) and within
  * `camRadiusU` of the camera, writing bounded per-frame horizontal offsets into
- * `pushX`/`pushZ` for moving skiers while treating resting/falling skiers as
- * static obstacles.
+ * `pushX`/`pushZ` and overtaking speed multipliers into `speedScale` for moving
+ * skiers while treating resting/falling/queued skiers as static obstacles.
  */
 export function createSkierAvoidance(
   maxSkiers,
   {
     camRadiusU = 85,
-    minSepU = 0.42,
-    pushStrength = 2.6,
-    maxPushStep = 0.08,
+    minSepU = 0.46,
+    pushStrength = 3.6,
+    maxPushStep = 0.09,
+    yieldDistU = 0.85,
+    minSpeedScale = 0.62,
   } = {}
 ) {
   const camRadiusSq = camRadiusU * camRadiusU;
   const maxPushSq = maxPushStep * maxPushStep;
+  const yieldDistSq = yieldDistU * yieldDistU;
+  const yieldDenom = Math.max(1e-4, yieldDistU - 0.36);
 
   const activeIdx = new Int32Array(maxSkiers);
   const activeMovable = new Uint8Array(maxSkiers);
   const pushX = new Float32Array(maxSkiers);
   const pushZ = new Float32Array(maxSkiers);
+  const speedScale = new Float32Array(maxSkiers);
+  speedScale.fill(1.0);
   let prevActiveCount = 0;
 
   function update(skiers, camPos, dt) {
@@ -29,6 +35,7 @@ export function createSkierAvoidance(
       const idx = activeIdx[k];
       pushX[idx] = 0;
       pushZ[idx] = 0;
+      speedScale[idx] = 1.0;
     }
     prevActiveCount = 0;
 
@@ -48,7 +55,12 @@ export function createSkierAvoidance(
         (sk.state === 'SKIING' || sk.state === 'BRAKING') &&
         sk.posInitialized &&
         (sk.lastHalfW ?? 1.0) >= 0.14;
-      const obstacle = !movable && (sk.state === 'RESTING' || sk.state === 'FALLING');
+      const obstacle =
+        !movable &&
+        (sk.state === 'RESTING' ||
+          sk.state === 'FALLING' ||
+          sk.state === 'QUEUE' ||
+          sk.state === 'QUEUE_MID');
       if (!movable && !obstacle) continue;
 
       const dxC = sk.pos.x - camX;
@@ -79,42 +91,72 @@ export function createSkierAvoidance(
         const idxB = activeIdx[b];
         const skB = skiers[idxB];
         const sep = minSepU * 0.5 * (scaleA + (skB.scale ?? 1.0));
+        const checkR = sep > yieldDistU ? sep : yieldDistU;
         const dx = ax - skB.pos.x;
         const dz = az - skB.pos.z;
-        if (dx > sep || dx < -sep || dz > sep || dz < -sep) continue;
+        if (dx > checkR || dx < -checkR || dz > checkR || dz < -checkR) continue;
 
         const d2 = dx * dx + dz * dz;
-        if (d2 >= sep * sep) continue;
+        const checkR2 = checkR * checkR;
+        if (d2 >= checkR2) continue;
 
-        let nx;
-        let nz;
-        let d;
-        if (d2 > 1e-6) {
-          d = Math.sqrt(d2);
-          nx = dx / d;
-          nz = dz / d;
-        } else {
-          const yaw = skA.moveYaw || 0;
-          nx = Math.cos(yaw);
-          nz = -Math.sin(yaw);
-          d = 0;
+        const d = d2 > 1e-6 ? Math.sqrt(d2) : 0;
+
+        if (d2 < sep * sep) {
+          let nx;
+          let nz;
+          if (d2 > 1e-6) {
+            nx = dx / d;
+            nz = dz / d;
+          } else {
+            const yaw = skA.moveYaw || 0;
+            nx = Math.cos(yaw);
+            nz = -Math.sin(yaw);
+          }
+
+          const overlap = (sep - d) / sep;
+          const push = Math.min(maxPushStep, overlap * pushStrength * dt);
+
+          if (movA && movB) {
+            const halfPush = 0.5 * push;
+            pushX[idxA] += nx * halfPush;
+            pushZ[idxA] += nz * halfPush;
+            pushX[idxB] -= nx * halfPush;
+            pushZ[idxB] -= nz * halfPush;
+          } else if (movA) {
+            pushX[idxA] += nx * push;
+            pushZ[idxA] += nz * push;
+          } else {
+            pushX[idxB] -= nx * push;
+            pushZ[idxB] -= nz * push;
+          }
         }
 
-        const overlap = (sep - d) / sep;
-        const push = Math.min(maxPushStep, overlap * pushStrength * dt);
-
-        if (movA && movB) {
-          const halfPush = 0.5 * push;
-          pushX[idxA] += nx * halfPush;
-          pushZ[idxA] += nz * halfPush;
-          pushX[idxB] -= nx * halfPush;
-          pushZ[idxB] -= nz * halfPush;
-        } else if (movA) {
-          pushX[idxA] += nx * push;
-          pushZ[idxA] += nz * push;
-        } else {
-          pushX[idxB] -= nx * push;
-          pushZ[idxB] -= nz * push;
+        if (d2 < yieldDistSq && movA && movB) {
+          if (skA.state === 'SKIING') {
+            const yawA = skA.moveYaw || 0;
+            const fwdAX = Math.sin(yawA);
+            const fwdAZ = Math.cos(yawA);
+            const toBX = -dx;
+            const toBZ = -dz;
+            const alongA = toBX * fwdAX + toBZ * fwdAZ;
+            if (alongA > 0 && alongA > 0.50 * d && Math.abs(toBX * fwdAZ - toBZ * fwdAX) < 0.36) {
+              const tY = Math.max(0, Math.min(1, (d - 0.36) / yieldDenom));
+              const scA = minSpeedScale + (1.0 - minSpeedScale) * tY;
+              if (scA < speedScale[idxA]) speedScale[idxA] = scA;
+            }
+          }
+          if (skB.state === 'SKIING') {
+            const yawB = skB.moveYaw || 0;
+            const fwdBX = Math.sin(yawB);
+            const fwdBZ = Math.cos(yawB);
+            const alongB = dx * fwdBX + dz * fwdBZ;
+            if (alongB > 0 && alongB > 0.50 * d && Math.abs(dx * fwdBZ - dz * fwdBX) < 0.36) {
+              const tY = Math.max(0, Math.min(1, (d - 0.36) / yieldDenom));
+              const scB = minSpeedScale + (1.0 - minSpeedScale) * tY;
+              if (scB < speedScale[idxB]) speedScale[idxB] = scB;
+            }
+          }
         }
       }
     }
@@ -135,5 +177,5 @@ export function createSkierAvoidance(
     return nActive;
   }
 
-  return { pushX, pushZ, update };
+  return { pushX, pushZ, speedScale, update };
 }

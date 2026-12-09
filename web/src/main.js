@@ -383,6 +383,7 @@ async function init() {
     mapRoutesData,
     sampleTerrainY,
     horizonMesh: horMesh,
+    isMobile,
   });
   scene.add(mapOverlay.group);
 
@@ -763,9 +764,9 @@ async function init() {
     const vFov = THREE.MathUtils.degToRad(camera.fov);
     const tanHalfV = Math.max(1e-4, Math.tan(vFov * 0.5));
     const tanHalfH = Math.max(1e-4, tanHalfV * camera.aspect);
-    const distH = (b.spanW * 0.5 * 1.15) / tanHalfH;
-    const distV = (b.spanH * 0.5 * 1.24) / tanHalfV;
-    const fitDist = Math.max(distH, distV) + Math.max(0, b.maxY - b.centerY);
+    const distH = (b.spanW * 0.5 * 1.05) / tanHalfH;
+    const distV = (b.spanH * 0.5 * 1.14) / tanHalfV;
+    const fitDist = Math.max(distH, distV);
     sMapSph.set(fitDist, MAP_POLAR_RAD, MAP_AZIMUTH_RAD);
     outCamPos.setFromSpherical(sMapSph).add(outTarget);
     return fitDist;
@@ -893,7 +894,7 @@ async function init() {
     renderer.domElement.style.cursor = 'grab';
 
     mapFitDist = computeMapFitPose(transEndTgt, transEndCam);
-    let initMapDist = mapFitDist;
+    let initMapDist = isMobile ? Math.max(42, mapFitDist * 0.5) : mapFitDist;
     if (immediate && pendingMapSharePose) {
       const share = pendingMapSharePose;
       pendingMapSharePose = null;
@@ -906,6 +907,9 @@ async function init() {
       );
       initMapDist = THREE.MathUtils.clamp(share.dist, 42, Math.max(mapFitDist * 1.75, 520));
       sMapSph.set(initMapDist, MAP_POLAR_RAD, share.azimRad);
+      transEndCam.setFromSpherical(sMapSph).add(transEndTgt);
+    } else if (initMapDist !== mapFitDist) {
+      sMapSph.set(initMapDist, MAP_POLAR_RAD, MAP_AZIMUTH_RAD);
       transEndCam.setFromSpherical(sMapSph).add(transEndTgt);
     }
     sMapMat.lookAt(transEndCam, transEndTgt, sWorldUp);
