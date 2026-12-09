@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { HIDDEN_MATRIX } from './culling.js';
 import { createSkierAvoidance } from './skierAvoidance.js';
+import { updateSkierPropulsion, decaySkierPropulsion } from './skierPropulsion.js';
 
 // Feature toggle (#ifdef-style): set to false to completely disable winter pedestrians,
 // radio tower climbers, electrocution sparks, and night flashlights.
@@ -8,7 +9,7 @@ export const ENABLE_PEDESTRIANS = true;
 // Experimental 3rd sleigher near top of Center (easy to toggle/remove later)
 export const ENABLE_CENTER_EXPERIMENT_SLEIGHER = true;
 
-function mergeBodyPartsWithSit(parts, sitParts = null, squatParts = null, pedCompact = false, keepUv = false) {
+function mergeBodyPartsWithSit(parts, sitParts = null, squatParts = null, pedCompact = false, keepUv = false, includeLimb = false) {
   let totalV = 0;
   let totalI = 0;
   for (const p of parts) {
@@ -22,8 +23,8 @@ function mergeBodyPartsWithSit(parts, sitParts = null, squatParts = null, pedCom
   const sitNorm = sitParts ? new Float32Array(totalV * 3) : null;
   const squatPos = squatParts ? new Float32Array(totalV * 3) : null;
   const squatNorm = squatParts && !pedCompact ? new Float32Array(totalV * 3) : null;
-  const partAttr = pedCompact ? null : new Float32Array(totalV);
-  const partLimbAttr = pedCompact ? new Float32Array(totalV * 2) : null;
+  const partAttr = pedCompact || includeLimb ? null : new Float32Array(totalV);
+  const partLimbAttr = pedCompact || includeLimb ? new Float32Array(totalV * 2) : null;
   const idx = new Uint32Array(totalI);
   let vo = 0;
   let io = 0;
@@ -51,7 +52,7 @@ function mergeBodyPartsWithSit(parts, sitParts = null, squatParts = null, pedCom
       const gPosArr = g.attributes.position.array;
       for (let k = 0; k < vc; k++) {
         let pVal = p.part;
-        if (pVal === 2 && gPosArr[k * 3 + 1] > 0.343) pVal = 3;
+        if (pedCompact && pVal === 2 && gPosArr[k * 3 + 1] > 0.343) pVal = 3;
         partLimbAttr[(vo + k) * 2] = pVal;
         partLimbAttr[(vo + k) * 2 + 1] = lVal;
       }
@@ -292,137 +293,137 @@ function createPersonGeometries() {
   const stdParts = [];
   const stdTorso = makeTrapezoidTorso(0.048, 0.064, 0.16);
   stdTorso.translate(0, 0.21, 0);
-  stdParts.push({ geo: stdTorso, part: 1 });
+  stdParts.push({ geo: stdTorso, part: 1, limb: 1 });
 
   const stdArmL = new THREE.BoxGeometry(0.030, 0.13, 0.030);
   stdArmL.rotateZ(-0.26);
   stdArmL.rotateX(-0.65);
   stdArmL.translate(-0.072, 0.213, 0.039);
-  stdParts.push({ geo: stdArmL, part: 1 });
+  stdParts.push({ geo: stdArmL, part: 1, limb: 3 });
 
   const stdArmR = new THREE.BoxGeometry(0.030, 0.13, 0.030);
   stdArmR.rotateZ(0.26);
   stdArmR.rotateX(-0.65);
   stdArmR.translate(0.072, 0.213, 0.039);
-  stdParts.push({ geo: stdArmR, part: 1 });
+  stdParts.push({ geo: stdArmR, part: 1, limb: 4 });
 
   const stdThighL = new THREE.BoxGeometry(0.036, 0.076, 0.038);
   stdThighL.translate(-0.032, 0.118, 0);
-  stdParts.push({ geo: stdThighL, part: 0 });
+  stdParts.push({ geo: stdThighL, part: 0, limb: 0 });
   const stdThighR = new THREE.BoxGeometry(0.036, 0.076, 0.038);
   stdThighR.translate(0.032, 0.118, 0);
-  stdParts.push({ geo: stdThighR, part: 0 });
+  stdParts.push({ geo: stdThighR, part: 0, limb: 0 });
 
   const stdShinL = new THREE.BoxGeometry(0.036, 0.076, 0.038);
   stdShinL.translate(-0.032, 0.048, 0);
-  stdParts.push({ geo: stdShinL, part: 0 });
+  stdParts.push({ geo: stdShinL, part: 0, limb: 0 });
   const stdShinR = new THREE.BoxGeometry(0.036, 0.076, 0.038);
   stdShinR.translate(0.032, 0.048, 0);
-  stdParts.push({ geo: stdShinR, part: 0 });
+  stdParts.push({ geo: stdShinR, part: 0, limb: 0 });
 
   const stdPoleL = new THREE.CylinderGeometry(0.006, 0.0045, 0.22, 3, 1, true);
   stdPoleL.rotateX(0.22);
   stdPoleL.translate(-0.088, 0.115, 0.068);
-  stdParts.push({ geo: stdPoleL, part: 0 });
+  stdParts.push({ geo: stdPoleL, part: 0, limb: 5 });
 
   const stdPoleR = new THREE.CylinderGeometry(0.006, 0.0045, 0.22, 3, 1, true);
   stdPoleR.rotateX(0.22);
   stdPoleR.translate(0.088, 0.115, 0.068);
-  stdParts.push({ geo: stdPoleR, part: 0 });
+  stdParts.push({ geo: stdPoleR, part: 0, limb: 5 });
 
   const stdHead = new THREE.IcosahedronGeometry(0.044, 0);
   stdHead.translate(0, 0.335, 0);
-  stdParts.push({ geo: stdHead, part: 2 });
+  stdParts.push({ geo: stdHead, part: 2, limb: 2 });
 
   // --- 2. Optimized Aerodynamic Racer ---
   const aeroParts = [];
   const aeroTorso = makeTrapezoidTorso(0.046, 0.060, 0.15);
   aeroTorso.rotateX(0.58);
   aeroTorso.translate(0, 0.185, 0.030);
-  aeroParts.push({ geo: aeroTorso, part: 1 });
+  aeroParts.push({ geo: aeroTorso, part: 1, limb: 1 });
 
   const aeroArmL = new THREE.BoxGeometry(0.028, 0.105, 0.028);
   aeroArmL.rotateZ(-0.20);
   aeroArmL.rotateX(0.60);
   aeroArmL.translate(-0.068, 0.212, 0.045);
-  aeroParts.push({ geo: aeroArmL, part: 1 });
+  aeroParts.push({ geo: aeroArmL, part: 1, limb: 7 });
 
   const aeroArmR = new THREE.BoxGeometry(0.028, 0.105, 0.028);
   aeroArmR.rotateZ(0.20);
   aeroArmR.rotateX(0.60);
   aeroArmR.translate(0.068, 0.212, 0.045);
-  aeroParts.push({ geo: aeroArmR, part: 1 });
+  aeroParts.push({ geo: aeroArmR, part: 1, limb: 7 });
 
   const aeroThighL = new THREE.BoxGeometry(0.036, 0.072, 0.038);
   aeroThighL.rotateX(-0.24);
   aeroThighL.translate(-0.032, 0.106, -0.014);
-  aeroParts.push({ geo: aeroThighL, part: 0 });
+  aeroParts.push({ geo: aeroThighL, part: 0, limb: 0 });
   const aeroThighR = new THREE.BoxGeometry(0.036, 0.072, 0.038);
   aeroThighR.rotateX(-0.24);
   aeroThighR.translate(0.032, 0.106, -0.014);
-  aeroParts.push({ geo: aeroThighR, part: 0 });
+  aeroParts.push({ geo: aeroThighR, part: 0, limb: 0 });
 
   const aeroShinL = new THREE.BoxGeometry(0.036, 0.072, 0.038);
   aeroShinL.rotateX(-0.10);
   aeroShinL.translate(-0.032, 0.044, -0.002);
-  aeroParts.push({ geo: aeroShinL, part: 0 });
+  aeroParts.push({ geo: aeroShinL, part: 0, limb: 0 });
   const aeroShinR = new THREE.BoxGeometry(0.036, 0.072, 0.038);
   aeroShinR.rotateX(-0.10);
   aeroShinR.translate(0.032, 0.044, -0.002);
-  aeroParts.push({ geo: aeroShinR, part: 0 });
+  aeroParts.push({ geo: aeroShinR, part: 0, limb: 0 });
 
   const aeroPoleL = new THREE.CylinderGeometry(0.0055, 0.0045, 0.25, 3, 1, true);
   aeroPoleL.rotateX(Math.PI * 0.5 + 0.09);
   aeroPoleL.translate(-0.082, 0.195, -0.090);
-  aeroParts.push({ geo: aeroPoleL, part: 0 });
+  aeroParts.push({ geo: aeroPoleL, part: 0, limb: 6 });
 
   const aeroPoleR = new THREE.CylinderGeometry(0.0055, 0.0045, 0.25, 3, 1, true);
   aeroPoleR.rotateX(Math.PI * 0.5 + 0.09);
   aeroPoleR.translate(0.082, 0.195, -0.090);
-  aeroParts.push({ geo: aeroPoleR, part: 0 });
+  aeroParts.push({ geo: aeroPoleR, part: 0, limb: 6 });
 
   const aeroHead = new THREE.IcosahedronGeometry(0.044, 0);
   aeroHead.translate(0, 0.292, 0.095);
-  aeroParts.push({ geo: aeroHead, part: 2 });
+  aeroParts.push({ geo: aeroHead, part: 2, limb: 2 });
 
   // --- 3. Optimized Snowboarder (sideways stance along +Z board, outstretched arms, no poles) ---
   const snbParts = [];
   const snbTorso = makeTrapezoidTorso(0.048, 0.062, 0.155);
   snbTorso.rotateY(1.32); // rotated ~75° sideways to board direction
   snbTorso.translate(0, 0.20, 0);
-  snbParts.push({ geo: snbTorso, part: 1 });
+  snbParts.push({ geo: snbTorso, part: 1, limb: 1 });
 
   const snbArmFront = new THREE.BoxGeometry(0.028, 0.135, 0.028);
   snbArmFront.rotateX(-1.12);
   snbArmFront.translate(0.024, 0.228, 0.092);
-  snbParts.push({ geo: snbArmFront, part: 1 });
+  snbParts.push({ geo: snbArmFront, part: 1, limb: 3 });
 
   const snbArmBack = new THREE.BoxGeometry(0.028, 0.135, 0.028);
   snbArmBack.rotateX(1.12);
   snbArmBack.translate(-0.024, 0.228, -0.092);
-  snbParts.push({ geo: snbArmBack, part: 1 });
+  snbParts.push({ geo: snbArmBack, part: 1, limb: 4 });
 
   const snbThighF = new THREE.BoxGeometry(0.038, 0.076, 0.040);
   snbThighF.rotateX(-0.24);
   snbThighF.translate(0.006, 0.106, 0.062);
-  snbParts.push({ geo: snbThighF, part: 0 });
+  snbParts.push({ geo: snbThighF, part: 0, limb: 0 });
   const snbThighB = new THREE.BoxGeometry(0.038, 0.076, 0.040);
   snbThighB.rotateX(0.24);
   snbThighB.translate(-0.006, 0.106, -0.062);
-  snbParts.push({ geo: snbThighB, part: 0 });
+  snbParts.push({ geo: snbThighB, part: 0, limb: 0 });
 
   const snbShinF = new THREE.BoxGeometry(0.038, 0.076, 0.040);
   snbShinF.rotateX(-0.10);
   snbShinF.translate(0.006, 0.044, 0.076);
-  snbParts.push({ geo: snbShinF, part: 0 });
+  snbParts.push({ geo: snbShinF, part: 0, limb: 0 });
   const snbShinB = new THREE.BoxGeometry(0.038, 0.076, 0.040);
   snbShinB.rotateX(0.10);
   snbShinB.translate(-0.006, 0.044, -0.076);
-  snbParts.push({ geo: snbShinB, part: 0 });
+  snbParts.push({ geo: snbShinB, part: 0, limb: 0 });
 
   const snbHead = new THREE.IcosahedronGeometry(0.044, 0);
   snbHead.translate(0, 0.322, 0.016);
-  snbParts.push({ geo: snbHead, part: 2 });
+  snbParts.push({ geo: snbHead, part: 2, limb: 2 });
 
   // --- 4. Winter Pedestrian (same winter jacket/gear silhouette without skis or poles; limb tags for GPU walk/climb) ---
   const pedBodyGeo = ENABLE_PEDESTRIANS
@@ -475,17 +476,26 @@ function createPersonGeometries() {
     stdBodyGeo: mergeBodyPartsWithSit(
       stdParts,
       makeSittingPoseParts({ hasPoles: true, isAero: false, isSnowboarder: false }),
-      makeSquatPoseParts({ hasPoles: true, isAero: false, isSnowboarder: false })
+      makeSquatPoseParts({ hasPoles: true, isAero: false, isSnowboarder: false }),
+      false,
+      false,
+      true
     ),
     aeroBodyGeo: mergeBodyPartsWithSit(
       aeroParts,
       makeSittingPoseParts({ hasPoles: true, isAero: true, isSnowboarder: false }),
-      makeSquatPoseParts({ hasPoles: true, isAero: true, isSnowboarder: false })
+      makeSquatPoseParts({ hasPoles: true, isAero: true, isSnowboarder: false }),
+      false,
+      false,
+      true
     ),
     snbBodyGeo: mergeBodyPartsWithSit(
       snbParts,
       makeSittingPoseParts({ hasPoles: false, isAero: false, isSnowboarder: true }),
-      makeSquatPoseParts({ hasPoles: false, isAero: false, isSnowboarder: true })
+      makeSquatPoseParts({ hasPoles: false, isAero: false, isSnowboarder: true }),
+      false,
+      false,
+      true
     ),
     pedBodyGeo,
   };
@@ -688,7 +698,7 @@ function createPersonBodyMaterial() {
     roughness: 0.28,
     metalness: 0.04,
   });
-  mat.customProgramCacheKey = () => 'person_body_sit_squat_v2';
+  mat.customProgramCacheKey = () => 'person_body_sit_squat_propel_v4';
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -696,38 +706,163 @@ function createPersonBodyMaterial() {
         `#include <common>
          attribute vec3 aSitPos;
          attribute vec3 aSitNormal;
-         attribute float aSit;
          attribute vec3 aSquatPos;
          attribute vec3 aSquatNormal;
-         attribute float aSquat;`
+         attribute vec2 aPartLimb;
+         attribute vec4 aAnim;
+         vec2 rot2D(vec2 v, float a) {
+           float c = cos(a);
+           float s = sin(a);
+           return vec2(c * v.x - s * v.y, s * v.x + c * v.y);
+         }`
       )
       .replace(
         '#include <beginnormal_vertex>',
         `#include <beginnormal_vertex>
          #ifdef USE_INSTANCING
-           objectNormal = normalize(mix(mix(objectNormal, aSitNormal, aSit), aSquatNormal, aSquat));
+           vec3 pNorm = objectNormal;
+           float sitAmtN = max(0.0, aAnim.w);
+           float squatAmtN = max(0.0, -aAnim.w);
+           float limbN = aPartLimb.y;
+           float pAmpN = aAnim.y * (1.0 - sitAmtN) * (1.0 - squatAmtN);
+           if (pAmpN > 0.001 && limbN > 0.5) {
+             float phN = aAnim.x;
+             if (aAnim.z < 0.5) {
+               // Skier double-pole push normal rotation
+               float armAngN = sin(phN) * 0.68 * pAmpN;
+               float torsoLeanN = (0.12 + 0.22 * max(0.0, cos(phN))) * pAmpN;
+               if (limbN > 4.5 && limbN < 5.5) {
+                 pNorm.yz = rot2D(pNorm.yz, armAngN * 1.18 + torsoLeanN * 0.55);
+               } else if (limbN > 5.5 && limbN < 6.5) {
+                 pNorm.yz = rot2D(pNorm.yz, -1.15 * pAmpN + armAngN * 0.95);
+               } else if (limbN > 6.5) {
+                 pNorm.yz = rot2D(pNorm.yz, -0.65 * pAmpN + armAngN + torsoLeanN * 0.65);
+               } else if (limbN > 2.5) {
+                 pNorm.yz = rot2D(pNorm.yz, armAngN + torsoLeanN * 0.65);
+               } else {
+                 pNorm.yz = rot2D(pNorm.yz, torsoLeanN);
+               }
+             } else {
+               // Snowboarder upper-body heel/toe + fore/aft pump normal rotation
+               float sLeanN = sin(phN) * 0.25 * pAmpN;
+               float sForeN = cos(phN) * 0.11 * pAmpN;
+               float sTwistN = -sin(phN) * 0.18 * pAmpN;
+               if (limbN > 2.5) {
+                 float aSignN = limbN < 3.5 ? 1.0 : -1.0;
+                 pNorm.xy = rot2D(pNorm.xy, sLeanN + aSignN * sin(phN) * 0.16 * pAmpN);
+                 pNorm.yz = rot2D(pNorm.yz, sForeN + aSignN * cos(phN) * 0.12 * pAmpN);
+               } else {
+                 pNorm.xz = rot2D(pNorm.xz, sTwistN);
+                 pNorm.xy = rot2D(pNorm.xy, sLeanN);
+                 pNorm.yz = rot2D(pNorm.yz, sForeN);
+               }
+             }
+           }
+           objectNormal = normalize(mix(mix(pNorm, aSitNormal, sitAmtN), aSquatNormal, squatAmtN));
          #endif`
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
          #ifdef USE_INSTANCING
-           transformed = mix(mix(transformed, aSitPos, aSit), aSquatPos, aSquat);
+           vec3 pPos = transformed;
+           float sitAmt = max(0.0, aAnim.w);
+           float squatAmt = max(0.0, -aAnim.w);
+           float limbV = aPartLimb.y;
+           float pAmp = aAnim.y * (1.0 - sitAmt) * (1.0 - squatAmt);
+           if (pAmp > 0.001 && limbV > 0.5) {
+             float ph = aAnim.x;
+             if (aAnim.z < 0.5) {
+               // Skier poling: upper-body forward crunch + rhythmic dual arm & pole push
+               float armAng = sin(ph) * 0.68 * pAmp;
+               float torsoLean = (0.12 + 0.22 * max(0.0, cos(ph))) * pAmp;
+               vec3 hipP = vec3(0.0, 0.145, 0.0);
+               if (limbV > 4.5 && limbV < 5.5) {
+                 // Standard ski poles follow shoulder swing + subtle wrist kickback + torso lean
+                 vec3 wristP = vec3(0.0, 0.175, 0.068);
+                 pPos -= wristP;
+                 pPos.yz = rot2D(pPos.yz, armAng * 0.18);
+                 pPos += wristP;
+                 vec3 shP = vec3(0.0, 0.258, 0.015);
+                 pPos -= shP;
+                 pPos.yz = rot2D(pPos.yz, armAng);
+                 pPos += shP;
+                 pPos -= hipP;
+                 pPos.yz = rot2D(pPos.yz, torsoLean * 0.55);
+                 pPos += hipP;
+               } else if (limbV > 5.5 && limbV < 6.5) {
+                 // Aero racer poles drop from tucked horizontal pose into active poling
+                 vec3 aGrip = vec3(0.0, 0.205, 0.025);
+                 pPos -= aGrip;
+                 pPos.yz = rot2D(pPos.yz, -1.15 * pAmp + armAng * 0.95);
+                 pPos += aGrip;
+                 pPos.y -= 0.045 * pAmp;
+                 pPos.z += 0.030 * pAmp;
+               } else if (limbV > 6.5) {
+                 // Aero racer arms un-tuck smoothly & swing with poles
+                 vec3 aShP = vec3(0.0, 0.255, 0.040);
+                 pPos -= aShP;
+                 pPos.yz = rot2D(pPos.yz, -0.65 * pAmp + armAng + torsoLean * 0.65);
+                 pPos += aShP;
+               } else if (limbV > 2.5) {
+                 // Standard arms swing from shoulder pivot + follow upper-body crunch
+                 vec3 shP = vec3(0.0, 0.258, 0.015);
+                 pPos -= shP;
+                 pPos.yz = rot2D(pPos.yz, armAng);
+                 pPos += shP;
+                 pPos -= hipP;
+                 pPos.yz = rot2D(pPos.yz, torsoLean * 0.65);
+                 pPos += hipP;
+               } else {
+                 // Torso & head lean forward into each power stroke
+                 pPos -= hipP;
+                 pPos.yz = rot2D(pPos.yz, torsoLean);
+                 pPos += hipP;
+               }
+             } else {
+               // Snowboarder upper-body forward/backward incline pumping + counterbalance arms
+               float sLean = sin(ph) * 0.25 * pAmp;
+               float sFore = cos(ph) * 0.11 * pAmp;
+               float sTwist = -sin(ph) * 0.18 * pAmp;
+               vec3 hipP = vec3(0.0, 0.145, 0.0);
+               if (limbV > 2.5) {
+                 float aSign = limbV < 3.5 ? 1.0 : -1.0;
+                 vec3 shP = vec3(0.0, 0.240, aSign * 0.032);
+                 pPos -= shP;
+                 pPos.xy = rot2D(pPos.xy, aSign * sin(ph) * 0.16 * pAmp);
+                 pPos.yz = rot2D(pPos.yz, aSign * cos(ph) * 0.12 * pAmp);
+                 pPos += shP;
+                 pPos -= hipP;
+                 pPos.xy = rot2D(pPos.xy, sLean);
+                 pPos.yz = rot2D(pPos.yz, sFore);
+                 pPos += hipP;
+               } else {
+                 vec3 twP = vec3(0.0, 0.20, 0.0);
+                 pPos -= twP;
+                 pPos.xz = rot2D(pPos.xz, sTwist);
+                 pPos += twP;
+                 pPos -= hipP;
+                 pPos.xy = rot2D(pPos.xy, sLean);
+                 pPos.yz = rot2D(pPos.yz, sFore);
+                 pPos += hipP;
+               }
+             }
+           }
+           transformed = mix(mix(pPos, aSitPos, sitAmt), aSquatPos, squatAmt);
          #endif`
       )
       .replace(
         '#include <color_pars_vertex>',
         `#include <color_pars_vertex>
-         attribute float aPart;
          attribute vec3 aHelmetColor;`
       )
       .replace(
         '#include <color_vertex>',
         `#include <color_vertex>
          #ifdef USE_INSTANCING
-           if (aPart < 0.5) {
+           if (aPartLimb.x < 0.5) {
              vColor.xyz = vec3(0.012, 0.015, 0.022);
-           } else if (aPart > 1.5) {
+           } else if (aPartLimb.x > 1.5) {
              vColor.xyz = aHelmetColor;
            }
          #endif`
@@ -1501,12 +1636,11 @@ export function buildSkiersSimulation(
   }
   const summerCount = Math.max(1, summerSlots.length);
   const summerBodyGeo = geos.snbBodyGeo.clone();
-  const summerSitBuf = new Float32Array(summerCount).fill(1.0);
-  const summerSquatBuf = new Float32Array(summerCount);
   const summerHelmetBuf = new Float32Array(summerCount * 3);
-  summerBodyGeo.setAttribute('aSit', new THREE.InstancedBufferAttribute(summerSitBuf, 1));
-  summerBodyGeo.setAttribute('aSquat', new THREE.InstancedBufferAttribute(summerSquatBuf, 1));
+  const summerAnimBuf = new Float32Array(summerCount * 4);
+  for (let i = 0; i < summerCount; i++) summerAnimBuf[i * 4 + 3] = 1.0;
   summerBodyGeo.setAttribute('aHelmetColor', new THREE.InstancedBufferAttribute(summerHelmetBuf, 3));
+  summerBodyGeo.setAttribute('aAnim', new THREE.InstancedBufferAttribute(summerAnimBuf, 4));
   const summerBodyInst = new THREE.InstancedMesh(summerBodyGeo, bodyMat, summerCount);
   summerBodyInst.count = summerSlots.length;
   summerBodyInst.castShadow = true;
@@ -1966,31 +2100,18 @@ export function buildSkiersSimulation(
   const stdHelmetBuf = new Float32Array(stdCount * 3);
   const aeroHelmetBuf = new Float32Array(aeroCount * 3);
   const snbHelmetBuf = new Float32Array(snbCount * 3);
-  const stdSitBuf = new Float32Array(stdCount);
-  const aeroSitBuf = new Float32Array(aeroCount);
-  const snbSitBuf = new Float32Array(snbCount);
-  const stdSitAttr = new THREE.InstancedBufferAttribute(stdSitBuf, 1);
-  const aeroSitAttr = new THREE.InstancedBufferAttribute(aeroSitBuf, 1);
-  const snbSitAttr = new THREE.InstancedBufferAttribute(snbSitBuf, 1);
-  stdSitAttr.setUsage(THREE.DynamicDrawUsage);
-  aeroSitAttr.setUsage(THREE.DynamicDrawUsage);
-  snbSitAttr.setUsage(THREE.DynamicDrawUsage);
-  geos.stdBodyGeo.setAttribute('aSit', stdSitAttr);
-  geos.aeroBodyGeo.setAttribute('aSit', aeroSitAttr);
-  geos.snbBodyGeo.setAttribute('aSit', snbSitAttr);
-
-  const stdSquatBuf = new Float32Array(stdCount);
-  const aeroSquatBuf = new Float32Array(aeroCount);
-  const snbSquatBuf = new Float32Array(snbCount);
-  const stdSquatAttr = new THREE.InstancedBufferAttribute(stdSquatBuf, 1);
-  const aeroSquatAttr = new THREE.InstancedBufferAttribute(aeroSquatBuf, 1);
-  const snbSquatAttr = new THREE.InstancedBufferAttribute(snbSquatBuf, 1);
-  stdSquatAttr.setUsage(THREE.DynamicDrawUsage);
-  aeroSquatAttr.setUsage(THREE.DynamicDrawUsage);
-  snbSquatAttr.setUsage(THREE.DynamicDrawUsage);
-  geos.stdBodyGeo.setAttribute('aSquat', stdSquatAttr);
-  geos.aeroBodyGeo.setAttribute('aSquat', aeroSquatAttr);
-  geos.snbBodyGeo.setAttribute('aSquat', snbSquatAttr);
+  const stdAnimBuf = new Float32Array(stdCount * 4);
+  const aeroAnimBuf = new Float32Array(aeroCount * 4);
+  const snbAnimBuf = new Float32Array(snbCount * 4);
+  const stdAnimAttr = new THREE.InstancedBufferAttribute(stdAnimBuf, 4);
+  const aeroAnimAttr = new THREE.InstancedBufferAttribute(aeroAnimBuf, 4);
+  const snbAnimAttr = new THREE.InstancedBufferAttribute(snbAnimBuf, 4);
+  stdAnimAttr.setUsage(THREE.DynamicDrawUsage);
+  aeroAnimAttr.setUsage(THREE.DynamicDrawUsage);
+  snbAnimAttr.setUsage(THREE.DynamicDrawUsage);
+  geos.stdBodyGeo.setAttribute('aAnim', stdAnimAttr);
+  geos.aeroBodyGeo.setAttribute('aAnim', aeroAnimAttr);
+  geos.snbBodyGeo.setAttribute('aAnim', snbAnimAttr);
 
   const liftQueues = liftSimData.map(() => []);
   const midQueues = liftSimData.map(() => []);
@@ -2410,6 +2531,9 @@ export function buildSkiersSimulation(
       squatAmt: 0,
       standUpTimer: 0,
       standUpDur: 1.15,
+      propelPhase: Math.random() * Math.PI * 2,
+      propelAmp: 0,
+      propelActive: false,
       lastHalfW: 0.5,
       lastMoveSpd: 0,
       resumeBlend: 0,
@@ -2953,6 +3077,7 @@ export function buildSkiersSimulation(
   const sWidths = { leftW: 0.5, rightW: 0.5, segIdx: 0 };
   const sCurWidths = { leftW: 0.5, rightW: 0.5, segIdx: 0 };
   const sProj = { segIdx: 0, dist: 0, t: 0 };
+  const sPropel = { accel: 0, microYaw: 0, microRoll: 0, microMoveYaw: 0 };
   const sLatInfo = { lat: 0, maxLeft: 0, maxRight: 0, edgeFade: 0, narrowScale: 0 };
 
   function sampleRouteInto(rt, d, outPos, outDir, outW = sWidths, outRight = null, segHint = -1) {
@@ -4086,20 +4211,28 @@ export function buildSkiersSimulation(
         }
         return;
       }
+      const animW = isSitVal > 0 ? isSitVal : -squatVal;
+      const a4 = sk.modelSlot * 4;
       if (sk.role === 'snb') {
         snbBodyInst.setMatrixAt(sk.modelSlot, mat);
-        snbSitBuf[sk.modelSlot] = isSitVal;
-        snbSquatBuf[sk.modelSlot] = squatVal;
+        snbAnimBuf[a4] = sk.propelPhase;
+        snbAnimBuf[a4 + 1] = sk.propelAmp;
+        snbAnimBuf[a4 + 2] = 1;
+        snbAnimBuf[a4 + 3] = animW;
         snbDirty = true;
       } else if (sk.role === 'aero') {
         aeroBodyInst.setMatrixAt(sk.modelSlot, mat);
-        aeroSitBuf[sk.modelSlot] = isSitVal;
-        aeroSquatBuf[sk.modelSlot] = squatVal;
+        aeroAnimBuf[a4] = sk.propelPhase;
+        aeroAnimBuf[a4 + 1] = sk.propelAmp;
+        aeroAnimBuf[a4 + 2] = 0;
+        aeroAnimBuf[a4 + 3] = animW;
         aeroDirty = true;
       } else {
         stdBodyInst.setMatrixAt(sk.modelSlot, mat);
-        stdSitBuf[sk.modelSlot] = isSitVal;
-        stdSquatBuf[sk.modelSlot] = squatVal;
+        stdAnimBuf[a4] = sk.propelPhase;
+        stdAnimBuf[a4 + 1] = sk.propelAmp;
+        stdAnimBuf[a4 + 2] = 0;
+        stdAnimBuf[a4 + 3] = animW;
         stdDirty = true;
       }
     };
@@ -4385,6 +4518,7 @@ export function buildSkiersSimulation(
         }
         continue;
       }
+      if (sk.state !== 'SKIING') decaySkierPropulsion(sk, dt);
       const forceVis = sk.id === forceVisibleId;
       let inVisual = true;
       let bodyYOff = 0;
@@ -5194,8 +5328,18 @@ export function buildSkiersSimulation(
         const flatTarget = onCenter2Tail
           ? Math.max(baseFlatTarget, sk.desiredSpeed * 0.90)
           : baseFlatTarget;
-        const polePush =
+        updateSkierPropulsion(sk, {
+          dt,
+          curSpeed: sk.curSpeed,
+          effDownSlope,
+          effUpSlope,
+          out: sPropel,
+        });
+        const basePolePush =
           sk.curSpeed < flatTarget ? (flatTarget - sk.curSpeed) * (onCenter2Tail ? 2.4 : 1.4) : 0;
+        const polePush = sk.propelActive
+          ? (onCenter2Tail ? Math.max(sPropel.accel, basePolePush) : sPropel.accel)
+          : basePolePush;
 
         sk.curSpeed = THREE.MathUtils.clamp(sk.curSpeed + (gAccel + polePush - upBrake - glideDrag - edgeDrag) * dt, 0.20, 2.40);
 
@@ -5225,8 +5369,11 @@ export function buildSkiersSimulation(
         sk.lastHalfW = curHalfW;
         sk.lastMoveSpd = curSpd;
 
-        sk.pos.x += fwdX * curSpd * dt;
-        sk.pos.z += fwdZ * curSpd * dt;
+        const propelMoveYaw = sPropel.microMoveYaw !== 0 ? sk.moveYaw + sPropel.microMoveYaw : sk.moveYaw;
+        const moveStepX = sPropel.microMoveYaw !== 0 ? Math.sin(propelMoveYaw) : fwdX;
+        const moveStepZ = sPropel.microMoveYaw !== 0 ? Math.cos(propelMoveYaw) : fwdZ;
+        sk.pos.x += moveStepX * curSpd * dt;
+        sk.pos.z += moveStepZ * curSpd * dt;
         const avX = skierAvoidance.pushX[i];
         const avZ = skierAvoidance.pushZ[i];
         if (avX !== 0 || avZ !== 0) {
@@ -5357,12 +5504,12 @@ export function buildSkiersSimulation(
           const leadGain = sk.isAero ? 0.22 : sk.isSnowboarder ? 0.62 : 0.42 + sk.swivelTrait * 0.32;
           const carveEdgeYaw = carveAngle * (0.04 + sk.skidFactor * 0.85);
           const leadYaw = THREE.MathUtils.clamp(yawErr * leadGain + carveEdgeYaw, -0.65, 0.65);
-          const targetSkiYaw = wrapAngle(sk.moveYaw + leadYaw);
+          const targetSkiYaw = wrapAngle(sk.moveYaw + leadYaw + sPropel.microYaw);
           sk.yaw = lerpAngle(sk.yaw, targetSkiYaw, Math.min(1, dt * 10.0));
           sk.bodyYaw = sk.isSnowboarder ? sk.yaw : lerpAngle(sk.moveYaw, sk.yaw, 0.58);
 
           const signedTurnRate = stepYaw / Math.max(dt, 1e-4);
-          const targetRoll = THREE.MathUtils.clamp((-signedTurnRate * 0.55 - carveAngle * 0.65) * sk.rollGain, -0.50, 0.50);
+          const targetRoll = THREE.MathUtils.clamp((-signedTurnRate * 0.55 - carveAngle * 0.65) * sk.rollGain + sPropel.microRoll, -0.50, 0.50);
           sk.roll += (targetRoll - sk.roll) * Math.min(1, dt * 9.0);
 
           const slipAngle = Math.abs(wrapAngle(sk.yaw - sk.moveYaw));
@@ -5482,18 +5629,15 @@ export function buildSkiersSimulation(
     if (boardsDirty) boardInst.instanceMatrix.needsUpdate = true;
     if (stdDirty) {
       stdBodyInst.instanceMatrix.needsUpdate = true;
-      stdSitAttr.needsUpdate = true;
-      stdSquatAttr.needsUpdate = true;
+      stdAnimAttr.needsUpdate = true;
     }
     if (aeroDirty) {
       aeroBodyInst.instanceMatrix.needsUpdate = true;
-      aeroSitAttr.needsUpdate = true;
-      aeroSquatAttr.needsUpdate = true;
+      aeroAnimAttr.needsUpdate = true;
     }
     if (snbDirty) {
       snbBodyInst.instanceMatrix.needsUpdate = true;
-      snbSitAttr.needsUpdate = true;
-      snbSquatAttr.needsUpdate = true;
+      snbAnimAttr.needsUpdate = true;
     }
     if (ghostSkisDirty) ghostSkisInst.instanceMatrix.needsUpdate = true;
     if (ghostBoardsDirty) ghostBoardInst.instanceMatrix.needsUpdate = true;
