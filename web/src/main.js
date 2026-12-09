@@ -744,6 +744,8 @@ async function init() {
   }
 
   function applyMapControlsLock(fitDist) {
+    const isTouchDevice = isMobile || Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+    controls.enableDamping = !isTouchDevice;
     controls.enableRotate = false;
     controls.enablePan = true;
     controls.enableZoom = true;
@@ -762,6 +764,7 @@ async function init() {
   }
 
   function restore3DControls() {
+    controls.enableDamping = true;
     controls.enableRotate = true;
     controls.enableZoom = true;
     controls.screenSpacePanning = false;
@@ -1699,6 +1702,9 @@ async function init() {
   renderer.domElement.addEventListener(
     'touchstart',
     (e) => {
+      if (mapMode) {
+        controls.enableDamping = false;
+      }
       if (mapMode && transMode === 'none' && e.touches.length === 2) {
         twistActive = true;
         twistEngaged = false;
