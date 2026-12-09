@@ -17,6 +17,7 @@ import { buildSkiTrails } from './trails.js';
 import { buildSnowSpray } from './snowSpray.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildMountainDog } from './dog.js';
+import { buildMedicsSimulation } from './medics.js';
 import { buildBilberryShrubs } from './shrubs.js';
 import { createViewCuller } from './culling.js';
 import { buildChunkedForest } from './forest.js';
@@ -485,6 +486,7 @@ async function init() {
   let sprayCtrl = null;
   let skiersCtrl = null;
   let dogCtrl = null;
+  let medicsCtrl = null;
   let atmoCtrl = null;
   let skierMeshes = [];
   let dogMeshes = [];
@@ -511,11 +513,14 @@ async function init() {
   let userLowGraphics = false;
   let lowGraphics = startInMapMode;
   let dofEnabled = false;
+  let simTimeScale = 1;
+  let simTimeSec = 0;
   let customFocusPoint = null;
   let activeMode = startInMapMode ? 'map' : 'mount';
   let activeWest = 'high';
   let followedSkierId = null;
   let followingDog = false;
+  let followingMedicId = null;
   let medicsDispatched = false;
   let mapMode = false;
 
@@ -524,32 +529,39 @@ async function init() {
     timeMaxH: TIME_MAX_H,
     getCurrentTimeH: () => currentTimeH,
     getFollowingDog: () => followingDog,
+    getFollowingMedic: () => followingMedicId !== null,
     getFollowedSkierId: () => followedSkierId,
     onSelectViewMode: (mode, westVariant) => selectViewMode(mode, westVariant),
     onTimeChange: (hours, immediateBake) => applyTimeOfDay(hours, { immediateBake }),
     onToggleDof: () => setDofEnabled(!dofEnabled),
+    onToggleSpeed: () => setSimTimeScale(simTimeScale > 1 ? 1 : 10),
     onFollowDog: () => enterFollowDogMode(),
-    onFollowMedic: () => {
-      hud.showToast('Help is on the way', 3000);
-    },
+    onFollowMedic: () => enterFollowMedicMode(),
     onSwitchSeason: () => triggerSeasonSwitch(),
     onToggleLowGraphics: () => setLowGraphics(!userLowGraphics),
     onResetMapView: () => enterMapMode({ immediate: false }),
     onRotateMap: (deltaRad) => rotateMapByAzimuth(deltaRad),
   });
   hud.setLowGraphicsActive(lowGraphics);
+  hud.setSpeedScale(simTimeScale);
+  hud.setSpeedButtonVisible(!isMobile);
 
   function dispatch_medics(person) {
-    medicsDispatched = true;
+    const target = typeof person === 'number' && skiersCtrl ? skiersCtrl.getActivePeople()[person] : person;
+    if (!simInitialized || !medicsCtrl || currentSeason !== 'winter' || !target) return null;
+    const team = medicsCtrl.dispatch(target);
+    if (!team) return null;
+    medicsDispatched = medicsCtrl.hasActiveTeams();
     hud.showToast('Help is on the way', 3500);
-    hud.setMedicButtonVisible(currentSeason === 'winter');
-    return person;
+    hud.setMedicButtonVisible(currentSeason === 'winter' && medicsDispatched);
+    return team;
   }
 
   function setSimulationVisible(visible) {
     const show = Boolean(visible);
     if (skiersCtrl) skiersCtrl.group.visible = show;
     if (dogCtrl) dogCtrl.group.visible = show && currentSeason === 'winter';
+    if (medicsCtrl) medicsCtrl.group.visible = show && currentSeason === 'winter';
     if (trailsCtrl) trailsCtrl.mesh.visible = show && currentSeason === 'winter';
     if (sprayCtrl) sprayCtrl.points.visible = show;
     if (atmoCtrl) atmoCtrl.group.visible = show;
@@ -598,17 +610,41 @@ async function init() {
       });
       scene.add(dogCtrl.group);
 
+      medicsCtrl = buildMedicsSimulation({
+        liftsCtrl,
+        skiGraph,
+        mapRoutesData,
+        landmarksData,
+        treeObstacles: forestCtrl.treeObstacles,
+        sampleTerrainY,
+        sampleTerrainNormal,
+        trailsCtrl,
+        sprayCtrl,
+        skiersCtrl,
+        isMobile,
+        onTeamFinished: (team) => {
+          medicsDispatched = Boolean(medicsCtrl && medicsCtrl.hasActiveTeams());
+          hud.setMedicButtonVisible(currentSeason === 'winter' && medicsDispatched);
+          if (followingMedicId === team.id || (team.patient && followedSkierId === team.patient.id)) {
+            returnToMountView();
+          }
+        },
+      });
+      scene.add(medicsCtrl.group);
+
       atmoCtrl = buildWinterAtmosphere(widthU, heightU, isMobile);
       scene.add(atmoCtrl.group);
 
       shadowCtrl.attachToScene(skiersCtrl.group);
       shadowCtrl.attachToScene(dogCtrl.group);
+      shadowCtrl.attachToMaterial(medicsCtrl.material);
       skierMeshes = skiersCtrl.pickableMeshes;
       dogMeshes = dogCtrl.pickableMeshes;
 
       simInitialized = true;
       if (currentSeason === 'summer') {
         skiersCtrl.setSeason('summer');
+        medicsCtrl.setSeason('summer');
       }
       setSimulationVisible(!mapMode);
       applyTimeOfDay(currentTimeH, { skipForestBake: true });
@@ -744,6 +780,11 @@ async function init() {
     hud.setDofActive(dofEnabled);
   }
 
+  function setSimTimeScale(scale) {
+    simTimeScale = Number(scale) >= 10 ? 10 : 1;
+    hud.setSpeedScale(simTimeScale);
+  }
+
   function setFollowedSkierId(nextId) {
     if (ENABLE_CENTER_EXPERIMENT_SLEIGHER && followedSkierId !== null && followedSkierId !== nextId) {
       skiersCtrl.defocusTempSleigher(followedSkierId);
@@ -873,7 +914,7 @@ async function init() {
         tz: controls.target.z,
       };
     }
-    if (followedSkierId !== null || followingDog) {
+    if (followedSkierId !== null || followingDog || followingMedicId !== null) {
       return {
         mode: 'orbit',
         cx: camera.position.x,
@@ -912,6 +953,7 @@ async function init() {
     }
     setFollowedSkierId(null);
     followingDog = false;
+    followingMedicId = null;
     inspectTarget = null;
     customFocusPoint = null;
     hud.setFollowPillVisible(false);
@@ -1107,6 +1149,7 @@ async function init() {
     }
     setFollowedSkierId(null);
     followingDog = false;
+    followingMedicId = null;
     inspectTarget = null;
     customFocusPoint = null;
     transMode = 'none';
@@ -1282,14 +1325,15 @@ async function init() {
     const activeCandidates = [];
     const fallbackCandidates = [];
     for (let i = 0; i < people.length; i++) {
-      if (people[i].id === excludeId) continue;
-      fallbackCandidates.push(people[i].id);
-      if (people[i].state === 'SKIING' || people[i].state === 'RIDING') {
-        activeCandidates.push(people[i].id);
+      const sk = people[i];
+      if (sk.id === excludeId || sk.state === 'EVACUATED' || sk.state === 'ANNIHILATED') continue;
+      fallbackCandidates.push(sk.id);
+      if (sk.state === 'SKIING' || sk.state === 'RIDING') {
+        activeCandidates.push(sk.id);
       }
     }
     const pool = activeCandidates.length > 0 ? activeCandidates : fallbackCandidates;
-    if (pool.length === 0) return people[0].id;
+    if (pool.length === 0) return -1;
     return pool[Math.floor(Math.random() * pool.length)];
   }
 
@@ -1309,6 +1353,7 @@ async function init() {
 
     inspectTarget = null;
     followingDog = false;
+    followingMedicId = null;
     customFocusPoint = null;
     setFollowedSkierId(skierId);
     prevSkierPos.copy(sk.pos);
@@ -1371,6 +1416,7 @@ async function init() {
 
     inspectTarget = null;
     setFollowedSkierId(null);
+    followingMedicId = null;
     customFocusPoint = null;
     followingDog = true;
     prevSkierPos.copy(dogCtrl.pos);
@@ -1416,6 +1462,85 @@ async function init() {
     updateModeSliderUI('follow');
   }
 
+  async function enterFollowMedicMode(teamId = null, { fromMap = false } = {}) {
+    if (currentSeason === 'summer') return;
+    let wasMap = fromMap;
+    if (mapMode) {
+      wasMap = true;
+      exitMapMode({ keepOverlayForFade: true });
+    }
+    if (flyMode) exitFlyCleanup();
+    if (!simInitialized) await ensureSimulationInitialized();
+    let team = null;
+    if (teamId !== null) {
+      team = medicsCtrl?.getTeamById(teamId) || null;
+    } else {
+      const activeTeams = medicsCtrl?.getActiveTeams() || [];
+      if (activeTeams.length > 0) {
+        const pool =
+          activeTeams.length > 1 && followingMedicId !== null
+            ? activeTeams.filter((t) => t.id !== followingMedicId)
+            : activeTeams;
+        team = pool[Math.floor(Math.random() * pool.length)];
+      }
+    }
+    if (!team) {
+      hud.showToast('No active medic rescue', 2500);
+      return;
+    }
+    if (activeMode === 'mount' && transMode !== 'to_mount') {
+      savedMountCamPos.copy(camera.position);
+      savedMountTarget.copy(mountPivot);
+    }
+
+    inspectTarget = null;
+    setFollowedSkierId(null);
+    followingDog = false;
+    customFocusPoint = null;
+    followingMedicId = team.id;
+    prevSkierPos.copy(team.focusPos);
+
+    controls.enablePan = false;
+    controls.zoomToCursor = false;
+    controls.minDistance = 1.6;
+    controls.maxDistance = 42;
+    controls.minPolarAngle = THREE.MathUtils.degToRad(15);
+    controls.maxPolarAngle = THREE.MathUtils.degToRad(82);
+
+    transMode = 'to_follow_medic';
+    transElapsed = 0;
+    transDuration = 0.72;
+    transStartFov = camera.fov;
+    transEndFov = NORMAL_FOV;
+    transStartCam.copy(camera.position);
+    transStartTgt.copy(controls.target);
+    transStartQuat.copy(camera.quaternion);
+    transEndTgt.set(team.focusPos.x, team.focusPos.y + 0.18, team.focusPos.z);
+
+    const backX = -Math.sin(team.focusYaw);
+    const backZ = -Math.cos(team.focusYaw);
+    const dist = 6.6;
+    const polar = THREE.MathUtils.degToRad(62);
+    const hDist = dist * Math.sin(polar);
+    const vDist = dist * Math.cos(polar);
+    transEndCam.set(
+      transEndTgt.x + (backX * 0.85 - backZ * 0.52) * hDist,
+      Math.max(sampleTerrainY(transEndTgt.x, transEndTgt.z) + 1.8, transEndTgt.y + vDist),
+      transEndTgt.z + (backZ * 0.85 + backX * 0.52) * hDist
+    );
+
+    if (wasMap) {
+      startFromMapTransition(1.45);
+    } else {
+      transFromMap = false;
+      if (mapOverlay.group.visible) mapOverlay.setVisible(false);
+    }
+
+    hud.setFollowStatus(`Following Medics - ${team.statusText}`);
+    hud.setFollowPillVisible(true);
+    updateModeSliderUI('follow');
+  }
+
   function enterInspectLandmark(modeKey, label, tx, ty, tz, offX, offY, offZ, { fromMap = false } = {}) {
     if (activeMode === 'mount' && transMode !== 'to_mount') {
       savedMountCamPos.copy(camera.position);
@@ -1423,6 +1548,7 @@ async function init() {
     }
     setFollowedSkierId(null);
     followingDog = false;
+    followingMedicId = null;
     customFocusPoint = null;
     inspectTarget = new THREE.Vector3(tx, ty, tz);
 
@@ -1463,9 +1589,10 @@ async function init() {
     const wasFly = flyMode;
     hud.setFollowPillVisible(false);
     updateModeSliderUI('mount');
-    if (!force && !wasFly && followedSkierId === null && !followingDog && inspectTarget === null && transMode === 'none') return;
+    if (!force && !wasFly && followedSkierId === null && !followingDog && followingMedicId === null && inspectTarget === null && transMode === 'none') return;
     setFollowedSkierId(null);
     followingDog = false;
+    followingMedicId = null;
     inspectTarget = null;
     customFocusPoint = null;
 
@@ -1559,12 +1686,13 @@ async function init() {
       currentSeason = 'summer';
       liftsCtrl.setSeason('summer');
       if (skiersCtrl) skiersCtrl.setSeason('summer');
+      if (medicsCtrl) medicsCtrl.setSeason('summer');
       landmarksCtrl.setSeason('summer');
       if (dogCtrl) dogCtrl.group.visible = false;
       if (trailsCtrl) trailsCtrl.mesh.visible = false;
       hud.setDogButtonVisible(false);
       hud.setMedicButtonVisible(false);
-      if (followingDog || followedSkierId !== null) {
+      if (followingDog || followingMedicId !== null || followedSkierId !== null) {
         returnToMountView();
       }
 
@@ -1594,11 +1722,12 @@ async function init() {
             applySeasonVisuals(0.0);
             liftsCtrl.setSeason('winter');
             if (skiersCtrl) skiersCtrl.setSeason('winter');
+            if (medicsCtrl) medicsCtrl.setSeason('winter');
             landmarksCtrl.setSeason('winter');
             if (dogCtrl) dogCtrl.group.visible = !mapMode;
             if (trailsCtrl) trailsCtrl.mesh.visible = !mapMode;
             hud.setDogButtonVisible(true);
-            hud.setMedicButtonVisible(medicsDispatched);
+            hud.setMedicButtonVisible(Boolean(medicsCtrl && medicsCtrl.hasActiveTeams()));
             hud.setSeasonLabel('Switch to Summer');
             applyTimeOfDay(savedSeasonTimeH, { immediateBake: true });
             hud.setUiHidden(false);
@@ -1666,6 +1795,13 @@ async function init() {
       if (dogHits.length > 0) {
         return { type: 'dog' };
       }
+      if (medicsCtrl && medicsCtrl.hasActiveTeams()) {
+        const medicHits = raycaster.intersectObjects(medicsCtrl.getPickableMeshes(), false);
+        if (medicHits.length > 0) {
+          const teamId = medicsCtrl.resolveTeamId(medicHits[0].object);
+          if (teamId >= 0) return { type: 'medic', id: teamId };
+        }
+      }
     }
     const hits = raycaster.intersectObjects(skierMeshes, false);
     if (hits.length > 0 && hits[0].instanceId !== undefined) {
@@ -1690,8 +1826,29 @@ async function init() {
       }
     }
 
+    if (currentSeason === 'winter' && seasonPhase === 'idle' && medicsCtrl && medicsCtrl.hasActiveTeams()) {
+      const teams = medicsCtrl.getActiveTeams();
+      for (let ti = 0; ti < teams.length; ti++) {
+        const t = teams[ti];
+        projVec.set(t.focusPos.x, t.focusPos.y + 0.18, t.focusPos.z).project(camera);
+        if (projVec.z >= -1 && projVec.z <= 1) {
+          const msx = (projVec.x * 0.5 + 0.5) * rect.width;
+          const msy = (-projVec.y * 0.5 + 0.5) * rect.height;
+          const mdPx = Math.hypot(msx - xPx, msy - yPx);
+          if (mdPx <= maxScreenPx) {
+            const score = mdPx + projVec.z * 2.0;
+            if (score < bestScore) {
+              bestScore = score;
+              bestTarget = { type: 'medic', id: t.id };
+            }
+          }
+        }
+      }
+    }
+
     const people = skiersCtrl.getActivePeople();
     for (let i = 0; i < people.length; i++) {
+      if (people[i].state === 'EVACUATED' || people[i].state === 'ANNIHILATED') continue;
       const p = people[i].pos;
       projVec.set(p.x, p.y + 0.22, p.z).project(camera);
       if (projVec.z < -1 || projVec.z > 1) continue;
@@ -1904,13 +2061,15 @@ async function init() {
       dispatch_medics(target.skier);
     } else if (target?.type === 'dog') {
       enterFollowDogMode();
+    } else if (target?.type === 'medic') {
+      enterFollowMedicMode(target.id);
     } else if (target?.type === 'skier') {
       enterFollowMode(target.id);
     } else {
       const hitBubbleId = infoBubbles.pickBuildingAtClientXY(e.clientX, e.clientY, camera, 44);
       if (hitBubbleId) {
         infoBubbles.open(hitBubbleId);
-      } else if (dofEnabled && followedSkierId === null && !followingDog) {
+      } else if (dofEnabled && followedSkierId === null && !followingDog && followingMedicId === null) {
         const hitPt = pickWorldPointAtClientXY(e.clientX, e.clientY);
         if (hitPt) {
           customFocusPoint = hitPt;
@@ -2007,6 +2166,7 @@ async function init() {
     }
     setFollowedSkierId(null);
     followingDog = false;
+    followingMedicId = null;
     customFocusPoint = null;
     hud.setFollowPillVisible(false);
     controls.target.set(x, y, z);
@@ -2041,6 +2201,9 @@ async function init() {
     landmarks: landmarksData,
     enterFollowMode,
     enterFollowDogMode,
+    enterFollowMedicMode,
+    dispatchMedics: dispatch_medics,
+    getMedicsState: () => (medicsCtrl ? medicsCtrl.getStateSummary() : null),
     isMapMode: () => mapMode,
     isSimInitialized: () => simInitialized,
     resetMapView: () => enterMapMode({ immediate: false }),
@@ -2080,6 +2243,9 @@ async function init() {
       : {}),
     setDofEnabled,
     isDofEnabled: () => dofEnabled,
+    setTimeScale: setSimTimeScale,
+    getTimeScale: () => simTimeScale,
+    getSimTimeSec: () => simTimeSec,
     setLowGraphics,
     isLowGraphics: () => lowGraphics,
     isUserLowGraphics: () => userLowGraphics,
@@ -2152,7 +2318,27 @@ async function init() {
       if (!skiersCtrl) return [];
       const r = renderer.domElement.getBoundingClientRect();
       const out = [];
-      const people = skiersCtrl.getActivePeople();
+      if (currentSeason === 'winter' && seasonPhase === 'idle' && medicsCtrl && medicsCtrl.hasActiveTeams()) {
+      const teams = medicsCtrl.getActiveTeams();
+      for (let ti = 0; ti < teams.length; ti++) {
+        const t = teams[ti];
+        projVec.set(t.focusPos.x, t.focusPos.y + 0.18, t.focusPos.z).project(camera);
+        if (projVec.z >= -1 && projVec.z <= 1) {
+          const msx = (projVec.x * 0.5 + 0.5) * rect.width;
+          const msy = (-projVec.y * 0.5 + 0.5) * rect.height;
+          const mdPx = Math.hypot(msx - xPx, msy - yPx);
+          if (mdPx <= maxScreenPx) {
+            const score = mdPx + projVec.z * 2.0;
+            if (score < bestScore) {
+              bestScore = score;
+              bestTarget = { type: 'medic', id: t.id };
+            }
+          }
+        }
+      }
+    }
+
+    const people = skiersCtrl.getActivePeople();
       for (let i = 0; i < people.length; i++) {
         const sk = people[i];
         const v = new THREE.Vector3(sk.pos.x, sk.pos.y + 0.22, sk.pos.z).project(camera);
@@ -2231,11 +2417,12 @@ async function init() {
           currentSeason = 'winter';
           liftsCtrl.setSeason('winter');
           if (skiersCtrl) skiersCtrl.setSeason('winter');
+          if (medicsCtrl) medicsCtrl.setSeason('winter');
           landmarksCtrl.setSeason('winter');
           if (dogCtrl) dogCtrl.group.visible = !mapMode;
           if (trailsCtrl) trailsCtrl.mesh.visible = !mapMode;
           hud.setDogButtonVisible(true);
-          hud.setMedicButtonVisible(medicsDispatched);
+          hud.setMedicButtonVisible(Boolean(medicsCtrl && medicsCtrl.hasActiveTeams()));
         }
         applyTimeOfDay(savedSeasonTimeH, { immediateBake: true });
         hud.setUiHidden(false);
@@ -2243,25 +2430,51 @@ async function init() {
     }
 
     if (!mapMode && simInitialized) {
-      ghostMat.userData.timeUniform.value = now * 0.001;
-      const tLifts0 = profiler ? performance.now() : 0;
-      liftsCtrl.advanceLifts(dt);
-      let liftsMs = profiler ? performance.now() - tLifts0 : 0;
+      const MAX_SIM_STEP = 0.05;
+      const maxSubsteps = isMobile ? 5 : 10;
+      const rawSimDt = dt * simTimeScale;
+      const substeps = Math.min(maxSubsteps, Math.max(1, Math.ceil(rawSimDt / MAX_SIM_STEP)));
+      const stepDt = Math.min(MAX_SIM_STEP, rawSimDt / substeps);
+      const totalSimDt = stepDt * substeps;
 
-      const tSkiers0 = profiler ? performance.now() : 0;
-      skiersCtrl.updateSkiers(dt, now * 0.001, camera.position, viewCuller, followedSkierId);
-      if (profiler) profiler.record('skiers', performance.now() - tSkiers0);
+      let liftsMs = 0;
+      let skiersMs = 0;
+      let dtsMs = 0;
 
-      const tDts0 = profiler ? performance.now() : 0;
-      if (currentSeason === 'winter') {
-        dogCtrl.update(dt, now * 0.001, skiersCtrl.skiers, camera.position);
-        trailsCtrl.update(now * 0.001);
-        sprayCtrl.update(now * 0.001, renderer.domElement.height);
+      for (let sub = 0; sub < substeps; sub++) {
+        simTimeSec += stepDt;
+
+        const tLifts0 = profiler ? performance.now() : 0;
+        liftsCtrl.advanceLifts(stepDt);
+        if (profiler) liftsMs += performance.now() - tLifts0;
+
+        const tSkiers0 = profiler ? performance.now() : 0;
+        skiersCtrl.updateSkiers(stepDt, simTimeSec, camera.position, viewCuller, followedSkierId);
+        if (profiler) skiersMs += performance.now() - tSkiers0;
+
+        if (currentSeason === 'winter') {
+          const tDts0 = profiler ? performance.now() : 0;
+          if (medicsCtrl) medicsCtrl.update(stepDt, simTimeSec, camera.position, viewCuller);
+          dogCtrl.update(stepDt, simTimeSec, skiersCtrl.skiers, camera.position);
+          if (profiler) dtsMs += performance.now() - tDts0;
+        }
       }
-      if (profiler) profiler.record('dogTrailsSpray', performance.now() - tDts0);
+
+      ghostMat.userData.timeUniform.value = simTimeSec;
+
+      const tDtsPost0 = profiler ? performance.now() : 0;
+      if (currentSeason === 'winter') {
+        trailsCtrl.update(simTimeSec);
+        sprayCtrl.update(simTimeSec, renderer.domElement.height);
+      }
+      if (profiler) {
+        dtsMs += performance.now() - tDtsPost0;
+        profiler.record('skiers', skiersMs);
+        profiler.record('dogTrailsSpray', dtsMs);
+      }
 
       const tLand0 = profiler ? performance.now() : 0;
-      landmarksCtrl.updateLandmarks(now * 0.001);
+      landmarksCtrl.updateLandmarks(simTimeSec);
       if (profiler) profiler.record('landmarks', performance.now() - tLand0);
 
       const tLiftVis0 = profiler ? performance.now() : 0;
@@ -2272,7 +2485,7 @@ async function init() {
       }
 
       const tAtmo0 = profiler ? performance.now() : 0;
-      atmoCtrl.updateAtmosphere(dt);
+      atmoCtrl.updateAtmosphere(totalSimDt);
       if (profiler) profiler.record('atmosphere', performance.now() - tAtmo0);
     }
 
@@ -2340,6 +2553,17 @@ async function init() {
         mapTransState.endTgtY += sSkierDelta.y;
         mapTransState.endTgtZ += sSkierDelta.z;
         prevSkierPos.copy(dogCtrl.pos);
+      } else if (transMode === 'to_follow_medic' && followingMedicId !== null && medicsCtrl) {
+        const team = medicsCtrl.getTeamById(followingMedicId);
+        if (team) {
+          sSkierDelta.subVectors(team.focusPos, prevSkierPos);
+          transEndTgt.add(sSkierDelta);
+          transEndCam.add(sSkierDelta);
+          mapTransState.endTgtX += sSkierDelta.x;
+          mapTransState.endTgtY += sSkierDelta.y;
+          mapTransState.endTgtZ += sSkierDelta.z;
+          prevSkierPos.copy(team.focusPos);
+        }
       }
 
       sampleMapExitTransition(mapTransState, rawT, sMapTransOut);
@@ -2415,6 +2639,14 @@ async function init() {
         transEndTgt.add(sSkierDelta);
         transEndCam.add(sSkierDelta);
         prevSkierPos.copy(dogCtrl.pos);
+      } else if (transMode === 'to_follow_medic' && followingMedicId !== null && medicsCtrl) {
+        const team = medicsCtrl.getTeamById(followingMedicId);
+        if (team) {
+          sSkierDelta.subVectors(team.focusPos, prevSkierPos);
+          transEndTgt.add(sSkierDelta);
+          transEndCam.add(sSkierDelta);
+          prevSkierPos.copy(team.focusPos);
+        }
       }
 
       controls.target.lerpVectors(transStartTgt, transEndTgt, ease);
@@ -2458,10 +2690,11 @@ async function init() {
       if (!sk) {
         returnToMountView();
       } else {
+        const followAlpha = Math.min(1, dt * 12 * (simTimeScale > 1 ? 4 : 1));
         sFollowGoal.set(sk.pos.x, sk.pos.y + 0.25, sk.pos.z);
         sSkierDelta.subVectors(sFollowGoal, controls.target);
-        controls.target.addScaledVector(sSkierDelta, Math.min(1, dt * 12));
-        camera.position.addScaledVector(sSkierDelta, Math.min(1, dt * 12));
+        controls.target.addScaledVector(sSkierDelta, followAlpha);
+        camera.position.addScaledVector(sSkierDelta, followAlpha);
         prevSkierPos.copy(sk.pos);
         controls.update();
 
@@ -2477,10 +2710,11 @@ async function init() {
         }
       }
     } else if (followingDog) {
+      const followAlpha = Math.min(1, dt * 12 * (simTimeScale > 1 ? 4 : 1));
       sFollowGoal.set(dogCtrl.pos.x, dogCtrl.pos.y + 0.16, dogCtrl.pos.z);
       sSkierDelta.subVectors(sFollowGoal, controls.target);
-      controls.target.addScaledVector(sSkierDelta, Math.min(1, dt * 12));
-      camera.position.addScaledVector(sSkierDelta, Math.min(1, dt * 12));
+      controls.target.addScaledVector(sSkierDelta, followAlpha);
+      camera.position.addScaledVector(sSkierDelta, followAlpha);
       prevSkierPos.copy(dogCtrl.pos);
       controls.update();
 
@@ -2493,6 +2727,30 @@ async function init() {
       if (now - lastStatusUpdate > 180) {
         lastStatusUpdate = now;
         hud.setFollowStatus(`Following Dog - ${dogCtrl.getStatusText()}`);
+      }
+    } else if (followingMedicId !== null && medicsCtrl) {
+      const team = medicsCtrl.getTeamById(followingMedicId);
+      if (!team) {
+        returnToMountView();
+      } else {
+        const followAlpha = Math.min(1, dt * 12 * (simTimeScale > 1 ? 4 : 1));
+        sFollowGoal.set(team.focusPos.x, team.focusPos.y + 0.18, team.focusPos.z);
+        sSkierDelta.subVectors(sFollowGoal, controls.target);
+        controls.target.addScaledVector(sSkierDelta, followAlpha);
+        camera.position.addScaledVector(sSkierDelta, followAlpha);
+        prevSkierPos.copy(team.focusPos);
+        controls.update();
+
+        const camGroundY = sampleTerrainY(camera.position.x, camera.position.z);
+        if (camera.position.y < camGroundY + 1.0) {
+          camera.position.y = camGroundY + 1.0;
+          camera.lookAt(controls.target);
+        }
+
+        if (now - lastStatusUpdate > 180) {
+          lastStatusUpdate = now;
+          hud.setFollowStatus(`Following Medics - ${team.statusText}`);
+        }
       }
     } else if (inspectTarget !== null) {
       controls.target.copy(inspectTarget);
@@ -2539,6 +2797,13 @@ async function init() {
       }
     } else if (followingDog && dogCtrl) {
       sFollowGoal.set(dogCtrl.pos.x, dogCtrl.pos.y + 0.16, dogCtrl.pos.z);
+    } else if (followingMedicId !== null && medicsCtrl) {
+      const team = medicsCtrl.getTeamById(followingMedicId);
+      if (team) {
+        sFollowGoal.set(team.focusPos.x, team.focusPos.y + 0.18, team.focusPos.z);
+      } else {
+        sFollowGoal.copy(controls.target);
+      }
     } else if (customFocusPoint !== null) {
       sFollowGoal.copy(customFocusPoint);
     } else if (inspectTarget !== null) {
@@ -2562,7 +2827,7 @@ async function init() {
     macroDof.render(scene, camera, {
       active: dofEnabled && !mapMode,
       focusDist: subjectFocusDist,
-      isDog: followingDog,
+      isDog: followingDog || followingMedicId !== null,
       dt,
     });
     if (profiler) {

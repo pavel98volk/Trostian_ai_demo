@@ -19,10 +19,12 @@ export function createHud({
   timeMaxH,
   getCurrentTimeH,
   getFollowingDog,
+  getFollowingMedic = () => false,
   getFollowedSkierId,
   onSelectViewMode,
   onTimeChange,
   onToggleDof,
+  onToggleSpeed,
   onFollowDog,
   onFollowMedic,
   onSwitchSeason,
@@ -39,6 +41,7 @@ export function createHud({
   const locationsDropdown = document.getElementById('locations-dropdown');
   const locationMenuItems = Array.from(document.querySelectorAll('#locations-dropdown [data-location]'));
   const dofToggleBtn = document.getElementById('dof-toggle-btn');
+  const speedToggleBtn = document.getElementById('speed-toggle-btn');
   const mapCompassBtn = document.getElementById('map-compass-btn');
   const mapCompassNeedle = document.getElementById('map-compass-needle');
   const menuWrap = document.getElementById('menu-wrap');
@@ -109,11 +112,15 @@ export function createHud({
 
   function syncMenuSelection({
     followingDog = getFollowingDog(),
+    followingMedic = getFollowingMedic(),
     mode = lastMode,
     activeWest = lastWest,
   } = {}) {
     if (menuFollowDogBtn) {
       menuFollowDogBtn.classList.toggle('is-active', followingDog);
+    }
+    if (menuFollowMedicBtn) {
+      menuFollowMedicBtn.classList.toggle('is-active', followingMedic);
     }
     const locKey = getActiveLocationKey(mode, activeWest);
     for (const item of locationMenuItems) {
@@ -173,6 +180,19 @@ export function createHud({
     if (!dofToggleBtn) return;
     dofToggleBtn.classList.toggle('is-active', Boolean(enabled));
     dofToggleBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+  }
+
+  function setSpeedScale(scale) {
+    if (!speedToggleBtn) return;
+    const isFast = scale > 1;
+    speedToggleBtn.textContent = isFast ? `${scale}x` : '1x';
+    speedToggleBtn.classList.toggle('is-active', isFast);
+    speedToggleBtn.setAttribute('aria-pressed', isFast ? 'true' : 'false');
+  }
+
+  function setSpeedButtonVisible(visible) {
+    if (!speedToggleBtn) return;
+    speedToggleBtn.classList.toggle('is-hidden-mobile', !visible);
   }
 
   function triggerFocusPing(clientX, clientY) {
@@ -293,6 +313,14 @@ export function createHud({
     dofToggleBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       onToggleDof();
+    });
+  }
+  if (speedToggleBtn) {
+    speedToggleBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+    speedToggleBtn.addEventListener('pointerup', (e) => e.stopPropagation());
+    speedToggleBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onToggleSpeed?.();
     });
   }
   if (mapCompassBtn) {
@@ -487,6 +515,8 @@ export function createHud({
     repositionThumb,
     setTimeDisplay,
     setDofActive,
+    setSpeedScale,
+    setSpeedButtonVisible,
     triggerFocusPing,
     setFollowPillVisible,
     setFollowStatus,

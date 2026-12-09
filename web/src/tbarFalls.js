@@ -526,6 +526,7 @@ export function createTbarFallScheduler({
       for (let ci = 0; ci < carriers.length; ci++) {
         const car = carriers[ci];
         if (car.side !== 'up' || car.isBroken || car.riders.length === 0) continue;
+        if (car.riders.some((r) => r.isMedic)) continue;
         if (car.riderS <= minS || car.riderS >= maxS) continue;
 
         sampleCableDistInto(ls.upCable, car.riderS, sPos, sDir);

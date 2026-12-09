@@ -129,8 +129,18 @@
 body.is-map-mode #map-compass-btn {
   display: inline-flex;
 }
-body.is-map-mode #dof-toggle-btn {
+body.is-map-mode #dof-toggle-btn,
+body.is-map-mode #speed-toggle-btn {
   display: none;
+}
+#speed-toggle-btn {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+#speed-toggle-btn.is-hidden-mobile {
+  display: none !important;
 }
 #map-compass-needle {
   width: 20px;
@@ -603,6 +613,9 @@ body.is-map-mode #dof-toggle-btn {
   #map-compass-btn {
     left: calc(10px + env(safe-area-inset-left, 0px));
   }
+  #speed-toggle-btn {
+    display: none !important;
+  }
   #map-compass-needle {
     width: 17px;
     height: 17px;
@@ -691,6 +704,9 @@ body.force-mobile #menu-wrap {
 body.force-mobile #dof-toggle-btn,
 body.force-mobile #map-compass-btn {
   left: calc(10px + env(safe-area-inset-left, 0px));
+}
+body.force-mobile #speed-toggle-btn {
+  display: none !important;
 }
 body.force-mobile #menu-wrap {
   right: calc(10px + env(safe-area-inset-right, 0px));

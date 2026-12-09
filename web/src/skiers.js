@@ -2390,7 +2390,7 @@ export function buildSkiersSimulation(
     }
 
     if (batch.riders.length === 0 && q.length > 0) {
-      const isSolo = Math.floor(Math.random() * TBAR_SOLO_DENOM) === 0;
+      const isSolo = q[0]?.isMedic && q[1]?.isMedic ? false : Math.floor(Math.random() * TBAR_SOLO_DENOM) === 0;
       const slot0 =
         ls.id === 3 && !isSolo
           ? -TBAR_SLOT_OFFSET
@@ -2778,6 +2778,8 @@ export function buildSkiersSimulation(
       lastTrailAlpha: 0,
       lastTrailBirth: 0,
       sprayAccum: Math.random(),
+      rescueDispatched: false,
+      rescueGearHidden: false,
     };
     initTbarSwayTraits(person);
     initChairHangFields(person);
@@ -4380,6 +4382,230 @@ export function buildSkiersSimulation(
     }
   }
 
+  let skisDirty = false;
+  let boardsDirty = false;
+  let stdDirty = false;
+  let aeroDirty = false;
+  let snbDirty = false;
+  let ghostSkisDirty = false;
+  let ghostBoardsDirty = false;
+  let ghostStdDirty = false;
+  let ghostAeroDirty = false;
+  let ghostSnbDirty = false;
+
+  const writeGearMatrix = (sk, mat, hangAmp = 0, hangPhase = 0, flush = false) => {
+    if (sk.isGhost) {
+      if (sk.isSnowboarder) {
+        ghostBoardInst.setMatrixAt(sk.gearSlot, mat);
+        if (flush) ghostBoardInst.instanceMatrix.needsUpdate = true;
+        else ghostBoardsDirty = true;
+      } else {
+        ghostSkisInst.setMatrixAt(sk.gearSlot, mat);
+        if (flush) ghostSkisInst.instanceMatrix.needsUpdate = true;
+        else ghostSkisDirty = true;
+      }
+      return;
+    }
+    const g4 = sk.gearSlot * 4;
+    if (sk.isSnowboarder) {
+      boardInst.setMatrixAt(sk.gearSlot, mat);
+      boardAnimBuf[g4] = hangPhase;
+      boardAnimBuf[g4 + 1] = hangAmp;
+      boardAnimBuf[g4 + 2] = 1;
+      boardAnimBuf[g4 + 3] = 0;
+      if (flush) {
+        boardInst.instanceMatrix.needsUpdate = true;
+        boardAnimAttr.needsUpdate = true;
+      } else {
+        boardsDirty = true;
+      }
+    } else {
+      skisInst.setMatrixAt(sk.gearSlot, mat);
+      skisAnimBuf[g4] = hangPhase;
+      skisAnimBuf[g4 + 1] = hangAmp;
+      skisAnimBuf[g4 + 2] = 0;
+      skisAnimBuf[g4 + 3] = 0;
+      if (flush) {
+        skisInst.instanceMatrix.needsUpdate = true;
+        skisAnimAttr.needsUpdate = true;
+      } else {
+        skisDirty = true;
+      }
+    }
+  };
+
+  const writeBodyMatrix = (sk, mat, isSitVal, squatVal = 0, hangAmp = 0, hangPhase = 0, flush = false) => {
+    if (sk.isGhost) {
+      if (sk.role === 'snb') {
+        ghostSnbBodyInst.setMatrixAt(sk.modelSlot, mat);
+        if (flush) ghostSnbBodyInst.instanceMatrix.needsUpdate = true;
+        else ghostSnbDirty = true;
+      } else if (sk.role === 'aero') {
+        ghostAeroBodyInst.setMatrixAt(sk.modelSlot, mat);
+        if (flush) ghostAeroBodyInst.instanceMatrix.needsUpdate = true;
+        else ghostAeroDirty = true;
+      } else {
+        ghostStdBodyInst.setMatrixAt(sk.modelSlot, mat);
+        if (flush) ghostStdBodyInst.instanceMatrix.needsUpdate = true;
+        else ghostStdDirty = true;
+      }
+      return;
+    }
+    const animW = isSitVal > 0 ? isSitVal : -squatVal;
+    const a4 = sk.modelSlot * 4;
+    if (sk.role === 'snb') {
+      snbBodyInst.setMatrixAt(sk.modelSlot, mat);
+      snbAnimBuf[a4] = hangAmp > 0 ? hangPhase : sk.propelPhase;
+      snbAnimBuf[a4 + 1] = hangAmp > 0 ? hangAmp : sk.propelAmp;
+      snbAnimBuf[a4 + 2] = hangAmp > 0 ? 2 : 1;
+      snbAnimBuf[a4 + 3] = animW;
+      if (flush) {
+        snbBodyInst.instanceMatrix.needsUpdate = true;
+        snbAnimAttr.needsUpdate = true;
+      } else {
+        snbDirty = true;
+      }
+    } else if (sk.role === 'aero') {
+      aeroBodyInst.setMatrixAt(sk.modelSlot, mat);
+      aeroAnimBuf[a4] = hangAmp > 0 ? hangPhase : sk.propelPhase;
+      aeroAnimBuf[a4 + 1] = hangAmp > 0 ? hangAmp : sk.propelAmp;
+      aeroAnimBuf[a4 + 2] = hangAmp > 0 ? 2 : 0;
+      aeroAnimBuf[a4 + 3] = animW;
+      if (flush) {
+        aeroBodyInst.instanceMatrix.needsUpdate = true;
+        aeroAnimAttr.needsUpdate = true;
+      } else {
+        aeroDirty = true;
+      }
+    } else {
+      stdBodyInst.setMatrixAt(sk.modelSlot, mat);
+      stdAnimBuf[a4] = hangAmp > 0 ? hangPhase : sk.propelPhase;
+      stdAnimBuf[a4 + 1] = hangAmp > 0 ? hangAmp : sk.propelAmp;
+      stdAnimBuf[a4 + 2] = hangAmp > 0 ? 2 : 0;
+      stdAnimBuf[a4 + 3] = animW;
+      if (flush) {
+        stdBodyInst.instanceMatrix.needsUpdate = true;
+        stdAnimAttr.needsUpdate = true;
+      } else {
+        stdDirty = true;
+      }
+    }
+  };
+
+  const hideSkierVisuals = (sk, flush = false) => {
+    writeGearMatrix(sk, HIDDEN_MATRIX, 0, 0, flush);
+    writeBodyMatrix(sk, HIDDEN_MATRIX, 0, 0, 0, 0, flush);
+    helpTextManager.hideForSkier(sk);
+  };
+
+  const sQueueInfo = { targetYaw: 0, inBatch: false };
+
+  function computeTbarQueueSlotInto(ls, q, sk, outPos, outInfo) {
+    const qIdx = Math.max(0, q.indexOf(sk));
+    const botPt = ls.upCable.samples[0];
+    sUpDir.subVectors(ls.upCable.samples[1], botPt).normalize();
+    sRight.set(-sUpDir.z, 0, sUpDir.x).normalize();
+
+    let targetYaw = Math.atan2(sUpDir.x, sUpDir.z);
+    const batchIdx = ls.isChair || ls.isBabyLift ? -1 : ls.tbarBatch.riders.indexOf(sk);
+    if (ls.isChair) {
+      outPos
+        .copy(botPt)
+        .addScaledVector(sUpDir, -0.35 - qIdx * 0.22)
+        .addScaledVector(sRight, qIdx % 2 === 0 ? -0.07 : 0.07);
+    } else if (ls.isBabyLift) {
+      if (qIdx === 0) {
+        outPos
+          .copy(botPt)
+          .addScaledVector(sUpDir, ls.boardOffsetU)
+          .addScaledVector(sRight, BABY_SLOT_OFFSET);
+      } else {
+        const sUpOff = ls.boardOffsetU - 0.08 - (qIdx - 1) * 0.16;
+        const sRightOff = 0.38 + (qIdx - 1) * 0.22;
+        outPos
+          .copy(botPt)
+          .addScaledVector(sUpDir, sUpOff)
+          .addScaledVector(sRight, sRightOff);
+        targetYaw = Math.atan2(sUpDir.x * 0.75 - sRight.x * 0.66, sUpDir.z * 0.75 - sRight.z * 0.66);
+      }
+    } else if (batchIdx >= 0) {
+      // Active boarding gate: next 1 or 2 people straddling upCable (botPt) in complementary slots
+      outPos
+        .copy(botPt)
+        .addScaledVector(sUpDir, ls.boardOffsetU)
+        .addScaledVector(sRight, ls.tbarBatch.slots[batchIdx]);
+    } else {
+      // 2-wide waiting queue behind a clear distance gap; Low West lines uphill along arrival trajectory
+      const qi = Math.max(0, qIdx - ls.tbarBatch.riders.length);
+      if (ls.id === 3) {
+        const row = Math.floor(qi / 2);
+        const col = qi % 2;
+        const sUpOff = ls.boardOffsetU + 0.33 + row * 0.30;
+        const sRightOff = 0.44 + row * 0.055 + (col === 0 ? -0.10 : 0.10);
+        outPos
+          .copy(botPt)
+          .addScaledVector(sUpDir, sUpOff)
+          .addScaledVector(sRight, sRightOff);
+        targetYaw =
+          row === 0
+            ? Math.atan2(-sUpDir.x * 0.62 - sRight.x * 0.78, -sUpDir.z * 0.62 - sRight.z * 0.78)
+            : Math.atan2(-sUpDir.x * 0.96 - sRight.x * 0.28, -sUpDir.z * 0.96 - sRight.z * 0.28);
+      } else if (ls.id === 2) {
+        // Mid West: 2-wide queue on the open -sRight slope uphill of the hut with generous spacing
+        const row = Math.floor(qi / 2);
+        const col = qi % 2;
+        const sRightOff = -(0.78 + row * 0.34);
+        const sUpOff = ls.boardOffsetU + 0.08 + row * 0.09 + (col === 0 ? 0.13 : -0.13);
+        outPos
+          .copy(botPt)
+          .addScaledVector(sUpDir, sUpOff)
+          .addScaledVector(sRight, sRightOff);
+        targetYaw =
+          row === 0
+            ? Math.atan2(sUpDir.x * 0.55 + sRight.x * 0.84, sUpDir.z * 0.55 + sRight.z * 0.84)
+            : Math.atan2(sUpDir.x * 0.22 + sRight.x * 0.97, sUpDir.z * 0.22 + sRight.z * 0.97);
+      } else if (ls.id === 8) {
+        // Center-2 green lift: 2-wide queue on the South (-sRight) flank reached around behind the station house
+        const qRawX = sUpDir.x * 0.68 + sRight.x * 0.73;
+        const qRawZ = sUpDir.z * 0.68 + sRight.z * 0.73;
+        const qLen = Math.hypot(qRawX, qRawZ) || 1.0;
+        const qFwdX = qRawX / qLen;
+        const qFwdZ = qRawZ / qLen;
+        const qSideX = -qFwdZ;
+        const qSideZ = qFwdX;
+        const row = Math.floor(qi / 2);
+        const col = qi % 2;
+        const sideOff = col === 0 ? 0.16 : -0.16;
+        const backDist = 0.50 + row * 0.36;
+        outPos.copy(botPt).addScaledVector(sUpDir, ls.boardOffsetU);
+        outPos.x += -qFwdX * backDist + qSideX * sideOff;
+        outPos.z += -qFwdZ * backDist + qSideZ * sideOff;
+        targetYaw = Math.atan2(qFwdX, qFwdZ);
+      } else {
+        const isNorth = ls.id === 5;
+        const approachSign = isNorth ? -1 : 1;
+        const gapOffset = isNorth ? 0.68 : 0.52;
+        const row = Math.floor(qi / 2);
+        const col = qi % 2;
+        const sRightOff = approachSign * (gapOffset + row * 0.24);
+        const sUpOff = ls.boardOffsetU + (col === 0 ? 0.09 : -0.09) - row * 0.025;
+        outPos
+          .copy(botPt)
+          .addScaledVector(sUpDir, sUpOff)
+          .addScaledVector(sRight, sRightOff);
+        targetYaw = Math.atan2(
+          sUpDir.x * 0.88 - approachSign * sRight.x * 0.48,
+          sUpDir.z * 0.88 - approachSign * sRight.z * 0.48
+        );
+      }
+    }
+    if (outInfo) {
+      outInfo.targetYaw = targetYaw;
+      outInfo.inBatch = batchIdx >= 0;
+    }
+    return targetYaw;
+  }
+
   function updateSkiers(dt, elapsedSec = 0, camPos = null, culler = null, forceVisibleId = -1) {
     if (currentSeason === 'summer') {
       updateSummerRiders(culler, forceVisibleId);
@@ -4388,91 +4614,16 @@ export function buildSkiersSimulation(
 
     skierAvoidance.update(skiers, camPos, dt);
 
-    let skisDirty = false;
-    let boardsDirty = false;
-    let stdDirty = false;
-    let aeroDirty = false;
-    let snbDirty = false;
-    let ghostSkisDirty = false;
-    let ghostBoardsDirty = false;
-    let ghostStdDirty = false;
-    let ghostAeroDirty = false;
-    let ghostSnbDirty = false;
-
-    const writeGearMatrix = (sk, mat, hangAmp = 0, hangPhase = 0) => {
-      if (sk.isGhost) {
-        if (sk.isSnowboarder) {
-          ghostBoardInst.setMatrixAt(sk.gearSlot, mat);
-          ghostBoardsDirty = true;
-        } else {
-          ghostSkisInst.setMatrixAt(sk.gearSlot, mat);
-          ghostSkisDirty = true;
-        }
-        return;
-      }
-      const g4 = sk.gearSlot * 4;
-      if (sk.isSnowboarder) {
-        boardInst.setMatrixAt(sk.gearSlot, mat);
-        boardAnimBuf[g4] = hangPhase;
-        boardAnimBuf[g4 + 1] = hangAmp;
-        boardAnimBuf[g4 + 2] = 1;
-        boardAnimBuf[g4 + 3] = 0;
-        boardsDirty = true;
-      } else {
-        skisInst.setMatrixAt(sk.gearSlot, mat);
-        skisAnimBuf[g4] = hangPhase;
-        skisAnimBuf[g4 + 1] = hangAmp;
-        skisAnimBuf[g4 + 2] = 0;
-        skisAnimBuf[g4 + 3] = 0;
-        skisDirty = true;
-      }
-    };
-
-    const writeBodyMatrix = (sk, mat, isSitVal, squatVal = 0, hangAmp = 0, hangPhase = 0) => {
-      if (sk.isGhost) {
-        if (sk.role === 'snb') {
-          ghostSnbBodyInst.setMatrixAt(sk.modelSlot, mat);
-          ghostSnbDirty = true;
-        } else if (sk.role === 'aero') {
-          ghostAeroBodyInst.setMatrixAt(sk.modelSlot, mat);
-          ghostAeroDirty = true;
-        } else {
-          ghostStdBodyInst.setMatrixAt(sk.modelSlot, mat);
-          ghostStdDirty = true;
-        }
-        return;
-      }
-      const animW = isSitVal > 0 ? isSitVal : -squatVal;
-      const a4 = sk.modelSlot * 4;
-      if (sk.role === 'snb') {
-        snbBodyInst.setMatrixAt(sk.modelSlot, mat);
-        snbAnimBuf[a4] = hangAmp > 0 ? hangPhase : sk.propelPhase;
-        snbAnimBuf[a4 + 1] = hangAmp > 0 ? hangAmp : sk.propelAmp;
-        snbAnimBuf[a4 + 2] = hangAmp > 0 ? 2 : 1;
-        snbAnimBuf[a4 + 3] = animW;
-        snbDirty = true;
-      } else if (sk.role === 'aero') {
-        aeroBodyInst.setMatrixAt(sk.modelSlot, mat);
-        aeroAnimBuf[a4] = hangAmp > 0 ? hangPhase : sk.propelPhase;
-        aeroAnimBuf[a4 + 1] = hangAmp > 0 ? hangAmp : sk.propelAmp;
-        aeroAnimBuf[a4 + 2] = hangAmp > 0 ? 2 : 0;
-        aeroAnimBuf[a4 + 3] = animW;
-        aeroDirty = true;
-      } else {
-        stdBodyInst.setMatrixAt(sk.modelSlot, mat);
-        stdAnimBuf[a4] = hangAmp > 0 ? hangPhase : sk.propelPhase;
-        stdAnimBuf[a4 + 1] = hangAmp > 0 ? hangAmp : sk.propelAmp;
-        stdAnimBuf[a4 + 2] = hangAmp > 0 ? 2 : 0;
-        stdAnimBuf[a4 + 3] = animW;
-        stdDirty = true;
-      }
-    };
-
-    const hideSkierVisuals = (sk) => {
-      writeGearMatrix(sk, HIDDEN_MATRIX);
-      writeBodyMatrix(sk, HIDDEN_MATRIX, 0, 0);
-      helpTextManager.hideForSkier(sk);
-    };
+    skisDirty = false;
+    boardsDirty = false;
+    stdDirty = false;
+    aeroDirty = false;
+    snbDirty = false;
+    ghostSkisDirty = false;
+    ghostBoardsDirty = false;
+    ghostStdDirty = false;
+    ghostAeroDirty = false;
+    ghostSnbDirty = false;
 
     for (const ls of liftSimData) {
       for (const car of ls.carriers) {
@@ -4482,6 +4633,11 @@ export function buildSkiersSimulation(
     }
 
     function releaseTbarSkierToSkiing(sk, ls, { fromStop = false } = {}) {
+      if (sk.isMedic) {
+        sk.carrier = null;
+        sk.state = 'MEDIC_DISEMBARKED';
+        return;
+      }
       sk.carrier = null;
       sk.state = 'SKIING';
       sk.route = pickRoute(sk.isGhost ? 4 : ls.id, sk.isSnowboarder, sk.isGhost);
@@ -4718,13 +4874,17 @@ export function buildSkiersSimulation(
             if (car.riders.length > 1) {
               const r0 = car.riders[0];
               const r1 = car.riders[1];
-              guideRider = ls.isReversed
-                ? r1.slotOffset > r0.slotOffset
+              if (Boolean(r0.isMedic) !== Boolean(r1.isMedic)) {
+                guideRider = r0.isMedic ? r1 : r0;
+              } else {
+                guideRider = ls.isReversed
+                  ? r1.slotOffset > r0.slotOffset
+                    ? r1
+                    : r0
+                  : r1.slotOffset < r0.slotOffset
                   ? r1
-                  : r0
-                : r1.slotOffset < r0.slotOffset
-                ? r1
-                : r0;
+                  : r0;
+              }
             }
             for (let ri = 0; ri < car.riders.length; ri++) {
               const rsk = car.riders[ri];
@@ -4755,11 +4915,16 @@ export function buildSkiersSimulation(
     // 2. Advance every person
     for (let i = 0; i < skiers.length; i++) {
       const sk = skiers[i];
-      if (sk.state === 'ANNIHILATED') {
+      if (sk.state === 'ANNIHILATED' || sk.state === 'EVACUATED') {
         if (sk.wasVisible) {
           hideSkierVisuals(sk);
           sk.wasVisible = false;
         }
+        continue;
+      }
+      if (sk.state === 'RESCUED') {
+        decaySkierPropulsion(sk, dt);
+        helpTextManager.hideForSkier(sk);
         continue;
       }
       if (sk.state !== 'SKIING') decaySkierPropulsion(sk, dt);
@@ -4777,106 +4942,9 @@ export function buildSkiersSimulation(
         const ls = liftSimData[sk.liftId];
         const q = liftQueues[sk.liftId];
         if (!ls.isBabyLift) syncTbarBatch(ls, q);
-        const qIdx = Math.max(0, q.indexOf(sk));
-        const botPt = ls.upCable.samples[0];
-        sUpDir.subVectors(ls.upCable.samples[1], botPt).normalize();
-        sRight.set(-sUpDir.z, 0, sUpDir.x).normalize();
-
-        let targetYaw = Math.atan2(sUpDir.x, sUpDir.z);
-        const batchIdx = ls.isChair || ls.isBabyLift ? -1 : ls.tbarBatch.riders.indexOf(sk);
-        if (ls.isChair) {
-          sWaitPos
-            .copy(botPt)
-            .addScaledVector(sUpDir, -0.35 - qIdx * 0.22)
-            .addScaledVector(sRight, qIdx % 2 === 0 ? -0.07 : 0.07);
-        } else if (ls.isBabyLift) {
-          if (qIdx === 0) {
-            sWaitPos
-              .copy(botPt)
-              .addScaledVector(sUpDir, ls.boardOffsetU)
-              .addScaledVector(sRight, BABY_SLOT_OFFSET);
-          } else {
-            const sUpOff = ls.boardOffsetU - 0.08 - (qIdx - 1) * 0.16;
-            const sRightOff = 0.38 + (qIdx - 1) * 0.22;
-            sWaitPos
-              .copy(botPt)
-              .addScaledVector(sUpDir, sUpOff)
-              .addScaledVector(sRight, sRightOff);
-            targetYaw = Math.atan2(sUpDir.x * 0.75 - sRight.x * 0.66, sUpDir.z * 0.75 - sRight.z * 0.66);
-          }
-        } else {
-          if (batchIdx >= 0) {
-            // Active boarding gate: next 1 or 2 people straddling upCable (botPt) in complementary slots
-            sWaitPos
-              .copy(botPt)
-              .addScaledVector(sUpDir, ls.boardOffsetU)
-              .addScaledVector(sRight, ls.tbarBatch.slots[batchIdx]);
-          } else {
-            // 2-wide waiting queue behind a clear distance gap; Low West lines uphill along arrival trajectory
-            const qi = Math.max(0, qIdx - ls.tbarBatch.riders.length);
-            if (ls.id === 3) {
-              const row = Math.floor(qi / 2);
-              const col = qi % 2;
-              const sUpOff = ls.boardOffsetU + 0.33 + row * 0.30;
-              const sRightOff = 0.44 + row * 0.055 + (col === 0 ? -0.10 : 0.10);
-              sWaitPos
-                .copy(botPt)
-                .addScaledVector(sUpDir, sUpOff)
-                .addScaledVector(sRight, sRightOff);
-              targetYaw =
-                row === 0
-                  ? Math.atan2(-sUpDir.x * 0.62 - sRight.x * 0.78, -sUpDir.z * 0.62 - sRight.z * 0.78)
-                  : Math.atan2(-sUpDir.x * 0.96 - sRight.x * 0.28, -sUpDir.z * 0.96 - sRight.z * 0.28);
-            } else if (ls.id === 2) {
-              // Mid West: 2-wide queue on the open -sRight slope uphill of the hut with generous spacing
-              const row = Math.floor(qi / 2);
-              const col = qi % 2;
-              const sRightOff = -(0.78 + row * 0.34);
-              const sUpOff = ls.boardOffsetU + 0.08 + row * 0.09 + (col === 0 ? 0.13 : -0.13);
-              sWaitPos
-                .copy(botPt)
-                .addScaledVector(sUpDir, sUpOff)
-                .addScaledVector(sRight, sRightOff);
-              targetYaw =
-                row === 0
-                  ? Math.atan2(sUpDir.x * 0.55 + sRight.x * 0.84, sUpDir.z * 0.55 + sRight.z * 0.84)
-                  : Math.atan2(sUpDir.x * 0.22 + sRight.x * 0.97, sUpDir.z * 0.22 + sRight.z * 0.97);
-            } else if (ls.id === 8) {
-              // Center-2 green lift: 2-wide queue on the South (-sRight) flank reached around behind the station house
-              const qRawX = sUpDir.x * 0.68 + sRight.x * 0.73;
-              const qRawZ = sUpDir.z * 0.68 + sRight.z * 0.73;
-              const qLen = Math.hypot(qRawX, qRawZ) || 1.0;
-              const qFwdX = qRawX / qLen;
-              const qFwdZ = qRawZ / qLen;
-              const qSideX = -qFwdZ;
-              const qSideZ = qFwdX;
-              const row = Math.floor(qi / 2);
-              const col = qi % 2;
-              const sideOff = col === 0 ? 0.16 : -0.16;
-              const backDist = 0.50 + row * 0.36;
-              sWaitPos.copy(botPt).addScaledVector(sUpDir, ls.boardOffsetU);
-              sWaitPos.x += -qFwdX * backDist + qSideX * sideOff;
-              sWaitPos.z += -qFwdZ * backDist + qSideZ * sideOff;
-              targetYaw = Math.atan2(qFwdX, qFwdZ);
-            } else {
-              const isNorth = ls.id === 5;
-              const approachSign = isNorth ? -1 : 1;
-              const gapOffset = isNorth ? 0.68 : 0.52;
-              const row = Math.floor(qi / 2);
-              const col = qi % 2;
-              const sRightOff = approachSign * (gapOffset + row * 0.24);
-              const sUpOff = ls.boardOffsetU + (col === 0 ? 0.09 : -0.09) - row * 0.025;
-              sWaitPos
-                .copy(botPt)
-                .addScaledVector(sUpDir, sUpOff)
-                .addScaledVector(sRight, sRightOff);
-              targetYaw = Math.atan2(
-                sUpDir.x * 0.88 - approachSign * sRight.x * 0.48,
-                sUpDir.z * 0.88 - approachSign * sRight.z * 0.48
-              );
-            }
-          }
-        }
+        computeTbarQueueSlotInto(ls, q, sk, sWaitPos, sQueueInfo);
+        const targetYaw = sQueueInfo.targetYaw;
+        const inBatch = sQueueInfo.inBatch;
 
         const dxQ = sWaitPos.x - sk.pos.x;
         const dzQ = sWaitPos.z - sk.pos.z;
@@ -4899,7 +4967,7 @@ export function buildSkiersSimulation(
           if (distQ > arriveEps) {
             const walkSpeed = ls.isBabyLift
               ? 0.65
-              : batchIdx >= 0
+              : inBatch
                 ? ls.id === 8
                   ? 1.65
                   : 1.45
@@ -7163,6 +7231,12 @@ export function buildSkiersSimulation(
     if (sk.state === 'ANNIHILATED') {
       return 'Annihilated by 180+ km/h sleigh!';
     }
+    if (sk.state === 'EVACUATED') {
+      return 'Evacuated by Medics';
+    }
+    if (sk.state === 'RESCUED') {
+      return 'Being evacuated by Medics';
+    }
     if (sk.state === 'RIDING') {
       if (sk.chairHang && sk.chairHangElapsed >= sk.chairHangDelay) return 'Hanging from Chairlift!';
       return `Riding ${liftSimData[sk.liftId]?.name || 'Lift'}`;
@@ -7192,6 +7266,131 @@ export function buildSkiersSimulation(
     return sk.isSnowboarder ? 'Snowboarding' : 'Skiing';
   }
 
+  function beginSkierRescue(sk) {
+    if (!sk) return;
+    if (sk.carrier && Array.isArray(sk.carrier.riders)) {
+      const idx = sk.carrier.riders.indexOf(sk);
+      if (idx >= 0) sk.carrier.riders.splice(idx, 1);
+    }
+    sk.carrier = null;
+    for (let li = 0; li < liftQueues.length; li++) {
+      const qIdx = liftQueues[li].indexOf(sk);
+      if (qIdx >= 0) liftQueues[li].splice(qIdx, 1);
+      const mqIdx = midQueues[li].indexOf(sk);
+      if (mqIdx >= 0) midQueues[li].splice(mqIdx, 1);
+    }
+    sk.state = 'RESCUED';
+    sk.fallPhase = '';
+    sk.fallVx = 0;
+    sk.fallVz = 0;
+    sk.fallVy = 0;
+    sk.helpDismissed = true;
+    sk.hasLastTrail = false;
+    sk.rescueGearHidden = true;
+    helpTextManager.dismissForSkier(sk);
+    writeGearMatrix(sk, HIDDEN_MATRIX, 0, 0, true);
+  }
+
+  function syncRescuedSkier(sk, pos, bodyMat, visible) {
+    if (!sk || sk.state !== 'RESCUED') return;
+    sk.pos.copy(pos);
+    if (!visible) {
+      if (sk.wasVisible) {
+        hideSkierVisuals(sk, true);
+        sk.wasVisible = false;
+      }
+      return;
+    }
+    if (!sk.rescueGearHidden) {
+      writeGearMatrix(sk, HIDDEN_MATRIX, 0, 0, true);
+      sk.rescueGearHidden = true;
+    }
+    sk.propelAmp = 0;
+    writeBodyMatrix(sk, bodyMat, 0, 0, 0, 0, true);
+    sk.wasVisible = true;
+  }
+
+  function finishSkierRescue(sk) {
+    if (!sk) return;
+    hideSkierVisuals(sk, true);
+    sk.wasVisible = false;
+    sk.isInjured = false;
+    sk.helpDismissed = true;
+    sk.rescueDispatched = true;
+    sk.rescueGearHidden = false;
+    sk.carrier = null;
+    sk.fromChairFall = false;
+    sk.fromTbarFall = false;
+    sk.tbarFallLiftId = -1;
+    sk.rejoiningRoute = false;
+    sk.fallPhase = '';
+    sk.fallPhaseT = 0;
+    sk.fallLieAngle = 0;
+    sk.squatAmt = 0;
+    sk.roll = 0;
+    sk.skiPitch = 0;
+    sk.terrainRoll = 0;
+    sk.hasLastTrail = false;
+    sk.hasLastGrade = false;
+    sk.posInitialized = false;
+    sk.state = 'EVACUATED';
+    helpTextManager.dismissForSkier(sk);
+  }
+
+  function removeMedicFromLifts(medic) {
+    if (!medic) return;
+    if (medic.carrier) {
+      if (Array.isArray(medic.carrier.riders)) {
+        const ri = medic.carrier.riders.indexOf(medic);
+        if (ri >= 0) medic.carrier.riders.splice(ri, 1);
+      }
+      if (medic.carrier.guideRider === medic) {
+        medic.carrier.guideRider = null;
+        medic.carrier.isGuiding = false;
+      }
+      medic.carrier = null;
+    }
+    for (let li = 0; li < liftQueues.length; li++) {
+      const q = liftQueues[li];
+      const idx = q.indexOf(medic);
+      if (idx >= 0) {
+        q.splice(idx, 1);
+        const ls = liftSimData[li];
+        if (ls && !ls.isChair && !ls.isBabyLift) syncTbarBatch(ls, q);
+      }
+    }
+  }
+
+  function enqueueMedicsPriority(liftId, leadMedic, rearMedic) {
+    const ls = liftSimData[liftId];
+    if (!ls || !ls.active) return false;
+    removeMedicFromLifts(leadMedic);
+    removeMedicFromLifts(rearMedic);
+    const list = [leadMedic, rearMedic];
+    for (let k = 0; k < list.length; k++) {
+      const m = list[k];
+      m.state = 'QUEUE';
+      m.liftId = liftId;
+      m.queueSnap = false;
+      m.carrier = null;
+      m.tbarSwayLat = 0;
+      m.tbarSwayVelLat = 0;
+      m.tbarSwayBlend = 0;
+      m.tbarSwayTrait = false;
+    }
+    liftQueues[liftId].unshift(leadMedic, rearMedic);
+    syncTbarBatch(ls, liftQueues[liftId]);
+    return true;
+  }
+
+  function getTbarQueueTargetInto(liftId, rider, outPos, outInfo) {
+    const ls = liftSimData[liftId];
+    const q = liftQueues[liftId];
+    if (!ls || !q) return 0;
+    if (!ls.isBabyLift) syncTbarBatch(ls, q);
+    return computeTbarQueueSlotInto(ls, q, rider, outPos, outInfo);
+  }
+
   return {
     group,
     updateSkiers,
@@ -7206,6 +7405,12 @@ export function buildSkiersSimulation(
     getSkierStatus,
     pickHelpAtClientXY: (cx, cy, cam, domEl, maxPx) => helpTextManager.pickHelpAtClientXY(cx, cy, cam, domEl, maxPx),
     dismissHelpForSkier: (sk) => helpTextManager.dismissForSkier(sk),
+    beginSkierRescue,
+    syncRescuedSkier,
+    finishSkierRescue,
+    enqueueMedicsPriority,
+    removeMedicFromLifts,
+    getTbarQueueTargetInto,
     summonSleigherAt,
     defocusTempSleigher,
   };
