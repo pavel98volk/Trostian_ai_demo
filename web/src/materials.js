@@ -78,14 +78,20 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
     streamTex.minFilter = THREE.LinearFilter;
     streamTex.magFilter = THREE.LinearFilter;
   }
+  let fallbackSummerTex = null;
   if (summerTex) {
     summerTex.colorSpace = THREE.SRGBColorSpace;
     summerTex.wrapS = THREE.ClampToEdgeWrapping;
     summerTex.wrapT = THREE.ClampToEdgeWrapping;
+  } else {
+    fallbackSummerTex = new THREE.DataTexture(new Uint8Array([79, 112, 57, 255]), 1, 1);
+    fallbackSummerTex.colorSpace = THREE.SRGBColorSpace;
+    fallbackSummerTex.needsUpdate = true;
   }
 
   const sunDirUniform = opts.sharedUniforms?.sunDirUniform || { value: sunDir.clone().normalize() };
   const snowMixUniform = opts.sharedUniforms?.snowMixUniform || { value: 1.0 };
+  const summerMapUniform = { value: summerTex || fallbackSummerTex };
   const surfUvTransform = opts.surfUvTransform || new THREE.Vector4(1, 1, 0, 0);
   const useValleyNormalBlend = Boolean(opts.useValleyNormalBlend);
 
@@ -99,6 +105,14 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
   });
   mat.userData.sunDirUniform = sunDirUniform;
   mat.userData.snowMixUniform = snowMixUniform;
+  mat.userData.summerMapUniform = summerMapUniform;
+  mat.userData.setSummerTexture = (tex) => {
+    if (!tex) return;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    summerMapUniform.value = tex;
+  };
   mat.customProgramCacheKey = () =>
     useValleyNormalBlend ? 'snow_terrain_season_v5_valley' : 'snow_terrain_season_v5';
 
@@ -107,7 +121,7 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
     shader.uniforms.uRoadMap = { value: roadTex };
     shader.uniforms.uStreamMap = { value: streamTex || roadTex };
     shader.uniforms.uStreamEnabled = { value: streamTex ? 1.0 : 0.0 };
-    shader.uniforms.uSummerMap = { value: summerTex };
+    shader.uniforms.uSummerMap = summerMapUniform;
     shader.uniforms.uSunDir = sunDirUniform;
     shader.uniforms.uSnowMix = snowMixUniform;
     shader.uniforms.uSurfUvTransform = { value: surfUvTransform };

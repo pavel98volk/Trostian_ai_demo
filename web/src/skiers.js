@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { HIDDEN_MATRIX } from './culling.js';
+import { createSkierAvoidance } from './skierAvoidance.js';
 
 // Feature toggle (#ifdef-style): set to false to completely disable winter pedestrians,
 // radio tower climbers, electrocution sparks, and night flashlights.
@@ -2561,6 +2562,7 @@ export function buildSkiersSimulation(
   for (const ls of liftSimData) {
     syncTbarBatch(ls, liftQueues[ls.id]);
   }
+  const skierAvoidance = createSkierAvoidance(skiers.length);
 
   geos.stdBodyGeo.setAttribute('aHelmetColor', new THREE.InstancedBufferAttribute(stdHelmetBuf, 3));
   geos.aeroBodyGeo.setAttribute('aHelmetColor', new THREE.InstancedBufferAttribute(aeroHelmetBuf, 3));
@@ -4038,6 +4040,8 @@ export function buildSkiersSimulation(
       return;
     }
 
+    skierAvoidance.update(skiers, camPos, dt);
+
     let skisDirty = false;
     let boardsDirty = false;
     let stdDirty = false;
@@ -4797,6 +4801,13 @@ export function buildSkiersSimulation(
         const brakeSpd = Math.max(0.55, sk.curSpeed) * 0.48 * (1 - ease);
         sk.pos.x += Math.sin(sk.moveYaw) * brakeSpd * dt;
         sk.pos.z += Math.cos(sk.moveYaw) * brakeSpd * dt;
+        const avX = skierAvoidance.pushX[i];
+        const avZ = skierAvoidance.pushZ[i];
+        if (avX !== 0 || avZ !== 0) {
+          sk.pos.x += avX;
+          sk.pos.z += avZ;
+          pushOutOfHuts(sk.pos);
+        }
         projectOntoRouteInto(rt, sk.pos.x, sk.pos.z, sk.segIdx, sProj);
         sk.segIdx = sProj.segIdx;
         sk.dist = Math.min(rt.totalLen - 0.5, Math.max(sk.dist, sProj.dist));
@@ -5195,6 +5206,12 @@ export function buildSkiersSimulation(
 
         sk.pos.x += fwdX * curSpd * dt;
         sk.pos.z += fwdZ * curSpd * dt;
+        const avX = skierAvoidance.pushX[i];
+        const avZ = skierAvoidance.pushZ[i];
+        if (avX !== 0 || avZ !== 0) {
+          sk.pos.x += avX;
+          sk.pos.z += avZ;
+        }
         projectOntoRouteInto(rt, sk.pos.x, sk.pos.z, sk.segIdx, sProj);
         sk.segIdx = sProj.segIdx;
         sk.dist = Math.max(sk.dist + curSpd * dt * 0.10, Math.min(rt.totalLen, sProj.dist));

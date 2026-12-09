@@ -38,17 +38,18 @@ import {
 } from './mapContextMenu.js';
 import {
   DEFAULT_TIME_H,
+  SEASON_WAIT_DAY_SWEEP_FRAC,
   TIME_MAX_H,
   TIME_MIN_H,
   evaluateDayLoop,
   evaluateTimeOfDay,
 } from './timeOfDay.js';
-
-async function fetchBin(url, TypedArrayCtor) {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`Failed to fetch ${url}: ${r.status}`);
-  return new TypedArrayCtor(await r.arrayBuffer());
-}
+import {
+  decodeHorizon,
+  decodeTerrainHi,
+  decodeTreesCompact,
+  fetchPackedBuffer,
+} from './binaryAssets.js';
 
 async function init() {
   const params = new URLSearchParams(window.location.search);
@@ -129,16 +130,15 @@ async function init() {
 
   const texLoader = new THREE.TextureLoader();
   const assetUrl = (name) => `${import.meta.env.BASE_URL}assets/${name}`;
-  const loaderTotal = startInMapMode ? 15 : 16;
+  const loaderTotal = startInMapMode ? 13 : 14;
   let loaderDone = 0;
   const tick = (pr) => Promise.resolve(pr).then((v) => { window.__loader?.progress(++loaderDone / loaderTotal); return v; });
-  const [meta, terrainU16, horVerts, horIdx, chunksMeta, treesU16, liftsData, initialSkiGraph, landmarksData, mapRoutesData, normalTex, surfaceTex, roadTex, streamTex, summerTex, streamsData] = await Promise.all([
+  const [meta, terrainBuf, horizonBuf, chunksMeta, treesBuf, liftsData, initialSkiGraph, landmarksData, mapRoutesData, normalTex, surfaceTex, roadTex, streamTex, streamsData] = await Promise.all([
     tick(fetch(assetUrl('sim_meta.json')).then((r) => r.json())),
-    tick(fetchBin(assetUrl('terrain_hi_u16.bin'), Uint16Array)),
-    tick(fetchBin(assetUrl('horizon_lo.bin'), Float32Array)),
-    tick(fetchBin(assetUrl('horizon_lo_idx.bin'), Uint32Array)),
+    tick(fetchPackedBuffer(assetUrl('terrain_hi.trb'))),
+    tick(fetchPackedBuffer(assetUrl('horizon_lo.trb'))),
     tick(fetch(assetUrl('trees_chunks.json')).then((r) => r.json())),
-    tick(fetchBin(assetUrl('trees_chunks_u16.bin'), Uint16Array)),
+    tick(fetchPackedBuffer(assetUrl('trees_chunks.trb'))),
     tick(fetch(assetUrl('lifts_sim.json')).then((r) => r.json())),
     startInMapMode ? Promise.resolve(null) : tick(fetch(assetUrl('ski_graph.json')).then((r) => r.json())),
     tick(fetch(assetUrl('landmarks.json')).then((r) => r.json())),
@@ -147,11 +147,13 @@ async function init() {
     tick(texLoader.loadAsync(assetUrl(resolveTextureAsset('terrain_surface_3m.png')))),
     tick(texLoader.loadAsync(assetUrl(resolveTextureAsset('terrain_road_3m.png')))),
     tick(texLoader.loadAsync(assetUrl(resolveTextureAsset('terrain_stream_sdf.png'))).catch(() => null)),
-    tick(texLoader.loadAsync(assetUrl(resolveTextureAsset('terrain_summer_3m.jpg')))),
     tick(fetch(assetUrl('streams.json')).then((r) => r.json()).catch(() => null)),
   ]);
+  let summerTex = null;
+  let summerTexPromise = null;
 
   const { width_u: widthU, height_u: heightU, rows, cols, z_min_u: zMinU, z_max_u: zMaxU } = meta.terrain;
+  const { data: terrainU16 } = decodeTerrainHi(terrainBuf);
 
   // Decode Uint16 terrain into Float32Array for fast skier physics sampling
   const terrainHiY = new Float32Array(rows * cols);
@@ -265,10 +267,28 @@ async function init() {
   };
 
   // 1. Unified 6x6 Chunked Terrain + Lean River Corridors sharing one material (rivers shaded on terrain)
-  const terrMat = createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summerTex, sunDir, {
+  const terrMat = createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, null, sunDir, {
     useValleyNormalBlend: Boolean(springCarve && springCarve.swappedCount > 0),
     streamTex: riversMode === 'flat' ? streamTex : null,
   });
+
+  function loadSummerTexture() {
+    if (summerTex) return Promise.resolve(summerTex);
+    if (summerTexPromise) return summerTexPromise;
+    summerTexPromise = texLoader
+      .loadAsync(assetUrl(resolveTextureAsset('terrain_summer_1_5m.jpg')))
+      .then((tex) => {
+        summerTex = tex;
+        terrMat.userData.setSummerTexture(tex);
+        renderer.initTexture(tex);
+        return tex;
+      })
+      .catch((err) => {
+        summerTexPromise = null;
+        throw err;
+      });
+    return summerTexPromise;
+  }
   const terrainCtrl = buildChunkedTerrain({
     terrainHiY,
     rows,
@@ -294,8 +314,11 @@ async function init() {
   }
 
   // 2. Real GEM-15 Carpathian Horizon Extension
-  const nHorV = meta.horizon.n_verts;
-  const hPos = new Float32Array(nHorV * 3);
+  const { nVerts: nHorV, positions: hPos, forest: hForest, indices: horIdx } = decodeHorizon(
+    horizonBuf,
+    widthU,
+    heightU
+  );
   const hCol = new Float32Array(nHorV * 3);
   const hSumCol = new Float32Array(nHorV * 3);
   const cSnow = new THREE.Color('#eef4fb');
@@ -304,12 +327,8 @@ async function init() {
   const cSumForest = new THREE.Color('#28402d');
   const tmpC = new THREE.Color();
   for (let i = 0; i < nHorV; i++) {
-    const b = i * 4;
-    hPos[i * 3 + 0] = horVerts[b + 0];
-    hPos[i * 3 + 1] = horVerts[b + 1];
-    hPos[i * 3 + 2] = horVerts[b + 2];
-    const forestF = horVerts[b + 3];
-    const elevFactor = Math.min(1, Math.max(0, (horVerts[b + 1] - 10) / 48));
+    const forestF = hForest[i];
+    const elevFactor = Math.min(1, Math.max(0, (hPos[i * 3 + 1] - 10) / 48));
     tmpC.copy(cSnow).lerp(cForest, forestF * (0.78 - 0.28 * elevFactor));
     hCol[i * 3 + 0] = tmpC.r;
     hCol[i * 3 + 1] = tmpC.g;
@@ -332,9 +351,11 @@ async function init() {
   scene.add(horMesh);
 
   // 3. Spatially Chunked Carpathian Spruce Forest (base_trees + gap-filling extra_trees)
+  const treesData = decodeTreesCompact(treesBuf, chunksMeta);
   const forestCtrl = buildChunkedForest({
     chunksMeta,
-    treesU16,
+    treesData,
+    sampleTerrainY,
     isMobile,
     enableExpSnowStrip: ENABLE_CENTER_EXPERIMENT_SLEIGHER,
   });
@@ -467,10 +488,13 @@ async function init() {
 
   let currentSeason = 'winter';
   let targetSeason = 'winter';
-  let seasonAnimActive = false;
+  let seasonPhase = 'idle'; // 'idle' | 'loading' | 'transition'
   let seasonAnimElapsed = 0;
+  let seasonWaitCycleFrac = 0;
+  let seasonTransStartFrac = 0;
   const SEASON_ANIM_DURATION = 2.2;
   const SEASON_DAY_LOOPS = 9;
+  const SEASON_WAIT_CYCLE_SEC = 7.5;
   let seasonProgress = 0.0;
   let savedSeasonTimeH = DEFAULT_TIME_H;
   let shrubsCtrl = null;
@@ -577,6 +601,7 @@ async function init() {
 
   function ensureShrubs() {
     if (shrubsCtrl) return shrubsCtrl;
+    if (!summerTex) return null;
     shrubsCtrl = buildBilberryShrubs({
       summerImg: summerTex.image,
       surfaceImg: surfaceTex.image,
@@ -609,10 +634,12 @@ async function init() {
     landmarksCtrl.setSnowVisible(showRoofSnow);
     liftsCtrl.setSnowVisible(showRoofSnow);
 
-    if (shrubsCtrl || p > 0.74) {
+    if (shrubsCtrl || (p > 0.74 && summerTex)) {
       const sh = ensureShrubs();
-      const shrubT = THREE.MathUtils.smoothstep(p, 0.74, 1.0);
-      sh.setGrowth(shrubT);
+      if (sh) {
+        const shrubT = THREE.MathUtils.smoothstep(p, 0.74, 1.0);
+        sh.setGrowth(shrubT);
+      }
     }
   }
 
@@ -1373,14 +1400,17 @@ async function init() {
   }
 
   function triggerSeasonSwitch() {
-    if (seasonAnimActive) return;
+    if (seasonPhase !== 'idle') return;
     targetSeason = currentSeason === 'winter' ? 'summer' : 'winter';
     savedSeasonTimeH = currentTimeH;
-    seasonAnimActive = true;
-    seasonAnimElapsed = 0;
+    hud.setUiHidden(true);
+    hud.setSeasonLabel(targetSeason === 'summer' ? 'Switch to Winter' : 'Switch to Summer');
+
+    const dayNorm = THREE.MathUtils.clamp((currentTimeH - TIME_MIN_H) / (TIME_MAX_H - TIME_MIN_H), 0, 1);
+    seasonWaitCycleFrac = dayNorm * SEASON_WAIT_DAY_SWEEP_FRAC;
+    seasonTransStartFrac = dayNorm * 0.75;
 
     if (targetSeason === 'summer') {
-      ensureShrubs();
       currentSeason = 'summer';
       liftsCtrl.setSeason('summer');
       if (skiersCtrl) skiersCtrl.setSeason('summer');
@@ -1391,13 +1421,53 @@ async function init() {
       if (followingDog || followedSkierId !== null) {
         returnToMountView();
       }
+
+      if (!summerTex) {
+        seasonPhase = 'loading';
+        loadSummerTexture()
+          .then(() => {
+            ensureShrubs();
+            if (seasonWaitCycleFrac <= SEASON_WAIT_DAY_SWEEP_FRAC) {
+              seasonTransStartFrac = (seasonWaitCycleFrac / SEASON_WAIT_DAY_SWEEP_FRAC) * 0.75;
+            } else {
+              seasonTransStartFrac =
+                0.75 +
+                ((seasonWaitCycleFrac - SEASON_WAIT_DAY_SWEEP_FRAC) /
+                  Math.max(1e-4, 1.0 - SEASON_WAIT_DAY_SWEEP_FRAC)) *
+                  0.25;
+            }
+            seasonAnimElapsed = 0;
+            seasonPhase = 'transition';
+          })
+          .catch((err) => {
+            console.error('Failed to load summer texture:', err);
+            seasonPhase = 'idle';
+            targetSeason = 'winter';
+            currentSeason = 'winter';
+            seasonProgress = 0.0;
+            applySeasonVisuals(0.0);
+            liftsCtrl.setSeason('winter');
+            if (skiersCtrl) skiersCtrl.setSeason('winter');
+            landmarksCtrl.setSeason('winter');
+            if (dogCtrl) dogCtrl.group.visible = !mapMode;
+            if (trailsCtrl) trailsCtrl.mesh.visible = !mapMode;
+            hud.setDogButtonVisible(true);
+            hud.setSeasonLabel('Switch to Summer');
+            applyTimeOfDay(savedSeasonTimeH, { immediateBake: true });
+            hud.setUiHidden(false);
+          });
+      } else {
+        ensureShrubs();
+        seasonAnimElapsed = 0;
+        seasonPhase = 'transition';
+      }
     } else {
       if (followedSkierId !== null) {
         returnToMountView();
       }
+      seasonAnimElapsed = 0;
+      seasonPhase = 'transition';
     }
-
-    hud.setSeasonLabel(targetSeason === 'summer' ? 'Switch to Winter' : 'Switch to Summer');
   }
 
   function applyEffectiveLowGraphics({ skipForestBake = false } = {}) {
@@ -1431,14 +1501,14 @@ async function init() {
   const projVec = new THREE.Vector3();
 
   function pickTargetAtClientXY(clientX, clientY, maxScreenPx = 28) {
-    if (!simInitialized || mapMode) return null;
+    if (!simInitialized || mapMode || seasonPhase !== 'idle') return null;
     const rect = renderer.domElement.getBoundingClientRect();
     const xPx = clientX - rect.left;
     const yPx = clientY - rect.top;
     pointerNdc.set((xPx / rect.width) * 2 - 1, -(yPx / rect.height) * 2 + 1);
 
     raycaster.setFromCamera(pointerNdc, camera);
-    if (currentSeason === 'winter' && !seasonAnimActive) {
+    if (currentSeason === 'winter' && seasonPhase === 'idle') {
       const dogHits = raycaster.intersectObjects(dogMeshes, false);
       if (dogHits.length > 0) {
         return { type: 'dog' };
@@ -1454,7 +1524,7 @@ async function init() {
     let bestTarget = null;
     let bestScore = Infinity;
 
-    if (currentSeason === 'winter' && !seasonAnimActive) {
+    if (currentSeason === 'winter' && seasonPhase === 'idle') {
       projVec.set(dogCtrl.pos.x, dogCtrl.pos.y + 0.14, dogCtrl.pos.z).project(camera);
       if (projVec.z >= -1 && projVec.z <= 1) {
         const dsx = (projVec.x * 0.5 + 0.5) * rect.width;
@@ -1975,19 +2045,23 @@ async function init() {
     }
     if (profiler) profiler.record('cullForest', performance.now() - tCull0);
 
-    if (seasonAnimActive) {
+    if (seasonPhase === 'loading') {
+      seasonWaitCycleFrac = (seasonWaitCycleFrac + dt / SEASON_WAIT_CYCLE_SEC) % 1.0;
+      const todWait = evaluateDayLoop(seasonWaitCycleFrac, seasonProgress, SEASON_WAIT_DAY_SWEEP_FRAC);
+      applyTimeOfDay(todWait.hours, { skipForestBake: true, todOverride: todWait });
+    } else if (seasonPhase === 'transition') {
       seasonAnimElapsed += dt;
       const rawT = Math.min(1, seasonAnimElapsed / SEASON_ANIM_DURATION);
       const easeT = rawT * rawT * (3.0 - 2.0 * rawT);
       seasonProgress = targetSeason === 'summer' ? easeT : 1.0 - easeT;
       applySeasonVisuals(seasonProgress);
 
-      const cycleFrac = (rawT * SEASON_DAY_LOOPS) % 1.0;
+      const cycleFrac = (seasonTransStartFrac + rawT * SEASON_DAY_LOOPS) % 1.0;
       const todLoop = evaluateDayLoop(cycleFrac, seasonProgress);
       applyTimeOfDay(todLoop.hours, { skipForestBake: true, todOverride: todLoop });
 
       if (rawT >= 1.0) {
-        seasonAnimActive = false;
+        seasonPhase = 'idle';
         seasonProgress = targetSeason === 'summer' ? 1.0 : 0.0;
         applySeasonVisuals(seasonProgress);
         if (targetSeason === 'winter') {
@@ -2000,6 +2074,7 @@ async function init() {
           hud.setDogButtonVisible(true);
         }
         applyTimeOfDay(savedSeasonTimeH, { immediateBake: true });
+        hud.setUiHidden(false);
       }
     }
 

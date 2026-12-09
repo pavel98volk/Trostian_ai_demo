@@ -59,6 +59,7 @@ export function createHud({
   let locationsMenuOpen = false;
   let menuOpen = false;
   let lastCompassDeg = NaN;
+  let uiHidden = false;
 
   function getActiveLocationKey(mode = lastMode, activeWest = lastWest) {
     if (mode === 'west') return `west-${activeWest}`;
@@ -94,6 +95,12 @@ export function createHud({
   function closeMenus() {
     setMenuOpen(false);
     setLocationsMenuOpen(false);
+  }
+
+  function setUiHidden(hidden) {
+    uiHidden = Boolean(hidden);
+    if (uiHidden) closeMenus();
+    document.body.classList.toggle('is-ui-hidden', uiHidden);
   }
 
   function syncMenuSelection({
@@ -403,6 +410,7 @@ export function createHud({
   });
 
   window.addEventListener('keydown', (e) => {
+    if (uiHidden) return;
     if (e.key === 'Escape' && (menuOpen || locationsMenuOpen)) {
       closeMenus();
       return;
@@ -448,6 +456,7 @@ export function createHud({
 
   return {
     closeMenus,
+    setUiHidden,
     updateModeUI,
     repositionThumb,
     setTimeDisplay,

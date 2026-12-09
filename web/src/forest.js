@@ -51,7 +51,7 @@ const frac = (v) => v - Math.floor(v);
  * with shared material, 2-tier distance LOD (10 tris/tree near -> 5 tris/tree far),
  * and pre-expanded shadow-aware bounding boxes for widened-frustum culling.
  */
-export function buildChunkedForest({ chunksMeta, treesU16, isMobile, enableExpSnowStrip = false }) {
+export function buildChunkedForest({ chunksMeta, treesData, sampleTerrainY, isMobile, enableExpSnowStrip = false }) {
   const group = new THREE.Group();
   group.name = 'ChunkedForest';
 
@@ -59,7 +59,13 @@ export function buildChunkedForest({ chunksMeta, treesU16, isMobile, enableExpSn
   const treeGeoHigh = isMobile ? treeGeoLow : createHighSpruceGeometry();
   const treeMat = createSpruceMaterial(enableExpSnowStrip);
   const ranges = chunksMeta.ranges;
-  const dec = (valU16, k) => ranges[k][0] + (valU16 / 65535.0) * (ranges[k][1] - ranges[k][0]);
+  const xMin = ranges[0][0];
+  const xSpan = ranges[0][1] - xMin;
+  const zMin = ranges[2][0];
+  const zSpan = ranges[2][1] - zMin;
+  const hMin = ranges[3][0];
+  const hSpan = ranges[3][1] - hMin;
+  const { xU16, zU16, hU8 } = treesData;
 
   const treeObstacles = new Float32Array(chunksMeta.totalTrees * 3);
   const dummy = new THREE.Object3D();
@@ -78,13 +84,12 @@ export function buildChunkedForest({ chunksMeta, treesU16, isMobile, enableExpSn
 
     for (let j = 0; j < ch.count; j++) {
       const globalIdx = ch.offset + j;
-      const b = globalIdx * 6;
-      const x = dec(treesU16[b + 0], 0);
-      const y = dec(treesU16[b + 1], 1);
-      const z = dec(treesU16[b + 2], 2);
-      const h = dec(treesU16[b + 3], 3);
-      const r = dec(treesU16[b + 4], 4);
-      const seed = dec(treesU16[b + 5], 5);
+      const x = xMin + (xU16[globalIdx] / 65535.0) * xSpan;
+      const z = zMin + (zU16[globalIdx] / 65535.0) * zSpan;
+      const y = sampleTerrainY(x, z);
+      const h = hMin + (hU8[globalIdx] / 255.0) * hSpan;
+      const r = 0.25 * h;
+      const seed = frac(Math.sin(x * 127.1 + z * 311.7) * 43758.5453);
 
       const hRand = frac(Math.sin(x * 12.9898 + z * 78.233 + seed * 37.719) * 43758.5453);
       const wRand = frac(Math.sin(x * 39.3467 + z * 11.135 + seed * 83.155) * 24634.6345);

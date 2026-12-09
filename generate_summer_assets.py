@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetch cloud-free peak-summer (July/August) Sentinel-2 L2A RGB for Mount Trostian,
-pansharpen with 3 m Esri World Imagery luminance detail, and export
-web/public/assets/terrain_summer_3m.jpg aligned pixel-for-pixel with
+pansharpen with 1.5 m Esri World Imagery (zoom=17) luminance detail, and export
+web/public/assets/terrain_summer_1_5m.jpg aligned pixel-for-pixel with
 terrain_surface_3m.png and terrain_normal_3m.png.
 """
 
@@ -28,7 +28,8 @@ ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = ROOT / "config.yaml"
 DTM_PATH = ROOT / "data" / "processed" / "dtm_3m.tif"
 TREE_MASK_PATH = ROOT / "data" / "processed" / "tree_mask_3m.tif"
-OUT_PATH = ROOT / "web" / "public" / "assets" / "terrain_summer_3m.jpg"
+OUT_PATH = ROOT / "web" / "public" / "assets" / "terrain_summer_1_5m.jpg"
+SCALE = 2
 
 
 def main() -> None:
@@ -44,8 +45,12 @@ def main() -> None:
         crs = ds.crs
         shape = (ds.height, ds.width)
 
+    shape_hi = (shape[0] * SCALE, shape[1] * SCALE)
+    tf_hi = tf * rasterio.Affine.scale(1.0 / SCALE, 1.0 / SCALE)
+
     with rasterio.open(TREE_MASK_PATH) as ds:
         tree_mask = ds.read(1) > 0
+    tree_mask_hi = np.repeat(np.repeat(tree_mask, SCALE, axis=0), SCALE, axis=1)
 
     cat = Client.open(EARTH_SEARCH_URL)
     q = cat.search(
@@ -79,9 +84,9 @@ def main() -> None:
                 break
 
         print(f"[SUMMER-ASSETS] Sentinel-2 L2A: {best.id} ({best.datetime.strftime('%Y-%m-%d')})")
-        r = _read_s2_asset(best.assets["red"].href, shape, tf, crs, Resampling.bilinear, best.assets["red"])
-        g = _read_s2_asset(best.assets["green"].href, shape, tf, crs, Resampling.bilinear, best.assets["green"])
-        bl = _read_s2_asset(best.assets["blue"].href, shape, tf, crs, Resampling.bilinear, best.assets["blue"])
+        r = _read_s2_asset(best.assets["red"].href, shape_hi, tf_hi, crs, Resampling.bilinear, best.assets["red"])
+        g = _read_s2_asset(best.assets["green"].href, shape_hi, tf_hi, crs, Resampling.bilinear, best.assets["green"])
+        bl = _read_s2_asset(best.assets["blue"].href, shape_hi, tf_hi, crs, Resampling.bilinear, best.assets["blue"])
 
     s2_rgb = np.nan_to_num(np.stack([r, g, bl], axis=-1), nan=0.0)
     # Peak-summer tone curve + gentle highlight shoulder so bright gravel roads stay warm tan/brown
@@ -90,39 +95,39 @@ def main() -> None:
     lum_s2 = 0.299 * s2_vis[:, :, 0] + 0.587 * s2_vis[:, :, 1] + 0.114 * s2_vis[:, :, 2]
     s2_vis = np.clip(lum_s2[..., None] + (s2_vis - lum_s2[..., None]) * 1.22, 0.0, 1.0)
 
-    # Fuse 3 m high-frequency luminance detail from Esri zoom-16 while preserving July Sentinel-2 colors
+    # Fuse 1.5 m high-frequency luminance detail from Esri zoom-17 while preserving July Sentinel-2 colors
     esri_chw, esri_tf = fetch_esri_mosaic_3857(
         (bounds.left, bounds.bottom, bounds.right, bounds.top),
         crs,
-        zoom=16,
+        zoom=17,
     )
     esri_rgb = np.moveaxis(
-        warp_grid(esri_chw, esri_tf, "EPSG:3857", shape, tf, crs, Resampling.bilinear),
+        warp_grid(esri_chw, esri_tf, "EPSG:3857", shape_hi, tf_hi, crs, Resampling.bilinear),
         0,
         -1,
     ).astype(np.float32) / 255.0
     esri_lum = 0.299 * esri_rgb[:, :, 0] + 0.587 * esri_rgb[:, :, 1] + 0.114 * esri_rgb[:, :, 2]
-    esri_low = gaussian_filter(esri_lum, sigma=3.5)
+    esri_low = gaussian_filter(esri_lum, sigma=3.5 * SCALE)
     hp_ratio = np.clip((esri_lum + 0.08) / (esri_low + 0.08), 0.78, 1.24)
-    detail_weight = np.where(tree_mask, 0.22, 0.65).astype(np.float32)
+    detail_weight = np.where(tree_mask_hi, 0.22, 0.65).astype(np.float32)
     hp_blend = 1.0 + (hp_ratio - 1.0) * detail_weight
 
     fused = np.clip(s2_vis * hp_blend[..., None], 0.0, 0.98)
     out_u8 = np.round(fused * 255.0).astype(np.uint8)
 
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
-    Image.fromarray(out_u8, mode="RGB").save(OUT_PATH, format="JPEG", quality=88, optimize=True)
+    Image.fromarray(out_u8, mode="RGB").save(OUT_PATH, format="JPEG", quality=96, subsampling=0, optimize=True)
     size_kb = OUT_PATH.stat().st_size / 1024.0
 
     rr = out_u8[:, :, 0].astype(np.float32)
     gg = out_u8[:, :, 1].astype(np.float32)
     bb = out_u8[:, :, 2].astype(np.float32)
     exg = (2.0 * gg - rr - bb) / (rr + gg + bb + 1e-3)
-    open_m = ~tree_mask
+    open_m = ~tree_mask_hi
     green_m = open_m & (exg > 0.12) & (gg > rr + 14)
     brown_m = open_m & (~green_m)
     print(
-        f"[SUMMER-ASSETS] Wrote {OUT_PATH} ({shape[1]}x{shape[0]}, {size_kb:.1f} KB) | "
+        f"[SUMMER-ASSETS] Wrote {OUT_PATH} ({shape_hi[1]}x{shape_hi[0]}, {size_kb:.1f} KB) | "
         f"open_green={100.0 * green_m.sum() / open_m.sum():.1f}% "
         f"(mean={out_u8[green_m].mean(axis=0).round(0)}) | "
         f"open_brown={100.0 * brown_m.sum() / open_m.sum():.1f}% "

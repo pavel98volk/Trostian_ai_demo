@@ -136,8 +136,8 @@ export function buildBilberryShrubs({
   sampleTerrainNormal = null,
   isMobile = false,
 }) {
-  const w = summerImg.naturalWidth || summerImg.width || 1180;
-  const h = summerImg.naturalHeight || summerImg.height || 1025;
+  const w = surfaceImg.naturalWidth || surfaceImg.width || 1180;
+  const h = surfaceImg.naturalHeight || surfaceImg.height || 1025;
 
   const summerPx = readImagePixels(summerImg, w, h);
   const surfacePx = readImagePixels(surfaceImg, w, h);

@@ -534,24 +534,29 @@ export function evaluateTimeOfDay(hours, summerMix = 0) {
   return outState;
 }
 
+export const SEASON_WAIT_DAY_SWEEP_FRAC = 15 / 22;
+
+const sNightSunDir = new THREE.Vector3();
 const sDawnSunDir = new THREE.Vector3();
 const sDawnLightDir = new THREE.Vector3();
 
 /**
- * Evaluates a seamless 24h loop in [0, 1) for rapid multi-day season transition timelapses:
- * [0..0.75] sweeps 06:00 -> 21:00, and [0.75..1.0] wraps night smoothly back to 06:00.
+ * Evaluates a seamless 24h loop in [0, 1) for season transition timelapses:
+ * [0..daySweepFrac] sweeps 06:00 -> 21:00, and [daySweepFrac..1.0] pauses at night
+ * while wrapping smoothly back to 06:00.
  */
-export function evaluateDayLoop(cycleFrac, summerMix = 0) {
+export function evaluateDayLoop(cycleFrac, summerMix = 0, daySweepFrac = 0.75) {
   const f = ((cycleFrac % 1.0) + 1.0) % 1.0;
-  if (f <= 0.75) {
-    return evaluateTimeOfDay(TIME_MIN_H + (f / 0.75) * (TIME_MAX_H - TIME_MIN_H), summerMix);
+  if (f <= daySweepFrac) {
+    return evaluateTimeOfDay(TIME_MIN_H + (f / daySweepFrac) * (TIME_MAX_H - TIME_MIN_H), summerMix);
   }
 
-  const rawT = (f - 0.75) / 0.25;
+  const rawT = (f - daySweepFrac) / Math.max(1e-4, 1.0 - daySweepFrac);
   const t = rawT * rawT * (3.0 - 2.0 * rawT);
   const kfNight = KEYFRAMES[KEYFRAMES.length - 1];
   const kfDawn = KEYFRAMES[0];
 
+  computeFebruarySunDir(TIME_MAX_H, sNightSunDir);
   computeFebruarySunDir(TIME_MIN_H, sDawnSunDir);
   sDawnLightDir.copy(sDawnSunDir);
   if (sDawnLightDir.y < 0.05) {
@@ -560,9 +565,9 @@ export function evaluateDayLoop(cycleFrac, summerMix = 0) {
   }
   sDawnLightDir.lerp(MOON_DIR, kfDawn.moonMix).normalize();
 
-  outState.hours = TIME_MIN_H;
-  outState.formatted = formatTimeHours(TIME_MIN_H);
-  outState.sunDir.copy(sDawnSunDir);
+  outState.hours = TIME_MAX_H;
+  outState.formatted = formatTimeHours(TIME_MAX_H);
+  outState.sunDir.copy(sNightSunDir).lerp(sDawnSunDir, t).normalize();
   outState.lightDir.copy(MOON_DIR).lerp(sDawnLightDir, t).normalize();
   outState.sunAltitudeDeg = THREE.MathUtils.radToDeg(Math.asin(THREE.MathUtils.clamp(outState.sunDir.y, -1.0, 1.0)));
 

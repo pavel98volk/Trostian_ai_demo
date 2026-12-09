@@ -34,9 +34,10 @@ export default {
     lossless: true,
     quality: 100,
   },
-  'terrain_summer_3m.jpg': {
-    webp: false,
+  'terrain_summer_1_5m.jpg': {
+    webp: true,
     lossless: false,
-    quality: 85,
+    quality: 86,
+    smartSubsample: true,
   },
 };

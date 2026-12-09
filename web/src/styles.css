@@ -10,6 +10,7 @@
   z-index: 20;
   max-width: calc(100vw - 12px);
   pointer-events: none;
+  transition: opacity 0.24s ease-out;
 }
 #top-bar {
   position: relative;
@@ -742,6 +743,7 @@ body.is-fly-touch #fly-hint {
 }
 #fly-pad {
   display: none;
+  transition: opacity 0.24s ease-out;
 }
 body.is-fly-touch.is-flying #fly-pad {
   display: block;
@@ -822,6 +824,7 @@ body.is-fly-touch.is-flying #fly-pad {
   z-index: 15;
   pointer-events: none;
   overflow: hidden;
+  transition: opacity 0.24s ease-out;
 }
 
 .info-bubbles-stems {
@@ -1210,4 +1213,17 @@ body.is-fly-touch.is-flying #fly-pad {
 
 .info-modal-link:hover {
   background: rgba(74, 102, 128, 0.9);
+}
+
+body.is-ui-hidden #hud-stack,
+body.is-ui-hidden .info-bubbles-layer,
+body.is-ui-hidden #fly-hint,
+body.is-ui-hidden #fly-pad {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+body.is-ui-hidden #hud-stack *,
+body.is-ui-hidden .info-bubbles-layer * {
+  pointer-events: none !important;
 }
