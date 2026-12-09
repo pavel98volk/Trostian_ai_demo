@@ -1169,6 +1169,7 @@ async function init() {
     const sk = skiersCtrl.getActivePeople()[skierId];
     if (!sk) return;
 
+    if (flyMode) exitFlyCleanup();
     if (activeMode === 'mount' && transMode !== 'to_mount') {
       savedMountCamPos.copy(camera.position);
       savedMountTarget.copy(mountPivot);
@@ -1216,6 +1217,7 @@ async function init() {
   async function enterFollowDogMode() {
     if (currentSeason === 'summer') return;
     if (mapMode) exitMapMode();
+    if (flyMode) exitFlyCleanup();
     if (!simInitialized) await ensureSimulationInitialized();
     if (activeMode === 'mount' && transMode !== 'to_mount') {
       savedMountCamPos.copy(camera.position);
@@ -1618,6 +1620,7 @@ async function init() {
 
   let downX = 0;
   let downY = 0;
+  let downTime = 0;
   let rightDownX = 0;
   let rightDownY = 0;
   let isPointerDown = false;
@@ -1625,6 +1628,7 @@ async function init() {
   renderer.domElement.addEventListener('pointerdown', (e) => {
     downX = e.clientX;
     downY = e.clientY;
+    downTime = performance.now();
     isPointerDown = true;
     if (e.button === 2) {
       rightDownX = e.clientX;
@@ -1660,7 +1664,7 @@ async function init() {
       return;
     }
     const target = pickTargetAtClientXY(e.clientX, e.clientY, 20);
-    const hoverBubble = target || flyMode ? null : infoBubbles.pickBuildingAtClientXY(e.clientX, e.clientY, camera, 36);
+    const hoverBubble = target ? null : infoBubbles.pickBuildingAtClientXY(e.clientX, e.clientY, camera, 36);
     renderer.domElement.style.cursor = target || hoverBubble ? 'pointer' : 'grab';
   });
 
@@ -1668,16 +1672,15 @@ async function init() {
     isPointerDown = false;
     if (e.button === 2) isRightDown = false;
     const moveDist = Math.hypot(e.clientX - downX, e.clientY - downY);
-    if (moveDist > 6 || e.button === 2 || mapMode) return;
-    const target = flyMode ? null : pickTargetAtClientXY(e.clientX, e.clientY, 28);
+    const pressMs = performance.now() - downTime;
+    if (moveDist > 6 || pressMs > 260 || e.button === 2 || mapMode) return;
+    const target = pickTargetAtClientXY(e.clientX, e.clientY, 28);
     if (target?.type === 'dog') {
       enterFollowDogMode();
     } else if (target?.type === 'skier') {
       enterFollowMode(target.id);
     } else {
-      const hitBubbleId = !flyMode
-        ? infoBubbles.pickBuildingAtClientXY(e.clientX, e.clientY, camera, 44)
-        : null;
+      const hitBubbleId = infoBubbles.pickBuildingAtClientXY(e.clientX, e.clientY, camera, 44);
       if (hitBubbleId) {
         infoBubbles.open(hitBubbleId);
       } else if (dofEnabled && followedSkierId === null && !followingDog) {
