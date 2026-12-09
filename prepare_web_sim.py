@@ -321,6 +321,7 @@ def build_ski_graph(
     xc: float,
     yc: float,
     clear_dist_m: np.ndarray | None = None,
+    fused_routes: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     lines: list[tuple[str, LineString, bool]] = []
     for _, r in pistes_gdf.iterrows():
@@ -667,9 +668,7 @@ def build_ski_graph(
     l2_top_to_mid = c_993 + (c_9280[1:3] if len(c_9280) >= 3 else [])
 
     west_fallbacks = [
-        (6, 6, l6_top_to_mid + high_west_gate_m, "Західний схил (Верхній)"),
         (2, 6, l2_top_to_mid + high_west_gate_m, "Захід середній → Верхній Захід"),
-        (6, 3, l6_top_to_mid + c_c3, "C3 (Захід верх → низ)"),
         (2, 3, l2_top_to_mid + c_c3, "Захід середній → Нижній Захід"),
         (3, 3, c_c3, "C3 (Нижній Захід)"),
     ]
@@ -679,6 +678,86 @@ def build_ski_graph(
         if len(coords) < 2:
             continue
         add_route(src_id, dst_id, [{"name": rname, "is_trav": False, "coords": coords}])
+
+    # Fused MyMaps West routes via K2, C1 -> K2, C1 -> K1 -> K4.1 -> K4, and K2 -> K4 split
+    if fused_routes and isinstance(fused_routes.get("features"), list):
+        fused_by_id = {int(f["id"]): f for f in fused_routes["features"] if "id" in f}
+
+        def get_fused_m(fid: int) -> list[tuple[float, float]]:
+            feat = fused_by_id.get(fid)
+            if not feat:
+                return []
+            return [three_to_m(float(p[0]), float(p[2])) for p in feat.get("coords", [])]
+
+        f_c1 = get_fused_m(9)
+        f_c3_down = list(reversed(get_fused_m(11)))
+        f_k1_down = list(reversed(get_fused_m(22)))
+        f_k3 = get_fused_m(23)
+        f_k4_mid = get_fused_m(24)
+        f_k4_val = get_fused_m(25)
+        f_k2 = get_fused_m(26)
+        f_k41 = get_fused_m(29)
+
+        if (
+            len(f_c1) >= 27
+            and len(f_c3_down) >= 2
+            and len(f_k1_down) >= 3
+            and len(f_k3) >= 39
+            and len(f_k4_mid) >= 2
+            and len(f_k4_val) >= 35
+            and len(f_k2) >= 24
+            and len(f_k41) >= 2
+        ):
+            c1_lead_l0 = [
+                three_to_m(-73.2, 58.8),
+                three_to_m(-75.5, 58.5),
+                three_to_m(-77.2, 58.2),
+                three_to_m(-79.8, 56.5),
+            ]
+            c1_lead_tbar = [three_to_m(-80.5, 53.8)]
+            c1_to_k2_top_l0 = c1_lead_l0 + f_c1[2:8]
+            c1_to_k2_top_tbar = c1_lead_tbar + f_c1[2:8]
+            c1_loop_to_k2_l0 = c1_lead_l0 + f_c1[2:26]
+            c1_loop_to_k2_tbar = c1_lead_tbar + f_c1[2:26]
+            c1_k1_k41_to_fork_l0 = c1_lead_l0 + f_c1[2:27] + f_k1_down[:3] + f_k41 + f_k4_val[12:34]
+            c1_k1_k41_to_fork_tbar = c1_lead_tbar + f_c1[2:27] + f_k1_down[:3] + f_k41 + f_k4_val[12:34]
+
+            l6_k2_entry = [three_to_m(-103.5, 31.5), three_to_m(-101.2, 28.0)] + f_k2[5:]
+            l6_k2_to_k4_fork = [three_to_m(-103.5, 31.5), three_to_m(-101.2, 28.0)] + f_k2[5:23] + f_k4_val[6:34]
+            k2_to_k4_fork = f_k2[:23] + f_k4_val[6:34]
+
+            k2_tail_l6 = f_k2[:-1] + high_west_gate_m
+            k2_tail_l2 = f_k2 + f_k3[38:]
+            k2_tail_l3 = f_k2 + f_c3_down
+
+            k4_mid_to_l6 = f_k4_mid + high_west_gate_m
+            k4_mid_to_l2 = f_k4_mid + f_k3[35:]
+            k4_mid_to_l3 = f_k4_mid + f_k3[35:38] + f_c3_down
+            k4_val_to_l3 = f_k4_val[34:]
+
+            fused_west_routes = [
+                # High West L6 runs (replacing old OSM L6 West runs)
+                (6, 6, l6_k2_entry[:-1] + high_west_gate_m, "K2 (Верхній Захід)"),
+                (6, 2, l6_k2_entry + f_k3[38:], "K2 → K3 (Середній Захід)"),
+                (6, 3, l6_k2_entry + f_c3_down, "K2 → C3 (Нижній Захід)"),
+                (6, 6, l6_k2_to_k4_fork + k4_mid_to_l6, "K2 → K4 (Верхній Захід)"),
+                (6, 2, l6_k2_to_k4_fork + k4_mid_to_l2, "K2 → K4 → K3 (Середній Захід)"),
+                (6, 3, l6_k2_to_k4_fork + k4_val_to_l3, "K2 → K4 Долина казок (Нижній Захід)"),
+                # Summit L0 -> West
+                (0, 6, c1_to_k2_top_l0 + k2_tail_l6, "K2 (Верхній Захід)"),
+                (0, 2, c1_k1_k41_to_fork_l0 + k4_mid_to_l2, "C1 → K1 → K4.1 → K4 (Середній Захід)"),
+                (0, 3, c1_loop_to_k2_l0 + f_k2[17:23] + f_k4_val[6:34] + k4_val_to_l3, "C1 → K2 → K4 Долина казок (Нижній Захід)"),
+                # Summit L1 (and L8 via skiers.js) -> West
+                (1, 6, c1_loop_to_k2_tbar + f_k2[17:-1] + high_west_gate_m, "C1 → K2 (Верхній Захід)"),
+                (1, 2, c1_to_k2_top_tbar + k2_to_k4_fork + k4_mid_to_l2, "K2 → K4 (Середній Захід)"),
+                (1, 3, c1_k1_k41_to_fork_tbar + k4_mid_to_l3, "C1 → K1 → K4.1 → K4 → C3 (Нижній Захід)"),
+                # Summit L5 (North) -> West
+                (5, 6, c1_k1_k41_to_fork_tbar + k4_mid_to_l6, "C1 → K1 → K4.1 → K4 (Верхній Захід)"),
+                (5, 2, c1_loop_to_k2_tbar + f_k2[17:] + f_k3[38:], "C1 → K2 → K3 (Середній Захід)"),
+                (5, 3, c1_to_k2_top_tbar + k2_to_k4_fork + k4_val_to_l3, "K2 → K4 Долина казок (Нижній Захід)"),
+            ]
+            for src_id, dst_id, coords, rname in fused_west_routes:
+                add_route(src_id, dst_id, [{"name": rname, "is_trav": False, "coords": coords}])
 
     # Explicit under-chairlift route -> wooden bridge over spring -> 12-та станція (L0 mid-station)
     w_main = pistes_gdf[pistes_gdf["osm_id"] == 757450760]
@@ -1529,9 +1608,34 @@ def main() -> None:
     (out_dir / "lifts_sim.json").write_text(json.dumps(lifts_out, indent=2, ensure_ascii=False), encoding="utf-8")
 
     # 6. Connected Ski Graph with real asymmetric tree-free corridor widths
+    fused_routes_path = out_dir / "paths__fused" / "routes.json"
+    fused_routes_data = (
+        json.loads(fused_routes_path.read_text(encoding="utf-8"))
+        if fused_routes_path.exists()
+        else None
+    )
+
+    obs_tx_m, obs_ty_m = tx_m, ty_m
+    trees_meta_path = out_dir / "trees_chunks.json"
+    trees_bin_path = out_dir / "trees_chunks_u16.bin"
+    if trees_meta_path.exists() and trees_bin_path.exists():
+        t_meta = json.loads(trees_meta_path.read_text(encoding="utf-8"))
+        n_trees_c = int(t_meta.get("totalTrees", 0))
+        t_ranges = t_meta.get("ranges")
+        if n_trees_c > 0 and t_ranges and len(t_ranges) >= 3:
+            t_raw = np.fromfile(trees_bin_path, dtype=np.uint16)
+            if len(t_raw) == n_trees_c * 6:
+                t_arr = t_raw.reshape(n_trees_c, 6)
+                rx0, rx1 = float(t_ranges[0][0]), float(t_ranges[0][1])
+                rz0, rz1 = float(t_ranges[2][0]), float(t_ranges[2][1])
+                x3_t = rx0 + (t_arr[:, 0].astype(np.float64) / 65535.0) * (rx1 - rx0)
+                z3_t = rz0 + (t_arr[:, 2].astype(np.float64) / 65535.0) * (rz1 - rz0)
+                obs_tx_m = xc + x3_t / UNIT_PER_M
+                obs_ty_m = yc - z3_t / UNIT_PER_M
+
     obs_centers = np.zeros((R3, C3), dtype=bool)
-    t_cols = np.clip(((tx_m - tf_3.c) / tf_3.a).astype(int), 0, C3 - 1)
-    t_rows = np.clip(((ty_m - tf_3.f) / tf_3.e).astype(int), 0, R3 - 1)
+    t_cols = np.clip(((obs_tx_m - tf_3.c) / tf_3.a).astype(int), 0, C3 - 1)
+    t_rows = np.clip(((obs_ty_m - tf_3.f) / tf_3.e).astype(int), 0, R3 - 1)
     obs_centers[t_rows, t_cols] = True
     # Also mark huts & tower & lift lines as non-ski obstacles
     obs_huts = [Point(xc + h["pos"][0] * 10.0, yc - h["pos"][2] * 10.0).buffer(max(h["length_u"], h["width_u"]) * 5.0 + 1.5) for h in huts_list]
@@ -1540,7 +1644,17 @@ def main() -> None:
     obs_centers |= rasterize_bool(list(lifts_gdf.geometry) + [LineString([center2_bot_m, center2_top_m])], 1.5, (R3, C3), tf_3)
     clear_dist_m = distance_transform_edt(~obs_centers) * 3.0
 
-    ski_graph = build_ski_graph(base_lifts_for_graph, pistes_t, roads, dem_3, tf_3, xc, yc, clear_dist_m=clear_dist_m)
+    ski_graph = build_ski_graph(
+        base_lifts_for_graph,
+        pistes_t,
+        roads,
+        dem_3,
+        tf_3,
+        xc,
+        yc,
+        clear_dist_m=clear_dist_m,
+        fused_routes=fused_routes_data,
+    )
     (out_dir / "ski_graph.json").write_text(json.dumps(ski_graph, ensure_ascii=False), encoding="utf-8")
 
     # 7. Exact Summit-Below Camera Target at Median Slope Elevation
