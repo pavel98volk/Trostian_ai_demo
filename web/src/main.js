@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { resolveTextureAsset } from 'virtual:texture-assets';
 import './styles.css';
 import { createHud } from './hud.js';
 import {
@@ -142,11 +143,11 @@ async function init() {
     startInMapMode ? Promise.resolve(null) : tick(fetch(assetUrl('ski_graph.json')).then((r) => r.json())),
     tick(fetch(assetUrl('landmarks.json')).then((r) => r.json())),
     tick(fetch(assetUrl('paths__fused/routes.json')).then((r) => r.json())),
-    tick(texLoader.loadAsync(assetUrl('terrain_normal_3m.png'))),
-    tick(texLoader.loadAsync(assetUrl('terrain_surface_3m.png'))),
-    tick(texLoader.loadAsync(assetUrl('terrain_road_3m.png'))),
-    tick(texLoader.loadAsync(assetUrl('terrain_stream_sdf.png')).catch(() => null)),
-    tick(texLoader.loadAsync(assetUrl('terrain_summer_3m.jpg'))),
+    tick(texLoader.loadAsync(assetUrl(resolveTextureAsset('terrain_normal_3m.png')))),
+    tick(texLoader.loadAsync(assetUrl(resolveTextureAsset('terrain_surface_3m.png')))),
+    tick(texLoader.loadAsync(assetUrl(resolveTextureAsset('terrain_road_3m.png')))),
+    tick(texLoader.loadAsync(assetUrl(resolveTextureAsset('terrain_stream_sdf.png'))).catch(() => null)),
+    tick(texLoader.loadAsync(assetUrl(resolveTextureAsset('terrain_summer_3m.jpg')))),
     tick(fetch(assetUrl('streams.json')).then((r) => r.json()).catch(() => null)),
   ]);
 

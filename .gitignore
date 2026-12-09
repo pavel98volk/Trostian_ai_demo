@@ -6,3 +6,4 @@ web/dist/
 data/_tmp_build/
 web/public/assets/trees_chunks_u16.bin
 .DS_Store
+TODO.txt
