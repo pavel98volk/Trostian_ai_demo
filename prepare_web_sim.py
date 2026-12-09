@@ -559,12 +559,16 @@ def build_ski_graph(
         pz = bilinear_sample(dem, tf, px, py)
 
         lw_u, rw_u = sample_corridor_widths(px, py, has_trav)
+        x3_arr = (px - xc) * UNIT_PER_M
+        z3_arr = -(py - yc) * UNIT_PER_M
         if dst_lid == 6:
-            x3_arr = (px - xc) * UNIT_PER_M
-            z3_arr = -(py - yc) * UNIT_PER_M
             in_hut_gate = (x3_arr >= -123.7) & (x3_arr <= -121.8) & (z3_arr >= -50.5) & (z3_arr <= -48.5)
             lw_u = np.where(in_hut_gate, 0.20, lw_u)
             rw_u = np.where(in_hut_gate, 0.20, rw_u)
+        if not has_trav:
+            in_c1_hairpin = (x3_arr >= -110.5) & (x3_arr <= -101.0) & (z3_arr >= 4.0) & (z3_arr <= 12.0)
+            lw_u = np.where(in_c1_hairpin, np.minimum(lw_u, 1.0), lw_u)
+            rw_u = np.where(in_c1_hairpin, np.minimum(rw_u, 1.0), rw_u)
         for _k in range(1, n_s):
             lw_u[_k] = min(lw_u[_k], lw_u[_k - 1] + 0.25)
             rw_u[_k] = min(rw_u[_k], rw_u[_k - 1] + 0.25)
@@ -697,6 +701,7 @@ def build_ski_graph(
         f_k4_val = get_fused_m(25)
         f_k2 = get_fused_m(26)
         f_k41 = get_fused_m(29)
+        f_ch2 = get_fused_m(31)
 
         if (
             len(f_c1) >= 27
@@ -704,9 +709,10 @@ def build_ski_graph(
             and len(f_k1_down) >= 3
             and len(f_k3) >= 39
             and len(f_k4_mid) >= 2
-            and len(f_k4_val) >= 35
-            and len(f_k2) >= 24
+            and len(f_k4_val) >= 117
+            and len(f_k2) >= 25
             and len(f_k41) >= 2
+            and len(f_ch2) >= 5
         ):
             c1_lead_l0 = [
                 three_to_m(-73.2, 58.8),
@@ -717,8 +723,7 @@ def build_ski_graph(
             c1_lead_tbar = [three_to_m(-80.5, 53.8)]
             c1_to_k2_top_l0 = c1_lead_l0 + f_c1[2:8]
             c1_to_k2_top_tbar = c1_lead_tbar + f_c1[2:8]
-            c1_loop_to_k2_l0 = c1_lead_l0 + f_c1[2:26]
-            c1_loop_to_k2_tbar = c1_lead_tbar + f_c1[2:26]
+            c1_to_k2_mid_tbar = c1_lead_tbar + f_c1[2:21] + f_k4_val[2:5]
             c1_k1_k41_to_fork_l0 = c1_lead_l0 + f_c1[2:27] + f_k1_down[:3] + f_k41 + f_k4_val[12:34]
             c1_k1_k41_to_fork_tbar = c1_lead_tbar + f_c1[2:27] + f_k1_down[:3] + f_k41 + f_k4_val[12:34]
 
@@ -733,7 +738,7 @@ def build_ski_graph(
             k4_mid_to_l6 = f_k4_mid + high_west_gate_m
             k4_mid_to_l2 = f_k4_mid + f_k3[35:]
             k4_mid_to_l3 = f_k4_mid + f_k3[35:38] + f_c3_down
-            k4_val_to_l3 = f_k4_val[34:]
+            k4_val_to_l3 = f_k4_val[34:113]
 
             fused_west_routes = [
                 # High West L6 runs (replacing old OSM L6 West runs)
@@ -746,15 +751,18 @@ def build_ski_graph(
                 # Summit L0 -> West
                 (0, 6, c1_to_k2_top_l0 + k2_tail_l6, "K2 (Верхній Захід)"),
                 (0, 2, c1_k1_k41_to_fork_l0 + k4_mid_to_l2, "C1 → K1 → K4.1 → K4 (Середній Захід)"),
-                (0, 3, c1_loop_to_k2_l0 + f_k2[17:23] + f_k4_val[6:34] + k4_val_to_l3, "C1 → K2 → K4 Долина казок (Нижній Захід)"),
+                (0, 3, c1_lead_l0 + f_c1[2:21] + f_k4_val[2:113], "C1 → K2 → K4 Долина казок (Нижній Захід)"),
                 # Summit L1 (and L8 via skiers.js) -> West
-                (1, 6, c1_loop_to_k2_tbar + f_k2[17:-1] + high_west_gate_m, "C1 → K2 (Верхній Захід)"),
+                (1, 6, c1_to_k2_mid_tbar + f_k2[23:-1] + high_west_gate_m, "C1 → K2 (Верхній Захід)"),
                 (1, 2, c1_to_k2_top_tbar + k2_to_k4_fork + k4_mid_to_l2, "K2 → K4 (Середній Захід)"),
                 (1, 3, c1_k1_k41_to_fork_tbar + k4_mid_to_l3, "C1 → K1 → K4.1 → K4 → C3 (Нижній Захід)"),
                 # Summit L5 (North) -> West
                 (5, 6, c1_k1_k41_to_fork_tbar + k4_mid_to_l6, "C1 → K1 → K4.1 → K4 (Верхній Захід)"),
-                (5, 2, c1_loop_to_k2_tbar + f_k2[17:] + f_k3[38:], "C1 → K2 → K3 (Середній Захід)"),
+                (5, 2, c1_to_k2_mid_tbar + f_k2[23:] + f_k3[38:], "C1 → K2 → K3 (Середній Захід)"),
                 (5, 3, c1_to_k2_top_tbar + k2_to_k4_fork + k4_val_to_l3, "K2 → K4 Долина казок (Нижній Захід)"),
+                # Direct Center runs via Ч2 (from L1 Center and L5 North)
+                (1, 1, [three_to_m(-75.5, 58.6), three_to_m(-72.7, 57.5)] + f_ch2[1:-3], "Ч2 (Центр)"),
+                (5, 1, [three_to_m(-75.5, 58.6), three_to_m(-72.7, 57.5)] + f_ch2[1:-3], "Ч2 (Північ → Центр)"),
             ]
             for src_id, dst_id, coords, rname in fused_west_routes:
                 add_route(src_id, dst_id, [{"name": rname, "is_trav": False, "coords": coords}])
@@ -863,6 +871,48 @@ def build_ski_graph(
                 "is_traverse": False,
                 "points": pts_three,
             })
+
+    # Calibrated route choice weights leaving more skiers on Center slopes (especially from North L5)
+    target_shares: dict[int, dict[str, float]] = {
+        0: {"1": 0.50, "5": 0.32, "west": 0.18},
+        1: {"1": 0.50, "5": 0.30, "west": 0.14, "0": 0.06},
+        5: {"1": 0.56, "5": 0.30, "west": 0.14},
+        6: {"1": 0.24, "5": 0.30, "west": 0.46},
+        2: {"6": 0.48, "2": 0.28, "3": 0.24},
+        3: {"2": 0.62, "3": 0.38},
+    }
+    for src_lid, grp_shares in target_shares.items():
+        # Handle L0 non-mid-station normal pool separately from 30%-gated mid-station option
+        if src_lid == 0:
+            for r in routes:
+                if r["from_lift"] == 0 and r.get("to_mid_station"):
+                    r["weight"] = 1.0
+            src_rs = [r for r in routes if r["from_lift"] == 0 and not r.get("to_mid_station")]
+        else:
+            src_rs = [r for r in routes if r["from_lift"] == src_lid]
+        if not src_rs:
+            continue
+
+        def route_group(rt: dict[str, Any]) -> str:
+            d = str(rt["to_lift"])
+            if d in grp_shares:
+                return d
+            if rt["to_lift"] in (2, 3, 6) and "west" in grp_shares:
+                return "west"
+            return d
+
+        present_groups = {route_group(r) for r in src_rs} & set(grp_shares.keys())
+        avail_sum = sum(grp_shares[g] for g in present_groups) or 1.0
+        for grp in present_groups:
+            grp_target = grp_shares[grp] / avail_sum
+            grp_rs = [r for r in src_rs if route_group(r) == grp]
+            raw_ws = [2.0 if "Ч2" in str(r.get("name", "")) else 1.0 for r in grp_rs]
+            raw_tot = sum(raw_ws) or 1.0
+            for rt, rw in zip(grp_rs, raw_ws):
+                rt["weight"] = round(grp_target * (rw / raw_tot), 4)
+
+    for r in routes:
+        r.setdefault("weight", 1.0)
 
     print("\n=== Web Ski Resort Routing Graph Summary ===")
     for lf in lifts_info:

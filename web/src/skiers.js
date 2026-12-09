@@ -2241,6 +2241,21 @@ export function buildSkiersSimulation(
   const ghostSkiSlotToId = new Int32Array(nGhostSkiers);
   const ghostBoardSlotToId = new Int32Array(nGhostBoarders);
 
+  const pickWeightedRoute = (pool) => {
+    let totalW = 0;
+    for (let k = 0; k < pool.length; k++) {
+      const w = pool[k].weight;
+      totalW += w > 0 ? w : 1;
+    }
+    let roll = Math.random() * totalW;
+    for (let k = 0; k < pool.length; k++) {
+      const w = pool[k].weight;
+      roll -= w > 0 ? w : 1;
+      if (roll <= 0) return pool[k];
+    }
+    return pool[pool.length - 1];
+  };
+
   const pickRoute = (liftId, isSnowboarder = false, isGhost = false) => {
     if (liftId === 7) {
       // Південний baby lift (id 7): pick randomly across all child descent paths
@@ -2269,8 +2284,10 @@ export function buildSkiersSimulation(
     if (!isSnowboarder && liftId === 0) {
       const midOpt = finalPool.find((r) => r.to_mid_station);
       if (midOpt && Math.random() < 0.30) return midOpt;
+      const nonMidPool = finalPool.filter((r) => !r.to_mid_station);
+      if (nonMidPool.length > 0) return pickWeightedRoute(nonMidPool);
     }
-    return finalPool[Math.floor(Math.random() * finalPool.length)];
+    return pickWeightedRoute(finalPool);
   };
 
   let stdSlot = 0;
