@@ -360,6 +360,41 @@ function createBadgeIconGroup(type) {
   return g;
 }
 
+export function createWoodBadgeSvg(badgeType, seed = 97, size = 38) {
+  const bSvg = svgEl('svg', { viewBox: '-22 -22 44 44', width: size, height: size });
+  bSvg.appendChild(
+    svgEl('polygon', {
+      points: pointsToSvgString(buildIrregularPolygon(0, 0, 18.5, 7, seed, 0.08, 0.08)),
+      fill: 'url(#info-wood-badge)',
+      stroke: 'none',
+    })
+  );
+  const iconG = createBadgeIconGroup(badgeType);
+  iconG.setAttribute('transform', 'scale(1.12)');
+  bSvg.appendChild(iconG);
+  return bSvg;
+}
+
+export function createWoodCloseSvg(size = 46) {
+  const closeSvg = svgEl('svg', { viewBox: '-24 -24 48 48', width: size, height: size });
+  closeSvg.appendChild(
+    svgEl('polygon', {
+      points: pointsToSvgString(buildIrregularPolygon(0, 0, 20, 7, 777, 0.08, 0.08)),
+      fill: 'url(#info-wood-badge)',
+      stroke: 'none',
+    })
+  );
+  closeSvg.appendChild(
+    svgEl('path', {
+      d: 'M-6.5,-6.5 L6.5,6.5 M6.5,-6.5 L-6.5,6.5',
+      stroke: '#141414',
+      'stroke-width': 3.2,
+      'stroke-linecap': 'round',
+    })
+  );
+  return closeSvg;
+}
+
 function pointToSegmentDist(px, py, ax, ay, bx, by) {
   const dx = bx - ax;
   const dy = by - ay;
@@ -432,6 +467,7 @@ export function createInfoBubbleSystem({
   let currentLocale = locale || defaultLocale || 'uk';
   let fallbackLocale = defaultLocale || 'uk';
   let modalChangeHandler = typeof onModalChange === 'function' ? onModalChange : null;
+  let bubbleContextMenuHandler = null;
   const root = document.createElement('div');
   root.className = 'info-bubbles-layer';
 
@@ -1131,6 +1167,12 @@ export function createInfoBubbleSystem({
         e.stopPropagation();
       });
       mapBadgeEl.addEventListener('click', triggerMore);
+      mapBadgeEl.addEventListener('contextmenu', (e) => {
+        if (!bubbleContextMenuHandler) return;
+        e.preventDefault();
+        e.stopPropagation();
+        bubbleContextMenuHandler(id, e);
+      });
     }
 
     // Click anywhere else on bubble -> dismiss with cartoonish puff
@@ -1140,6 +1182,12 @@ export function createInfoBubbleSystem({
     el.addEventListener('click', (e) => {
       e.stopPropagation();
       dismiss(id, true);
+    });
+    el.addEventListener('contextmenu', (e) => {
+      if (!bubbleContextMenuHandler) return;
+      e.preventDefault();
+      e.stopPropagation();
+      bubbleContextMenuHandler(id, e);
     });
 
     bubbles.set(id, entry);
@@ -1618,8 +1666,30 @@ export function createInfoBubbleSystem({
     return Array.from(bubbles.keys()).map((id) => getBubbleState(id));
   }
 
+  function unregisterBubble(id) {
+    const entry = bubbles.get(id);
+    if (!entry) return false;
+    if (activeModalId === id) closeModal();
+    entry.el.remove();
+    entry.stemGroup.remove();
+    if (entry.mapBadgeEl) entry.mapBadgeEl.remove();
+    bubbles.delete(id);
+    return true;
+  }
+
+  function clearAll() {
+    for (const id of Array.from(bubbles.keys())) {
+      unregisterBubble(id);
+    }
+  }
+
   return {
     registerBubble,
+    unregisterBubble,
+    clearAll,
+    setOnBubbleContextMenu: (fn) => {
+      bubbleContextMenuHandler = typeof fn === 'function' ? fn : null;
+    },
     open,
     dismiss,
     openModal,

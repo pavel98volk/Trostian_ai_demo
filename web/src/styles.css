@@ -169,6 +169,15 @@ body.is-map-mode #dof-toggle-btn,
 body.is-map-mode #speed-toggle-btn {
   display: none;
 }
+body.is-editor-mode.is-map-mode #dof-toggle-btn {
+  display: inline-flex;
+}
+body.is-editor-mode #speed-toggle-btn,
+body.is-editor-mode #mode-slider .mode-btn[data-mode="follow"],
+body.is-editor-mode #menu-dropdown [data-action="follow-dog"],
+body.is-editor-mode #menu-dropdown [data-action="follow-medic"] {
+  display: none !important;
+}
 #speed-toggle-btn {
   font-size: 11px;
   font-weight: 700;

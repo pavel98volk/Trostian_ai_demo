@@ -676,6 +676,9 @@ export function createHud({
 
   window.addEventListener('keydown', (e) => {
     if (uiHidden || isModalOpen()) return;
+    if (document.activeElement?.closest('input, textarea, select, [contenteditable="true"], .ql-editor')) {
+      return;
+    }
     if (e.key === 'Escape' && (menuOpen || locationsMenuOpen)) {
       closeMenus();
       return;
