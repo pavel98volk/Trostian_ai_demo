@@ -200,6 +200,20 @@ function resolveObjectTarget(bubble, landmarksData, sampleTerrainY) {
     };
   }
 
+  if (bubble.objectId === 'arhangelskiy_monument' && landmarksData?.arhangelskiy_monument?.pos) {
+    const mon = landmarksData.arhangelskiy_monument;
+    const p = mon.pos;
+    const py = typeof sampleTerrainY === 'function' ? sampleTerrainY(p[0], p[2]) : p[1];
+    const h = mon.height_u || 0.47;
+    return {
+      anchorPos: applyOffsets([p[0], py + h * 0.92, p[2]], bubble.heightOffset, bubble.anchorOffset),
+      avoidPts: [
+        [p[0], py, p[2]],
+        [p[0], py + h + 0.15, p[2]],
+      ],
+    };
+  }
+
   if (Array.isArray(bubble.pos) && bubble.pos.length >= 2) {
     const x = Number(bubble.pos[0]) || 0;
     const z = Number(bubble.pos[1]) || 0;

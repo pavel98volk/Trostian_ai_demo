@@ -280,6 +280,10 @@ export function buildMountainDog({
     const p = landmarksData.mid_station.board_pos;
     staticObstacles.push({ x: p[0], z: p[2], r: 0.65 });
   }
+  if (landmarksData?.arhangelskiy_monument?.pos) {
+    const p = landmarksData.arhangelskiy_monument.pos;
+    staticObstacles.push({ x: p[0], z: p[2], r: 0.35 });
+  }
   if (liftsData) {
     for (const lf of liftsData) {
       for (const py of lf.pylons || []) {

@@ -29,6 +29,73 @@
         ],
         "flags": 3
       }
+    },
+    "gable_front_hut": {
+      "name": "Gable-Front Kolyba",
+      "geometry": "gable_front_hut",
+      "description": "Carpathian wooden kolyba with entrance door, flanking windows, and covered porch awning on the narrower gable front.",
+      "defaults": {
+        "size": [
+          1.1,
+          0.78,
+          0.46
+        ],
+        "flags": 3
+      }
+    },
+    "annex_hut": {
+      "name": "Kolyba with Porch",
+      "geometry": "annex_hut",
+      "description": "Gable-front kolyba with slate-trimmed roof, front door with two windows, and low lean-to porch annex at the rear.",
+      "defaults": {
+        "size": [
+          1.35,
+          0.8,
+          0.46
+        ],
+        "flags": 3
+      }
+    },
+    "mansard_lodge": {
+      "name": "Carpathian Mansard Lodge",
+      "geometry": "mansard_lodge",
+      "description": "Two-story alpine lodge with steep mansard slate skirt, upper dormer windows, and side entry porch.",
+      "defaults": {
+        "size": [
+          1.95,
+          1.15,
+          0.78
+        ],
+        "flags": 3,
+        "color": "#7a4229"
+      }
+    },
+    "kiosk_cabin": {
+      "name": "Lift Operator Cabin",
+      "geometry": "kiosk_cabin",
+      "description": "Compact dark timber mountain cabin with steep pitched snow roof, gable-end door, and twin side windows.",
+      "defaults": {
+        "size": [
+          0.68,
+          0.5,
+          0.36
+        ],
+        "flags": 3,
+        "color": "#3b2c23"
+      }
+    },
+    "summit_station_house": {
+      "name": "Summit Station House",
+      "geometry": "summit_station",
+      "description": "Wide steep-roofed alpine summit station house with off-white plastered gable walls, weathered slate roof, and burgundy-framed plank veranda.",
+      "defaults": {
+        "size": [
+          1.18,
+          1.08,
+          0.46
+        ],
+        "flags": 3
+      }
     }
   },
   "houses": [
@@ -40,11 +107,14 @@
     {"id":"center_base_hut_6","pos":[26.49,41.15],"rot":-2.13,"size":[1.32,0.7,0.44],"osm_id":194251394},
     {"id":"center_station_house","model":"center_station_house","pos":[30.13,35.52],"rot":-1.35,"osm_id":194251368,"note":"Center station house"},
     {"id":"far_west_hut_1","pos":[-149.48,-47.06],"rot":0.35,"size":[0.78,0.54]},
-    {"id":"high_west_hut_1","pos":[-122.58,-50.45],"rot":-3.05,"size":[1.75,1.08,0.44],"osm_id":193280563},
-    {"id":"high_west_hut_2","pos":[-122.76,-48.11],"rot":0.09,"size":[1.36,1.07,0.44],"osm_id":193280560},
-    {"id":"high_west_hut_3","pos":[-127.71,-47.74],"rot":-2.46,"size":[1.01,0.98,0.44],"osm_id":193280558},
-    {"id":"high_west_hut_4","pos":[-128.79,-48.45],"rot":-2.56,"size":[1.27,0.83,0.44],"osm_id":193280556},
-    {"id":"high_west_hut_5","pos":[-129.83,-48.97],"rot":-2.46,"size":[1.43,0.68,0.44],"osm_id":193280553},
+    {"id":"high_west_hut_1","model":"gable_front_hut","pos":[-122.58,-50.45],"rot":-3.05,"size":[2.35,1.05,0.48],"osm_id":193280563},
+    {"id":"high_west_hut_2","model":"gable_front_hut","pos":[-122.86,-48.61],"rot":0.09,"size":[1.36,1.04,0.44],"osm_id":193280560},
+    {"id":"high_west_hut_3","model":"gable_front_hut","pos":[-127.45,-47.55],"rot":-0.52,"size":[1.2,0.88,0.48],"color":"#7a442b","osm_id":193280558,"note":"High West ridge kolyba (upper)"},
+    {"id":"high_west_hut_4","model":"annex_hut","pos":[-128.88,-48.38],"rot":-0.52,"size":[1.48,0.78,0.46],"color":"#7c4529","osm_id":193280556,"note":"High West ridge kolyba (middle)"},
+    {"id":"high_west_hut_5","model":"annex_hut","pos":[-130.25,-49.05],"rot":-0.58,"size":[1.08,0.82,0.44],"osm_id":193280553,"note":"High West ridge kolyba (lower)"},
+    {"id":"high_west_hut_6","model":"gable_front_hut","pos":[-136.68,-46.26],"rot":1.04,"size":[1.65,0.82,0.38],"osm_id":193280571,"note":"High West treeline long hut"},
+    {"id":"high_west_kiosk","model":"kiosk_cabin","pos":[-133.93,-48.86],"rot":0.52,"size":[0.68,0.5,0.36],"osm_id":193280551,"note":"High West clearing cabin"},
+    {"id":"high_west_lodge","model":"mansard_lodge","pos":[-132.65,-51.45],"rot":0.62,"size":[1.95,1.15,0.78],"color":"#7a4229","osm_id":193280575,"note":"High West mansard lodge"},
     {"id":"low_west_hut_1","pos":[-130.9,-127.77],"rot":-1.55,"size":[0.53,0.35,0.38],"osm_id":1466215052},
     {"id":"low_west_hut_2","pos":[-132.02,-127.52],"rot":-3.08,"size":[0.45,0.35,0.38],"osm_id":1466215053},
     {"id":"low_west_hut_3","pos":[-133.03,-128.57],"rot":-2.66,"size":[0.91,0.65,0.44],"osm_id":1466215051},
@@ -68,6 +138,6 @@
     {"id":"summit_hut_5","pos":[-78.6,60.02],"rot":2.62,"size":[0.82,0.54],"note":"Summit satellite POI hut"},
     {"id":"summit_hut_6","pos":[-81.67,56.93],"rot":2.72,"size":[0.68,0.48,0.38],"note":"Summit ridge kalyba"},
     {"id":"summit_lodge","pos":[-83.21,54.18],"rot":2.7,"size":[1.8,1.58,0.68],"osm_id":190913468,"note":"Summit lodge"},
-    {"id":"summit_station","pos":[-69.79,60.45],"rot":2.91,"size":[1.39,0.86,0.48],"osm_id":564239355,"note":"Summit chairlift station hut"}
+    {"id":"summit_station","model":"summit_station_house","pos":[-69.79,60.45],"rot":1.34,"osm_id":564239355,"note":"Summit chairlift station hut"}
   ]
 }

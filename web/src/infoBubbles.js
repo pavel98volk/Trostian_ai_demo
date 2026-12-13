@@ -271,36 +271,26 @@ function createBadgeIconGroup(type) {
       })
     );
   } else if (type === 'equipment' || type === 'rental') {
-    // Crossed skis + vertical snowboard behind
-    g.appendChild(
-      svgEl('rect', {
-        x: -2.1,
-        y: -7.8,
-        width: 4.2,
-        height: 15.6,
-        rx: 2.1,
+    // Bold 80°-crossed silhouette: snowboard with curled upper nose + two parallel vintage curled-tip skis
+    const boardG = svgEl('g', { transform: 'rotate(-40)' });
+    boardG.appendChild(
+      svgEl('path', {
+        d: 'M-1.9,6.2 L-1.7,-2.8 Q-1.8,-6.0 -3.8,-7.5 Q-1.8,-9.1 0.5,-7.3 Q1.9,-5.6 1.7,-2.8 L1.9,6.2 Q1.9,8.2 0,8.2 Q-1.9,8.2 -1.9,6.2 Z',
         fill: '#141414',
         stroke: 'none',
       })
     );
-    g.appendChild(
-      svgEl('line', {
-        x1: -6.4,
-        y1: 6.8,
-        x2: 6.4,
-        y2: -6.8,
-        'stroke-width': 2.1,
+    g.appendChild(boardG);
+
+    const skisG = svgEl('g', { transform: 'rotate(40)' });
+    skisG.appendChild(
+      svgEl('path', {
+        d: 'M-2.5,8.0 L-2.5,-5.0 Q-2.5,-8.5 0.0,-7.4 M1.7,8.0 L1.7,-5.0 Q1.7,-8.5 4.2,-7.4',
+        fill: 'none',
+        'stroke-width': 1.85,
       })
     );
-    g.appendChild(
-      svgEl('line', {
-        x1: 6.4,
-        y1: 6.8,
-        x2: -6.4,
-        y2: -6.8,
-        'stroke-width': 2.1,
-      })
-    );
+    g.appendChild(skisG);
   } else if (type === 'sleep') {
     // Bed silhouette: headboard, footboard, mattress, pillow
     g.appendChild(

@@ -276,7 +276,7 @@ export function validateConfigs({
 
   const liftIds = new Set(Array.isArray(liftsData) ? liftsData.map((l) => l.id) : []);
   const validObjectIds = new Set(
-    ['radio_tower', 'mid_station', 'bridge'].filter((k) => Boolean(landmarksData?.[k]))
+    ['radio_tower', 'mid_station', 'bridge', 'arhangelskiy_monument'].filter((k) => Boolean(landmarksData?.[k]))
   );
 
   const bubbles = Array.isArray(bubblesConfig?.bubbles) ? bubblesConfig.bubbles : [];

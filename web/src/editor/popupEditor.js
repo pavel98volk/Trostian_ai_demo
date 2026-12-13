@@ -725,6 +725,15 @@ export function initPopupEditor({
         z: (p0[2] + p1[2]) * 0.5,
       });
     }
+    if (landmarksData?.arhangelskiy_monument?.pos) {
+      const p = landmarksData.arhangelskiy_monument.pos;
+      candidates.push({
+        objectId: 'arhangelskiy_monument',
+        label: "Пам'ятник А. Архангельському",
+        x: p[0],
+        z: p[2],
+      });
+    }
 
     let best = null;
     let bestD = 2.4;

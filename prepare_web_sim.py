@@ -1343,6 +1343,12 @@ def main() -> None:
                 "height_u": chgt,
             })
 
+    # Anatoliy Arhangelskiy memorial monument near the summit chairlift station
+    mon_x_m = xc + (-67.35) / UNIT_PER_M
+    mon_y_m = yc - 61.03 / UNIT_PER_M
+    mon_z_m = float(bilinear_sample(dem_3, tf_3, np.array([mon_x_m]), np.array([mon_y_m]))[0])
+    extra_excl_geoms.append(Point(mon_x_m, mon_y_m).buffer(3.5))
+
     landmarks_out = {
         "radio_tower": radio_tower_info,
         "mid_station": {
@@ -1360,6 +1366,14 @@ def main() -> None:
             "name": "вулиця Августина Волошина (до Славського)",
             "length_m": round(float(slavsko_road_line.length), 1) if slavsko_road_line is not None else 0.0,
             "max_dist_m": road_max_dist_m,
+        },
+        "arhangelskiy_monument": {
+            "name": "Пам'ятник Анатолію Архангельському",
+            "pos": [round(v, 3) for v in m_to_three(mon_x_m, mon_y_m, mon_z_m, xc, yc)],
+            "yaw": -1.802,
+            "width_u": 0.21,
+            "height_u": 0.47,
+            "depth_u": 0.31,
         },
     }
     (out_dir / "landmarks.json").write_text(json.dumps(landmarks_out, indent=2, ensure_ascii=False), encoding="utf-8")

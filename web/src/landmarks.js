@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createSnowPlatformMaterial } from './materials.js';
+import { buildArhangelskiyMonument } from './arhangelskiyMonument.js';
 import {
   addBoxTransformed,
   addColoredBoxTransformed,
@@ -350,6 +351,16 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
     }
   }
 
+  let monumentCtrl = null;
+  if (landmarksData.arhangelskiy_monument) {
+    monumentCtrl = buildArhangelskiyMonument(
+      landmarksData.arhangelskiy_monument,
+      sampleTerrainY,
+      snowMixUniform
+    );
+    group.add(monumentCtrl.group);
+  }
+
   // --- 4. Super-Simple Waiting Cars on Slavsko Dirt/Gravel Road near Center Bottom ---
   const winterCarGeos = [];
   const winterCarDarkGeos = [];
@@ -570,6 +581,7 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
 
   function setSnowVisible(visible) {
     if (snowRoofMesh) snowRoofMesh.visible = Boolean(visible);
+    if (monumentCtrl) monumentCtrl.setSnowVisible(visible);
   }
 
   function setSeason(season) {
