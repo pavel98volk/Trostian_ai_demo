@@ -348,7 +348,7 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
   const hutWoodCol = new THREE.Color();
   const hutFasciaCol = new THREE.Color();
 
-  const huts = landmarksData.huts || [];
+  const huts = opts.houses || [];
   const countVerts = (arr) => {
     let s = 0;
     for (let k = 0; k < arr.length; k++) s += arr[k].attributes.position.count;
@@ -362,13 +362,21 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
     try {
     const hut = huts[hutIdx];
     const [hx, , hz] = hut.pos;
-    const hy = sampleTerrainY(hx, hz);
-    const L = hut.length_u;
-    const W = hut.width_u;
-    const H = hut.height_u;
-    const yaw = hut.yaw || 0;
+    const hy = sampleTerrainY(hx, hz) + (hut.groundOffset || 0);
+    const L = hut.length;
+    const W = hut.width;
+    const H = hut.height;
+    const yaw = hut.rotation || 0;
+    const hasFoundation = hut.foundation !== false;
+    const hasLights = hut.lights !== false;
+    const hasSmoke = hut.smoke !== false;
+    const winTarget = hasLights ? windowGeos : darkGeos;
 
-    hutWoodCol.copy(hutWoodPalette[hutIdx % hutWoodPalette.length]);
+    if (hut.wallColor) {
+      hutWoodCol.set(hut.wallColor);
+    } else {
+      hutWoodCol.copy(hutWoodPalette[hutIdx % hutWoodPalette.length]);
+    }
     hutFasciaCol.copy(hutWoodCol).multiplyScalar(0.86);
 
     // Local frame helper anchored on hut base at slope ground height hy
@@ -385,9 +393,11 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
       addBoxTransformed(targetList, bw, bh, bd, mTmp, colorObj);
     };
 
-    if (hut.roof_style === 'inverted') {
+    if (hut.geometry === 'inverted_station') {
       // Super low-poly 2-story Center station house with 4-corner-pulled-up / 4-edge-pulled-down roof & South annex
-      addLocalBox(woodGeos, 0, -0.24, 0, L * 1.02, 0.58, W * 1.02, 0, 0, 0, hutStoneCol);
+      if (hasFoundation) {
+        addLocalBox(woodGeos, 0, -0.24, 0, L * 1.02, 0.58, W * 1.02, 0, 0, 0, hutStoneCol);
+      }
       addLocalBox(woodGeos, 0, H * 0.5 + 0.03, 0, L * 0.96, H, W * 0.96, 0, 0, 0, hutWoodCol);
 
       const wallHL = L * 0.48;
@@ -415,22 +425,24 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
       const annexPitch = 0.26;
       const annexSlopeLen = (annexW + 0.12) / Math.cos(annexPitch);
       const annexRoofY = annexH + 0.05;
-      addLocalBox(woodGeos, ax, -0.22, az, annexW * 1.04, 0.56, annexD * 1.04, 0, 0, 0, hutStoneCol);
+      if (hasFoundation) {
+        addLocalBox(woodGeos, ax, -0.22, az, annexW * 1.04, 0.56, annexD * 1.04, 0, 0, 0, hutStoneCol);
+      }
       addLocalBox(woodGeos, ax, annexH * 0.5 + 0.03, az, annexW, annexH, annexD, 0, 0, 0, hutWoodCol);
       addLocalBox(woodGeos, ax + 0.02, annexRoofY, az, annexSlopeLen, 0.036, annexD * 1.12, 0, 0, -annexPitch, hutFasciaCol);
       addLocalBox(snowRoofGeos, ax + 0.02, annexRoofY + 0.036, az, annexSlopeLen * 1.04, 0.05, annexD * 1.14, 0, 0, -annexPitch);
 
-      // Upper-story amber windows on front (+Z) wall: 2 medium on left, 3 smaller in row on right
+      // Upper-story windows (lit amber -> windowGeos, unlit -> darkGeos) on front (+Z) wall: 2 medium on left, 3 smaller in row on right
       const uWinY = H * 0.68 + 0.03;
       for (const wx of [-L * 0.31, -L * 0.15]) {
-        addLocalBox(windowGeos, wx, uWinY, W * 0.485, 0.17, 0.14, 0.02);
+        addLocalBox(winTarget, wx, uWinY, W * 0.485, 0.17, 0.14, 0.02);
       }
       for (const wx of [L * 0.11, L * 0.24, L * 0.37]) {
-        addLocalBox(windowGeos, wx, uWinY, W * 0.485, 0.11, 0.11, 0.02);
+        addLocalBox(winTarget, wx, uWinY, W * 0.485, 0.11, 0.11, 0.02);
       }
       // Back (-Z) windows
       for (const wx of [-L * 0.28, 0, L * 0.28]) {
-        addLocalBox(windowGeos, wx, uWinY, -W * 0.485, 0.15, 0.13, 0.02);
+        addLocalBox(winTarget, wx, uWinY, -W * 0.485, 0.15, 0.13, 0.02);
       }
       // Dark ground-floor machinery bay behind Blue lift + timber door on annex front wall
       addLocalBox(woodGeos, -L * 0.25, H * 0.26 + 0.03, W * 0.485, 0.38, H * 0.46, 0.03, 0, 0, 0, hutDoorCol);
@@ -444,14 +456,16 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
       const roofSurfY = eaveBaseY + (1.0 - Math.max(au, av)) * hCenter + Math.min(au, av) * hCorner;
       const chY = roofSurfY + 0.16;
       addLocalBox(darkGeos, chX, chY, chZ, 0.065, 0.28, 0.065);
-      if (hut.has_smoke !== false) {
+      if (hasSmoke) {
         chimneyOrigins.push(new THREE.Vector3(chX, chY + 0.16, chZ).applyMatrix4(hutMat));
       }
       continue;
     }
 
     // Weathered Carpathian stone foundation sunk deep into mountain slope so steep terrain never shows a gap
-    addLocalBox(woodGeos, 0, -0.22, 0, L * 1.02, 0.56, W * 1.02, 0, 0, 0, hutStoneCol);
+    if (hasFoundation) {
+      addLocalBox(woodGeos, 0, -0.22, 0, L * 1.02, 0.56, W * 1.02, 0, 0, 0, hutStoneCol);
+    }
 
     // Weathered Carpathian timber walls + solid triangular gable ends
     addLocalBox(woodGeos, 0, H * 0.5 + 0.03, 0, L * 0.96, H, W * 0.96, 0, 0, 0, hutWoodCol);
@@ -473,15 +487,15 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
     addLocalBox(snowRoofGeos, 0, eaveY + 0.038, slopeOffsetZ, L * 1.14, 0.055, slopeRun * 1.04, pitchRad, 0, 0);
     addLocalBox(snowRoofGeos, 0, H + 0.05 + halfRise * 2.0, 0, L * 1.14, 0.055, 0.10);
 
-    // Cozy amber windows on front & back walls + aged timber door
+    // Windows on front & back walls (lit amber -> windowGeos, unlit -> darkGeos) + aged timber door
     const winW = Math.min(0.18, L * 0.22);
     const winH = Math.min(0.16, H * 0.34);
     const winY = H * 0.55 + 0.03;
     const nWin = L > 1.1 ? 2 : 1;
     for (let k = 0; k < nWin; k++) {
       const wx = nWin === 1 ? L * 0.18 : (k === 0 ? -L * 0.24 : L * 0.24);
-      addLocalBox(windowGeos, wx, winY, W * 0.485, winW, winH, 0.02);
-      addLocalBox(windowGeos, wx, winY, -W * 0.485, winW, winH, 0.02);
+      addLocalBox(winTarget, wx, winY, W * 0.485, winW, winH, 0.02);
+      addLocalBox(winTarget, wx, winY, -W * 0.485, winW, winH, 0.02);
     }
     // Darker aged timber door on front wall (centered between windows on 2-window huts)
     const doorX = nWin === 2 ? 0 : -L * 0.18;
@@ -492,7 +506,7 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
     const chY = eaveY + halfRise + 0.10;
     const chZ = -W * 0.14;
     addLocalBox(darkGeos, chX, chY, chZ, 0.065, 0.28, 0.065);
-    if (hut.has_smoke !== false) {
+    if (hasSmoke) {
       chimneyOrigins.push(new THREE.Vector3(chX, chY + 0.16, chZ).applyMatrix4(hutMat));
     }
     } finally {

@@ -4,10 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "validate-configs": "node scripts/validate-configs.mjs",
     "chunk-trees": "node scripts/chunk-trees.mjs",
-    "predev": "npm run chunk-trees",
+    "predev": "npm run validate-configs && npm run chunk-trees",
     "dev": "vite",
-    "prebuild": "npm run chunk-trees",
+    "prebuild": "npm run validate-configs && npm run chunk-trees",
     "build": "vite build",
     "preview": "vite preview",
     "predeploy": "npm run build",

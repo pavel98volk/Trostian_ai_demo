@@ -1,0 +1,73 @@
+{
+  "$schema": "../../schemas/houses.schema.json",
+  "version": 1,
+  "units": "world_units (1 unit = 10m)",
+  "defaultModel": "carpathian_hut",
+  "models": {
+    "carpathian_hut": {
+      "name": "Carpathian Hut",
+      "geometry": "gable_hut",
+      "description": "Traditional pitched-roof wooden Carpathian hut with snow roof and chimney.",
+      "defaults": {
+        "size": [
+          0.9,
+          0.6,
+          0.42
+        ],
+        "flags": 3
+      }
+    },
+    "center_station_house": {
+      "name": "Center Station House",
+      "geometry": "inverted_station",
+      "description": "Two-story station house with 4-corner-pulled-up inverted roof and south lean-to annex.",
+      "defaults": {
+        "size": [
+          1.9,
+          0.96,
+          0.64
+        ],
+        "flags": 3
+      }
+    }
+  },
+  "houses": [
+    {"id":"center_base_hut_1","pos":[29.18,38.91],"rot":-1.47,"size":[0.95,0.64,0.44],"osm_id":1461313572},
+    {"id":"center_base_hut_2","pos":[31.23,32.82],"rot":2.67,"size":[1.12,0.55,0.44],"osm_id":194251406},
+    {"id":"center_base_hut_3","pos":[29.23,31.97],"rot":-0.22,"size":[1.62,0.89,0.44],"osm_id":1461313574},
+    {"id":"center_base_hut_4","pos":[33.17,36],"rot":1.89,"size":[1.39,0.56,0.44],"osm_id":1461313573},
+    {"id":"center_base_hut_5","pos":[33.17,32.96],"rot":-0.49,"size":[1.75,1.25,0.44],"osm_id":194251475},
+    {"id":"center_base_hut_6","pos":[26.49,41.15],"rot":-2.13,"size":[1.32,0.7,0.44],"osm_id":194251394},
+    {"id":"center_station_house","model":"center_station_house","pos":[30.13,35.52],"rot":-1.35,"osm_id":194251368,"note":"Center station house"},
+    {"id":"far_west_hut_1","pos":[-149.48,-47.06],"rot":0.35,"size":[0.78,0.54]},
+    {"id":"high_west_hut_1","pos":[-122.58,-50.45],"rot":-3.05,"size":[1.75,1.08,0.44],"osm_id":193280563},
+    {"id":"high_west_hut_2","pos":[-122.76,-48.11],"rot":0.09,"size":[1.36,1.07,0.44],"osm_id":193280560},
+    {"id":"high_west_hut_3","pos":[-127.71,-47.74],"rot":-2.46,"size":[1.01,0.98,0.44],"osm_id":193280558},
+    {"id":"high_west_hut_4","pos":[-128.79,-48.45],"rot":-2.56,"size":[1.27,0.83,0.44],"osm_id":193280556},
+    {"id":"high_west_hut_5","pos":[-129.83,-48.97],"rot":-2.46,"size":[1.43,0.68,0.44],"osm_id":193280553},
+    {"id":"low_west_hut_1","pos":[-130.9,-127.77],"rot":-1.55,"size":[0.53,0.35,0.38],"osm_id":1466215052},
+    {"id":"low_west_hut_2","pos":[-132.02,-127.52],"rot":-3.08,"size":[0.45,0.35,0.38],"osm_id":1466215053},
+    {"id":"low_west_hut_3","pos":[-133.03,-128.57],"rot":-2.66,"size":[0.91,0.65,0.44],"osm_id":1466215051},
+    {"id":"low_west_hut_4","pos":[-130.54,-129.4],"rot":-3.11,"size":[1.18,0.48,0.44],"osm_id":1466215050},
+    {"id":"low_west_hut_5","pos":[-133.51,-126.7],"rot":2.24,"size":[0.87,0.8,0.38],"osm_id":1466215056},
+    {"id":"low_west_hut_6","pos":[-127.92,-127.25],"rot":0.11,"size":[0.45,0.43,0.38],"osm_id":1466215040},
+    {"id":"low_west_hut_7","pos":[-134.63,-125.78],"rot":-2.42,"size":[0.87,0.64,0.38],"osm_id":1466215057},
+    {"id":"low_west_hut_8","pos":[-135.51,-127.18],"size":[0.85,0.44,0.38],"osm_id":1466215055},
+    {"id":"low_west_hut_9","pos":[-134,-124.18],"rot":0.5,"size":[1.09,0.57,0.44],"osm_id":1466215058},
+    {"id":"mid_station_cabin","pos":[54.91,98.48],"rot":1.31,"size":[0.44,0.34],"osm_id":564239353,"note":"12-та станція"},
+    {"id":"mid_west_hut_1","pos":[-148,-81.38],"rot":-0.45,"size":[0.78,0.54]},
+    {"id":"north_hut_1","pos":[-24.44,-46.67],"rot":2.65,"size":[0.92,0.64]},
+    {"id":"north_hut_2","pos":[-24.81,-45.95],"rot":2.69,"size":[0.92,0.64]},
+    {"id":"north_hut_3","pos":[-25.17,-45.24],"rot":2.66,"size":[0.92,0.64]},
+    {"id":"north_hut_4","pos":[-23.49,-48.54],"rot":2.7,"size":[0.92,0.64]},
+    {"id":"north_hut_5","pos":[-22.07,-47.03],"rot":2.64,"size":[0.92,0.64]},
+    {"id":"summit_hut_1","pos":[-78.61,55.49],"rot":2.58,"size":[1.19,0.65,0.44],"osm_id":190913376,"note":"Summit hut"},
+    {"id":"summit_hut_2","pos":[-75.79,56.83],"rot":-2.03,"size":[1.21,0.49],"osm_id":190913691,"note":"Summit hut"},
+    {"id":"summit_hut_3","pos":[-74.48,57.27],"rot":2.71,"size":[0.66,0.48,0.38],"osm_id":190913722,"note":"Summit hut"},
+    {"id":"summit_hut_4","pos":[-79.67,58.03],"rot":2.65,"size":[0.76,0.52,0.4],"note":"Summit satellite POI hut"},
+    {"id":"summit_hut_5","pos":[-78.6,60.02],"rot":2.62,"size":[0.82,0.54],"note":"Summit satellite POI hut"},
+    {"id":"summit_hut_6","pos":[-81.67,56.93],"rot":2.72,"size":[0.68,0.48,0.38],"note":"Summit ridge kalyba"},
+    {"id":"summit_lodge","pos":[-83.21,54.18],"rot":2.7,"size":[1.8,1.58,0.68],"osm_id":190913468,"note":"Summit lodge"},
+    {"id":"summit_station","pos":[-69.79,60.45],"rot":2.91,"size":[1.39,0.86,0.48],"osm_id":564239355,"note":"Summit chairlift station hut"}
+  ]
+}

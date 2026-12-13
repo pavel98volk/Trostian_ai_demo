@@ -5,6 +5,7 @@ import { gzipSync } from 'node:zlib';
 const MAGIC_TRH1 = 0x31485254; // 'TRH1' little-endian
 const MAGIC_TRZ1 = 0x315a5254; // 'TRZ1' little-endian
 const MAGIC_TRT1 = 0x31545254; // 'TRT1' little-endian
+const MAGIC_TRC1 = 0x31435254; // 'TRC1' little-endian
 
 function readLeUint16Array(filePath) {
   const buf = fs.readFileSync(filePath);
@@ -215,6 +216,100 @@ function encodeTreesCompact(publicAssetsDir) {
   };
 }
 
+function loadConfigManifest(publicAssetsDir) {
+  const manifestPath = path.resolve(publicAssetsDir, '..', '..', 'schemas', 'configs.manifest.json');
+  return JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+}
+
+function stripDevOnly(data, devOnly) {
+  if (!data || typeof data !== 'object' || !devOnly) return data;
+  const out = { ...data };
+
+  for (const field of devOnly.rootFields || []) {
+    delete out[field];
+  }
+
+  for (const [mapKey, fields] of Object.entries(devOnly.mapItemFields || {})) {
+    const mapObj = out[mapKey];
+    if (!mapObj || typeof mapObj !== 'object' || Array.isArray(mapObj)) continue;
+    const nextMap = {};
+    for (const [itemKey, itemVal] of Object.entries(mapObj)) {
+      if (itemVal && typeof itemVal === 'object') {
+        const cloned = { ...itemVal };
+        for (const f of fields) delete cloned[f];
+        nextMap[itemKey] = cloned;
+      } else {
+        nextMap[itemKey] = itemVal;
+      }
+    }
+    out[mapKey] = nextMap;
+  }
+
+  for (const arrKey of devOnly.dropDisabledIn || []) {
+    if (Array.isArray(out[arrKey])) {
+      out[arrKey] = out[arrKey].filter((item) => !item?.disabled);
+    }
+  }
+
+  for (const [arrKey, fields] of Object.entries(devOnly.arrayItemFields || {})) {
+    if (!Array.isArray(out[arrKey])) continue;
+    out[arrKey] = out[arrKey].map((item) => {
+      if (!item || typeof item !== 'object') return item;
+      const cloned = { ...item };
+      for (const f of fields) delete cloned[f];
+      return cloned;
+    });
+  }
+
+  return out;
+}
+
+function encodeConfigsBundle(publicAssetsDir, manifest) {
+  let origBytes = 0;
+  const deps = [];
+  const payload = { v: manifest.version || 1 };
+
+  for (const src of manifest.sources || []) {
+    const srcPath = path.join(publicAssetsDir, src.path);
+    if (!fs.existsSync(srcPath)) {
+      if (src.required) throw new Error(`Missing required config source: ${srcPath}`);
+      payload[src.key] = null;
+      continue;
+    }
+    const rawText = fs.readFileSync(srcPath, 'utf8');
+    origBytes += Buffer.byteLength(rawText, 'utf8');
+    deps.push(srcPath);
+    payload[src.key] = stripDevOnly(JSON.parse(rawText), src.devOnly);
+  }
+
+  for (const dirSpec of manifest.directories || []) {
+    const dirMap = {};
+    const dirPath = path.join(publicAssetsDir, dirSpec.dir);
+    if (fs.existsSync(dirPath)) {
+      for (const entry of fs.readdirSync(dirPath).sort()) {
+        if (!entry.endsWith('.json')) continue;
+        const fp = path.join(dirPath, entry);
+        const rawText = fs.readFileSync(fp, 'utf8');
+        origBytes += Buffer.byteLength(rawText, 'utf8');
+        deps.push(fp);
+        dirMap[entry.slice(0, -5)] = stripDevOnly(JSON.parse(rawText), dirSpec.devOnly);
+      }
+    }
+    payload[dirSpec.key] = dirMap;
+  }
+
+  const jsonBuf = Buffer.from(JSON.stringify(payload), 'utf8');
+  const raw = Buffer.allocUnsafe(4 + jsonBuf.length);
+  raw.writeUInt32LE(MAGIC_TRC1, 0);
+  jsonBuf.copy(raw, 4);
+
+  return {
+    gz: gzipSync(raw, { level: 9 }),
+    origBytes,
+    deps,
+  };
+}
+
 const PACKED_SPECS = {
   'terrain_hi.trb': encodeTerrainHi,
   'horizon_lo.trb': encodeHorizonLo,
@@ -272,13 +367,20 @@ export function binaryAssetsPlugin() {
           return;
         }
         const reqName = urlPath.slice(markerIdx + marker.length);
+        const publicAssetsDir = path.join(server.config.publicDir, 'assets');
+        const manifest = loadConfigManifest(publicAssetsDir);
+        // In dev mode, force config_uploader.js to fall back to individual .json files for rapid iteration
+        if (reqName === (manifest.bundleFile || 'configs.trb')) {
+          res.statusCode = 404;
+          res.end();
+          return;
+        }
         const encoder = PACKED_SPECS[reqName];
         if (!encoder) {
           next();
           return;
         }
 
-        const publicAssetsDir = path.join(server.config.publicDir, 'assets');
         try {
           let cached = devCache.get(reqName);
           if (cached && getDepStamp(cached.deps) === cached.stamp) {
@@ -317,25 +419,43 @@ export function binaryAssetsPlugin() {
       const outAssetsDir = path.join(outDir, 'assets');
       fs.mkdirSync(outAssetsDir, { recursive: true });
 
+      const manifest = loadConfigManifest(publicAssetsDir);
+      const bundleFile = manifest.bundleFile || 'configs.trb';
+
       let totalOrigBytes = 0;
       let totalOutBytes = 0;
 
-      for (const [outName, encoder] of Object.entries(PACKED_SPECS)) {
-        const { gz, origBytes } = encoder(publicAssetsDir);
+      const writePacked = (outName, { gz, origBytes }) => {
         fs.writeFileSync(path.join(outAssetsDir, outName), gz);
-
         totalOrigBytes += origBytes;
         totalOutBytes += gz.length;
         const pct = origBytes > 0 ? (((gz.length - origBytes) / origBytes) * 100).toFixed(1) : '0.0';
         console.log(
           `[BINARY-PACK] ${outName} (${formatKb(origBytes)} -> ${formatKb(gz.length)}, ${pct}%)`
         );
+      };
+
+      for (const [outName, encoder] of Object.entries(PACKED_SPECS)) {
+        writePacked(outName, encoder(publicAssetsDir));
       }
+      writePacked(bundleFile, encodeConfigsBundle(publicAssetsDir, manifest));
 
       for (const oldName of SUPERSEDED_DIST_FILES) {
         const oldPath = path.join(outAssetsDir, oldName);
         if (fs.existsSync(oldPath)) {
           fs.unlinkSync(oldPath);
+        }
+      }
+      for (const src of manifest.sources || []) {
+        const oldPath = path.join(outAssetsDir, src.path);
+        if (fs.existsSync(oldPath)) {
+          fs.unlinkSync(oldPath);
+        }
+      }
+      for (const dirSpec of manifest.directories || []) {
+        const oldDir = path.join(outAssetsDir, dirSpec.dir);
+        if (fs.existsSync(oldDir)) {
+          fs.rmSync(oldDir, { recursive: true, force: true });
         }
       }
 

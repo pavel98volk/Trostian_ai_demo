@@ -1,0 +1,188 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trostian.local/schemas/info_bubbles.schema.json",
+  "title": "Trostian Info Bubbles Config",
+  "description": "Localized info bubbles for houses, lifts, and terrain objects.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "defaultLocale", "bubbles"],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "version": {
+      "const": 1
+    },
+    "defaultLocale": {
+      "type": "string",
+      "pattern": "^[a-z]{2}(-[A-Z]{2})?$"
+    },
+    "bubbles": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/infoBubble"
+      }
+    }
+  },
+  "$defs": {
+    "localizedString": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z]{2}(-[A-Z]{2})?$": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "localizedHtml": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z]{2}(-[A-Z]{2})?$": {
+          "type": "string"
+        }
+      }
+    },
+    "infoBubble": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "name", "description"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]*$"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["house", "object", "lift"]
+        },
+        "houseId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]*$"
+        },
+        "liftId": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "objectId": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]*$"
+        },
+        "pos": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "heightOffset": {
+          "type": "number"
+        },
+        "anchorOffset": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "name": {
+          "$ref": "#/$defs/localizedString"
+        },
+        "description": {
+          "$ref": "#/$defs/localizedHtml"
+        },
+        "badges": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": ["sleep", "food", "pass", "equipment", "snowmobile"]
+          }
+        },
+        "maxDistance": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "initiallyOpen": {
+          "type": "boolean"
+        },
+        "showInMapMode": {
+          "type": "boolean"
+        },
+        "avoidLiftIds": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "seed": {
+          "type": "integer"
+        },
+        "disabled": {
+          "type": "boolean"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "type": { "const": "house" } },
+            "required": ["type"]
+          },
+          "then": {
+            "required": ["houseId"],
+            "not": {
+              "anyOf": [
+                { "required": ["liftId"] },
+                { "required": ["objectId"] },
+                { "required": ["pos"] }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "type": { "const": "lift" } },
+            "required": ["type"]
+          },
+          "then": {
+            "required": ["liftId"],
+            "not": {
+              "anyOf": [
+                { "required": ["houseId"] },
+                { "required": ["objectId"] },
+                { "required": ["pos"] },
+                { "required": ["badges"] }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "type": { "const": "object" } },
+            "required": ["type"]
+          },
+          "then": {
+            "anyOf": [
+              { "required": ["objectId"] },
+              { "required": ["pos"] }
+            ],
+            "not": {
+              "anyOf": [
+                { "required": ["houseId"] },
+                { "required": ["liftId"] },
+                { "required": ["badges"] }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

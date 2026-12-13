@@ -128,7 +128,7 @@ export function buildBilberryShrubs({
   summerImg,
   surfaceImg,
   roadImg,
-  landmarksData,
+  houses = [],
   streamField = null,
   widthU,
   heightU,
@@ -143,10 +143,10 @@ export function buildBilberryShrubs({
   const surfacePx = readImagePixels(surfaceImg, w, h);
   const roadPx = readImagePixels(roadImg, w, h);
 
-  const hutExclusions = (landmarksData?.huts || []).map((hut) => ({
+  const hutExclusions = (houses || []).map((hut) => ({
     x: hut.pos[0],
     z: hut.pos[2],
-    r2: Math.pow(Math.hypot(hut.length_u || 1.0, hut.width_u || 0.7) * 0.56 + 0.18, 2),
+    r2: Math.pow(Math.hypot(hut.length || 1.0, hut.width || 0.7) * 0.56 + 0.18, 2),
   }));
 
   const isExcluded = (x, z) => {

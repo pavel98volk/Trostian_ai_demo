@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { resolveLocalizedText, sanitizeBubbleHtml } from './infoBubblesConfig.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -214,7 +215,7 @@ function createBadgeIconGroup(type) {
     'stroke-linecap': 'round',
   });
 
-  if (type === 'skipass') {
+  if (type === 'pass' || type === 'skipass') {
     // Tilted ski-pass card with top lanyard slot, diagonal stripe, and mountain emblem
     const inner = svgEl('g', { transform: 'rotate(-14)' });
     inner.appendChild(
@@ -269,7 +270,7 @@ function createBadgeIconGroup(type) {
         'stroke-width': 1.3,
       })
     );
-  } else if (type === 'rental') {
+  } else if (type === 'equipment' || type === 'rental') {
     // Crossed skis + vertical snowboard behind
     g.appendChild(
       svgEl('rect', {
@@ -300,40 +301,58 @@ function createBadgeIconGroup(type) {
         'stroke-width': 2.1,
       })
     );
-  } else if (type === 'tbar') {
-    // T-bar lift hanger: overhead grip stem + inverted T bar with ski tips
+  } else if (type === 'sleep') {
+    // Bed silhouette: headboard, footboard, mattress, pillow
     g.appendChild(
       svgEl('path', {
-        d: 'M0,-8.0 L0,4.8 M-5.8,4.8 L5.8,4.8 M-5.8,4.8 L-5.8,6.7 M5.8,4.8 L5.8,6.7',
+        d: 'M-7.4,-5.0 L-7.4,5.4 M7.4,-1.2 L7.4,5.4 M-7.4,2.8 L7.4,2.8',
         fill: 'none',
-        'stroke-width': 2.0,
+        'stroke-width': 1.85,
       })
     );
     g.appendChild(
-      svgEl('circle', {
-        cx: 0,
-        cy: -6.8,
-        r: 1.5,
+      svgEl('rect', {
+        x: -6.2,
+        y: -0.6,
+        width: 12.6,
+        height: 3.1,
+        rx: 1.0,
         fill: '#141414',
         stroke: 'none',
       })
     );
-  } else if (type === 'chairlift') {
-    // Single-chair lift carrier silhouette
+    g.appendChild(
+      svgEl('rect', {
+        x: -5.8,
+        y: -3.2,
+        width: 4.1,
+        height: 2.2,
+        rx: 1.0,
+        fill: '#141414',
+        stroke: 'none',
+      })
+    );
+  } else if (type === 'snowmobile') {
+    // Snowmobile silhouette: track, front ski, sloped hood + windshield, handlebar, seat
     g.appendChild(
       svgEl('path', {
-        d: 'M-5.2,-7.6 L5.2,-7.6 M0,-7.6 L0,-2.6 L-3.6,-1.6 L-3.6,3.8 L4.4,3.8 L4.4,6.4 L1.8,6.4',
+        d: 'M-7.2,4.8 L0.2,4.8 M2.4,4.8 L6.6,4.8 Q7.8,4.7 8.1,3.5',
         fill: 'none',
         'stroke-width': 2.0,
       })
     );
     g.appendChild(
-      svgEl('line', {
-        x1: -3.6,
-        y1: 3.8,
-        x2: 4.4,
-        y2: 3.8,
-        'stroke-width': 2.4,
+      svgEl('path', {
+        d: 'M-6.8,3.6 L-5.8,0.8 L-1.6,0.8 L0.4,-2.4 L3.8,-2.0 L6.8,1.8 L2.6,2.8 L-0.4,3.6 Z',
+        fill: '#141414',
+        'stroke-width': 1.0,
+      })
+    );
+    g.appendChild(
+      svgEl('path', {
+        d: 'M0.6,-2.4 L1.9,-5.2 L0.5,-5.8 M2.1,-2.3 L3.6,-4.8',
+        fill: 'none',
+        'stroke-width': 1.6,
       })
     );
   }
@@ -403,7 +422,16 @@ function scoreCandidate(
 /**
  * Creates the screen-space 2D Info Bubble framework for buildings and POIs.
  */
-export function createInfoBubbleSystem({ container = document.body, isMobile = false } = {}) {
+export function createInfoBubbleSystem({
+  container = document.body,
+  isMobile = false,
+  locale = 'uk',
+  defaultLocale = 'uk',
+  onModalChange = null,
+} = {}) {
+  let currentLocale = locale || defaultLocale || 'uk';
+  let fallbackLocale = defaultLocale || 'uk';
+  let modalChangeHandler = typeof onModalChange === 'function' ? onModalChange : null;
   const root = document.createElement('div');
   root.className = 'info-bubbles-layer';
 
@@ -589,6 +617,7 @@ export function createInfoBubbleSystem({ container = document.body, isMobile = f
   modalCard.className = 'info-modal';
   modalCard.setAttribute('role', 'dialog');
   modalCard.setAttribute('aria-modal', 'true');
+  modalCard.tabIndex = -1;
 
   const modalCloseBtn = document.createElement('button');
   modalCloseBtn.type = 'button';
@@ -623,15 +652,9 @@ export function createInfoBubbleSystem({ container = document.body, isMobile = f
 
   const modalBody = document.createElement('div');
   modalBody.className = 'info-modal-body';
-  const modalText = document.createElement('p');
-  modalText.className = 'info-modal-text';
-  const modalPhotos = document.createElement('div');
-  modalPhotos.className = 'info-modal-photos';
-  const modalLinks = document.createElement('div');
-  modalLinks.className = 'info-modal-links';
-  modalBody.appendChild(modalText);
-  modalBody.appendChild(modalPhotos);
-  modalBody.appendChild(modalLinks);
+  const modalContent = document.createElement('div');
+  modalContent.className = 'info-modal-content';
+  modalBody.appendChild(modalContent);
 
   modalCard.appendChild(modalCloseBtn);
   modalCard.appendChild(modalHeader);
@@ -644,14 +667,20 @@ export function createInfoBubbleSystem({ container = document.body, isMobile = f
     activeModalId = null;
     modalBackdrop.classList.remove('is-open');
     modalBackdrop.style.display = 'none';
+    document.body.classList.remove('is-info-modal-open');
+    if ('inert' in root) root.inert = false;
+    modalChangeHandler?.(false);
     return true;
   }
 
   function openModal(id) {
     const entry = bubbles.get(id);
     if (!entry) return false;
+    const wasOpen = activeModalId !== null;
     activeModalId = id;
-    modalTitle.textContent = entry.name;
+    const title = resolveLocalizedText(entry.nameMap, currentLocale, fallbackLocale);
+    const descHtml = resolveLocalizedText(entry.descriptionMap, currentLocale, fallbackLocale);
+    modalTitle.textContent = title;
 
     modalBadgesWrap.innerHTML = '';
     for (let i = 0; i < entry.badges.length; i++) {
@@ -671,64 +700,113 @@ export function createInfoBubbleSystem({ container = document.body, isMobile = f
       modalBadgesWrap.appendChild(bSvg);
     }
 
-    const details = entry.details || {};
-    modalText.textContent = details.text || '';
-    modalText.style.display = details.text ? '' : 'none';
-
-    modalPhotos.innerHTML = '';
-    const photos = Array.isArray(details.photos) ? details.photos : [];
-    modalPhotos.style.display = photos.length ? '' : 'none';
-    for (const ph of photos) {
-      const img = document.createElement('img');
-      img.src = typeof ph === 'string' ? ph : ph.src;
-      img.alt = typeof ph === 'string' ? entry.name : ph.alt || entry.name;
-      img.loading = 'lazy';
-      modalPhotos.appendChild(img);
+    modalContent.innerHTML = '';
+    if (descHtml) {
+      modalContent.appendChild(sanitizeBubbleHtml(descHtml));
     }
-
-    modalLinks.innerHTML = '';
-    const links = Array.isArray(details.links) ? details.links : [];
-    modalLinks.style.display = links.length ? '' : 'none';
-    for (const ln of links) {
-      const a = document.createElement('a');
-      a.className = 'info-modal-link';
-      a.href = ln.url || ln.href || '#';
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-      a.textContent = ln.label || ln.url;
-      modalLinks.appendChild(a);
-    }
+    modalContent.style.display = modalContent.childNodes.length ? '' : 'none';
+    modalBody.scrollTop = 0;
 
     modalBackdrop.style.display = 'flex';
     modalBackdrop.classList.remove('is-open');
     void modalCard.offsetWidth;
     modalBackdrop.classList.add('is-open');
+    document.body.classList.add('is-info-modal-open');
+    if ('inert' in root) root.inert = true;
+    if (
+      document.activeElement &&
+      !modalBackdrop.contains(document.activeElement) &&
+      typeof document.activeElement.blur === 'function'
+    ) {
+      document.activeElement.blur();
+    }
+    modalCard.focus({ preventScroll: true });
+    if (!wasOpen) {
+      modalChangeHandler?.(true);
+    }
     return true;
   }
 
+  let pointerDownOnBackdrop = false;
+  modalCloseBtn.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+  });
   modalCloseBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     closeModal();
   });
   modalBackdrop.addEventListener('pointerdown', (e) => {
     e.stopPropagation();
+    pointerDownOnBackdrop = e.target === modalBackdrop;
+  });
+  modalBackdrop.addEventListener('pointerup', (e) => {
+    e.stopPropagation();
   });
   modalBackdrop.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (e.target === modalBackdrop) closeModal();
+    if (e.target === modalBackdrop && pointerDownOnBackdrop) {
+      closeModal();
+    }
+    pointerDownOnBackdrop = false;
+  });
+  modalBackdrop.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  modalCard.addEventListener('pointerdown', (e) => {
+    e.stopPropagation();
+    pointerDownOnBackdrop = false;
   });
   modalCard.addEventListener('click', (e) => {
     e.stopPropagation();
   });
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && activeModalId !== null) {
-      closeModal();
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key === 'Escape' && activeModalId !== null) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        closeModal();
+      }
+    },
+    true
+  );
+
+  function updateBubbleTitleSvg(titleText, text, isLift, bCenter, bRadius) {
+    const lines = wrapTitleLines(text, isLift ? (isMobile ? 7 : 8) : isMobile ? 8 : 10);
+    const maxLineLen = lines.reduce((m, l) => Math.max(m, l.length), 0);
+    const baseSize = isLift ? (isMobile ? 9.8 : 11) : isMobile ? 14.5 : 17;
+    let fontSize = baseSize;
+    if (isLift) {
+      if (maxLineLen >= 10) fontSize = baseSize * 0.78;
+      else if (maxLineLen >= 8 || lines.length >= 3) fontSize = baseSize * 0.86;
+    } else {
+      if (maxLineLen >= 12) fontSize = baseSize * 0.76;
+      else if (maxLineLen >= 9 || lines.length >= 3) fontSize = baseSize * 0.86;
     }
-  });
+    const lineHeight = fontSize * 1.12;
+    const textCenterY = bCenter - bRadius * 0.21;
+    const firstLineY = textCenterY - ((lines.length - 1) * lineHeight) * 0.5;
+
+    titleText.setAttribute('x', String(bCenter));
+    titleText.setAttribute('y', String(firstLineY));
+    titleText.setAttribute('font-size', String(fontSize));
+    titleText.innerHTML = '';
+    for (let i = 0; i < lines.length; i++) {
+      const tspan = svgEl('tspan', {
+        x: bCenter,
+        dy: i === 0 ? 0 : lineHeight,
+      });
+      tspan.textContent = lines[i];
+      titleText.appendChild(tspan);
+    }
+  }
 
   function registerBubble({
     id,
+    type = null,
     name,
+    description = null,
     anchorPos = null,
     anchorPts = null,
     poleData = null,
@@ -744,7 +822,16 @@ export function createInfoBubbleSystem({ container = document.body, isMobile = f
   }) {
     if (!id || bubbles.has(id)) return bubbles.get(id);
 
-    const isLift = variant === 'lift';
+    const resolvedType = type || (variant === 'lift' ? 'lift' : 'house');
+    const resolvedVariant = resolvedType === 'lift' ? 'lift' : 'building';
+    const isLift = resolvedVariant === 'lift';
+    const nameMap = typeof name === 'string' ? { [fallbackLocale]: name } : name || { [fallbackLocale]: id };
+    const descriptionMap =
+      typeof description === 'string'
+        ? { [fallbackLocale]: description }
+        : description || (details?.text ? { [fallbackLocale]: details.text } : {});
+    const resolvedName = resolveLocalizedText(nameMap, currentLocale, fallbackLocale);
+
     const bRadius = isLift ? (isMobile ? 30 : 34) : radius;
     const bPad = isLift ? 14 : pad;
     const bCenter = bRadius + bPad;
@@ -753,6 +840,7 @@ export function createInfoBubbleSystem({ container = document.body, isMobile = f
     const el = document.createElement('div');
     el.className = isLift ? 'info-bubble info-bubble-lift' : 'info-bubble';
     el.dataset.bubbleId = id;
+    el.dataset.bubbleType = resolvedType;
     el.style.display = 'none';
     el.style.width = `${bSvgSize}px`;
     el.style.height = `${bSvgSize}px`;
@@ -804,37 +892,12 @@ export function createInfoBubbleSystem({ container = document.body, isMobile = f
     }
 
     // Name centered inside upper two-thirds, shrinking cleanly for multi-word titles
-    const lines = wrapTitleLines(name, isLift ? (isMobile ? 7 : 8) : isMobile ? 8 : 10);
-    const maxLineLen = lines.reduce((m, l) => Math.max(m, l.length), 0);
-    const baseSize = isLift ? (isMobile ? 9.8 : 11) : isMobile ? 14.5 : 17;
-    let fontSize = baseSize;
-    if (isLift) {
-      if (maxLineLen >= 10) fontSize = baseSize * 0.78;
-      else if (maxLineLen >= 8 || lines.length >= 3) fontSize = baseSize * 0.86;
-    } else {
-      if (maxLineLen >= 12) fontSize = baseSize * 0.76;
-      else if (maxLineLen >= 9 || lines.length >= 3) fontSize = baseSize * 0.86;
-    }
-    const lineHeight = fontSize * 1.12;
-    const textCenterY = bCenter - bRadius * 0.21;
-    const firstLineY = textCenterY - ((lines.length - 1) * lineHeight) * 0.5;
-
     const titleText = svgEl('text', {
       class: 'info-bubble-title',
-      x: bCenter,
-      y: firstLineY,
       'text-anchor': 'middle',
       'dominant-baseline': 'central',
-      'font-size': fontSize,
     });
-    for (let i = 0; i < lines.length; i++) {
-      const tspan = svgEl('tspan', {
-        x: bCenter,
-        dy: i === 0 ? 0 : lineHeight,
-      });
-      tspan.textContent = lines[i];
-      titleText.appendChild(tspan);
-    }
+    updateBubbleTitleSvg(titleText, resolvedName, isLift, bCenter, bRadius);
     bodyGroup.appendChild(titleText);
     svg.appendChild(bodyGroup);
 
@@ -843,7 +906,7 @@ export function createInfoBubbleSystem({ container = document.body, isMobile = f
       class: 'info-bubble-more',
       role: 'button',
       tabindex: '0',
-      'aria-label': `${name}: More`,
+      'aria-label': `${resolvedName}: More`,
     });
     moreGroup.appendChild(
       svgEl('polygon', {
@@ -947,7 +1010,7 @@ export function createInfoBubbleSystem({ container = document.body, isMobile = f
       mapBadgeEl.type = 'button';
       mapBadgeEl.className = 'info-map-badge';
       mapBadgeEl.dataset.bubbleId = id;
-      mapBadgeEl.setAttribute('aria-label', name);
+      mapBadgeEl.setAttribute('aria-label', resolvedName);
       mapBadgeEl.style.display = 'none';
       mapBadgeEl.style.width = `${w}px`;
       mapBadgeEl.style.height = `${h}px`;
@@ -1006,8 +1069,16 @@ export function createInfoBubbleSystem({ container = document.body, isMobile = f
 
     const entry = {
       id,
-      name,
-      variant,
+      type: resolvedType,
+      name: resolvedName,
+      nameMap,
+      descriptionMap,
+      variant: resolvedVariant,
+      isLift,
+      bCenter,
+      bRadius,
+      titleText,
+      moreGroup,
       radius: bRadius,
       badges: [...badges],
       details,
@@ -1496,11 +1567,39 @@ export function createInfoBubbleSystem({ container = document.body, isMobile = f
     return bestScreenId;
   }
 
+  function refreshLocalizedLabels() {
+    for (const entry of bubbles.values()) {
+      const nextName = resolveLocalizedText(entry.nameMap, currentLocale, fallbackLocale);
+      entry.name = nextName;
+      updateBubbleTitleSvg(entry.titleText, nextName, entry.isLift, entry.bCenter, entry.bRadius);
+      entry.moreGroup.setAttribute('aria-label', `${nextName}: More`);
+      if (entry.mapBadgeEl) {
+        entry.mapBadgeEl.setAttribute('aria-label', nextName);
+      }
+    }
+    if (activeModalId !== null) {
+      openModal(activeModalId);
+    }
+  }
+
+  function setLocale(nextLocale) {
+    if (!nextLocale || typeof nextLocale !== 'string' || nextLocale === currentLocale) return;
+    currentLocale = nextLocale;
+    refreshLocalizedLabels();
+  }
+
+  function setDefaultLocale(nextDefaultLocale) {
+    if (!nextDefaultLocale || typeof nextDefaultLocale !== 'string') return;
+    fallbackLocale = nextDefaultLocale;
+    refreshLocalizedLabels();
+  }
+
   function getBubbleState(id) {
     const entry = bubbles.get(id);
     if (!entry) return null;
     return {
       id: entry.id,
+      type: entry.type,
       name: entry.name,
       variant: entry.variant,
       badges: [...entry.badges],
@@ -1526,6 +1625,12 @@ export function createInfoBubbleSystem({ container = document.body, isMobile = f
     openModal,
     closeModal,
     isModalOpen: () => activeModalId !== null,
+    setOnModalChange: (fn) => {
+      modalChangeHandler = typeof fn === 'function' ? fn : null;
+    },
+    setLocale,
+    getLocale: () => currentLocale,
+    setDefaultLocale,
     update,
     pickBuildingAtClientXY,
     getBubbleState,

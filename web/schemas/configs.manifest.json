@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "bundleFile": "configs.trb",
+  "sources": [
+    {
+      "key": "houses",
+      "path": "houses.json",
+      "schema": "houses.schema.json",
+      "required": true,
+      "devOnly": {
+        "rootFields": ["$schema", "units"],
+        "mapItemFields": {
+          "models": ["description"]
+        },
+        "arrayItemFields": {
+          "houses": ["note", "osm_id", "disabled"]
+        },
+        "dropDisabledIn": ["houses"]
+      }
+    },
+    {
+      "key": "infoBubbles",
+      "path": "info_bubbles.json",
+      "schema": "info_bubbles.schema.json",
+      "required": true,
+      "devOnly": {
+        "rootFields": ["$schema"],
+        "arrayItemFields": {
+          "bubbles": ["disabled"]
+        },
+        "dropDisabledIn": ["bubbles"]
+      }
+    }
+  ],
+  "directories": [
+    {
+      "key": "i18n",
+      "dir": "i18n",
+      "locales": [],
+      "devOnly": {
+        "rootFields": ["$schema"]
+      }
+    }
+  ]
+}

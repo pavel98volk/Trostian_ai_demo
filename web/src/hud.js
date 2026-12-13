@@ -10,6 +10,212 @@ export const LOCATION_LABELS = {
   'west-low': 'Low West',
 };
 
+const TWILIGHT_SUN_FILL = [212, 120, 48];
+const TWILIGHT_SUN_STROKE = [74, 34, 14, 0.62];
+const NIGHT_GLOW = [148, 196, 255, 0.64, 0.22];
+const NIGHT_PILL_BORDER = [196, 220, 255, 0.76];
+
+const TIME_SLIDER_STOPS = [
+  {
+    h: 6.0,
+    sunOp: 0.0,
+    moonOp: 1.0,
+    rayScale: 0.55,
+    sunFill: TWILIGHT_SUN_FILL,
+    sunStroke: TWILIGHT_SUN_STROKE,
+    glow: NIGHT_GLOW,
+    pill: [15, 25, 42],
+    pillBorder: NIGHT_PILL_BORDER,
+  },
+  {
+    h: 6.9,
+    sunOp: 0.0,
+    moonOp: 1.0,
+    rayScale: 0.55,
+    sunFill: TWILIGHT_SUN_FILL,
+    sunStroke: TWILIGHT_SUN_STROKE,
+    glow: NIGHT_GLOW,
+    pill: [18, 29, 50],
+    pillBorder: NIGHT_PILL_BORDER,
+  },
+  {
+    h: 7.35,
+    sunOp: 0.88,
+    moonOp: 0.9,
+    rayScale: 0.55,
+    sunFill: [216, 126, 52],
+    sunStroke: [76, 36, 14, 0.62],
+    glow: [232, 154, 124, 0.68, 0.24],
+    pill: [56, 38, 58],
+    pillBorder: [238, 204, 196, 0.78],
+  },
+  {
+    h: 7.75,
+    sunOp: 1.0,
+    moonOp: 0.0,
+    rayScale: 0.55,
+    sunFill: [255, 152, 66],
+    sunStroke: [88, 34, 12, 0.62],
+    glow: [255, 128, 54, 0.78, 0.26],
+    pill: [116, 44, 14],
+    pillBorder: [255, 212, 174, 0.8],
+  },
+  {
+    h: 8.3,
+    sunOp: 1.0,
+    moonOp: 0.0,
+    rayScale: 0.78,
+    sunFill: [255, 196, 92],
+    sunStroke: [86, 48, 16, 0.58],
+    glow: [255, 184, 82, 0.74, 0.25],
+    pill: [92, 54, 26],
+    pillBorder: [255, 230, 200, 0.78],
+  },
+  {
+    h: 9.6,
+    sunOp: 1.0,
+    moonOp: 0.0,
+    rayScale: 1.0,
+    sunFill: [255, 228, 128],
+    sunStroke: [88, 60, 20, 0.56],
+    glow: [255, 224, 118, 0.74, 0.25],
+    pill: [56, 58, 63],
+    pillBorder: [255, 255, 255, 0.78],
+  },
+  {
+    h: 12.75,
+    sunOp: 1.0,
+    moonOp: 0.0,
+    rayScale: 1.0,
+    sunFill: [255, 245, 192],
+    sunStroke: [92, 68, 28, 0.54],
+    glow: [255, 242, 168, 0.76, 0.26],
+    pill: [48, 52, 58],
+    pillBorder: [255, 255, 255, 0.8],
+  },
+  {
+    h: 15.45,
+    sunOp: 1.0,
+    moonOp: 0.0,
+    rayScale: 0.96,
+    sunFill: [255, 232, 140],
+    sunStroke: [88, 60, 20, 0.56],
+    glow: [255, 220, 112, 0.74, 0.25],
+    pill: [58, 56, 56],
+    pillBorder: [255, 248, 238, 0.78],
+  },
+  {
+    h: 16.8,
+    sunOp: 1.0,
+    moonOp: 0.0,
+    rayScale: 0.74,
+    sunFill: [255, 174, 70],
+    sunStroke: [88, 40, 12, 0.6],
+    glow: [255, 156, 60, 0.76, 0.26],
+    pill: [96, 52, 22],
+    pillBorder: [255, 224, 190, 0.78],
+  },
+  {
+    h: 17.6,
+    sunOp: 1.0,
+    moonOp: 0.0,
+    rayScale: 0.55,
+    sunFill: [248, 142, 58],
+    sunStroke: [88, 32, 12, 0.62],
+    glow: [255, 116, 48, 0.78, 0.26],
+    pill: [116, 44, 14],
+    pillBorder: [255, 210, 170, 0.8],
+  },
+  {
+    h: 18.15,
+    sunOp: 0.88,
+    moonOp: 0.9,
+    rayScale: 0.55,
+    sunFill: TWILIGHT_SUN_FILL,
+    sunStroke: TWILIGHT_SUN_STROKE,
+    glow: [188, 160, 214, 0.68, 0.24],
+    pill: [42, 36, 62],
+    pillBorder: [212, 216, 248, 0.76],
+  },
+  {
+    h: 18.65,
+    sunOp: 0.0,
+    moonOp: 1.0,
+    rayScale: 0.55,
+    sunFill: TWILIGHT_SUN_FILL,
+    sunStroke: TWILIGHT_SUN_STROKE,
+    glow: NIGHT_GLOW,
+    pill: [19, 30, 52],
+    pillBorder: NIGHT_PILL_BORDER,
+  },
+  {
+    h: 21.0,
+    sunOp: 0.0,
+    moonOp: 1.0,
+    rayScale: 0.55,
+    sunFill: TWILIGHT_SUN_FILL,
+    sunStroke: TWILIGHT_SUN_STROKE,
+    glow: NIGHT_GLOW,
+    pill: [15, 25, 42],
+    pillBorder: NIGHT_PILL_BORDER,
+  },
+];
+
+function lerpChannel(a, b, t) {
+  return Math.round(a + (b - a) * t);
+}
+
+function lerpRgb(a, b, t) {
+  return `rgb(${lerpChannel(a[0], b[0], t)}, ${lerpChannel(a[1], b[1], t)}, ${lerpChannel(a[2], b[2], t)})`;
+}
+
+function lerpRgba(a, b, t) {
+  const alpha = a[3] + (b[3] - a[3]) * t;
+  return `rgba(${lerpChannel(a[0], b[0], t)}, ${lerpChannel(a[1], b[1], t)}, ${lerpChannel(a[2], b[2], t)}, ${alpha.toFixed(3)})`;
+}
+
+/**
+ * Updates CSS custom properties on the time-slider knob for sun/moon icon colors,
+ * pulsing aura, sun/moon crossfade, and dragging clock pill background.
+ */
+function applyTimeKnobVisuals(knobEl, hours) {
+  const clamped = THREE.MathUtils.clamp(hours, TIME_SLIDER_STOPS[0].h, TIME_SLIDER_STOPS[TIME_SLIDER_STOPS.length - 1].h);
+  let idx = 0;
+  while (idx < TIME_SLIDER_STOPS.length - 2 && clamped > TIME_SLIDER_STOPS[idx + 1].h) {
+    idx++;
+  }
+  const a = TIME_SLIDER_STOPS[idx];
+  const b = TIME_SLIDER_STOPS[idx + 1];
+  const span = b.h - a.h;
+  const t = span > 0 ? THREE.MathUtils.clamp((clamped - a.h) / span, 0, 1) : 0;
+
+  const sunOp = a.sunOp + (b.sunOp - a.sunOp) * t;
+  const moonOp = a.moonOp + (b.moonOp - a.moonOp) * t;
+  const rayScale = a.rayScale + (b.rayScale - a.rayScale) * t;
+  const glowR = lerpChannel(a.glow[0], b.glow[0], t);
+  const glowG = lerpChannel(a.glow[1], b.glow[1], t);
+  const glowB = lerpChannel(a.glow[2], b.glow[2], t);
+  const glowInnerA = a.glow[3] + (b.glow[3] - a.glow[3]) * t;
+  const glowMidA = a.glow[4] + (b.glow[4] - a.glow[4]) * t;
+
+  const s = knobEl.style;
+  s.setProperty('--time-sun-fill', lerpRgb(a.sunFill, b.sunFill, t));
+  s.setProperty('--time-sun-stroke', lerpRgba(a.sunStroke, b.sunStroke, t));
+  s.setProperty('--time-glow-inner', `rgba(${glowR}, ${glowG}, ${glowB}, ${glowInnerA.toFixed(3)})`);
+  s.setProperty('--time-glow-mid', `rgba(${glowR}, ${glowG}, ${glowB}, ${glowMidA.toFixed(3)})`);
+  s.setProperty(
+    '--time-pill-bg',
+    `rgba(${lerpChannel(a.pill[0], b.pill[0], t)}, ${lerpChannel(a.pill[1], b.pill[1], t)}, ${lerpChannel(a.pill[2], b.pill[2], t)}, 0.92)`
+  );
+  s.setProperty('--time-pill-border', lerpRgba(a.pillBorder, b.pillBorder, t));
+  s.setProperty('--time-pill-glow', `rgba(${glowR}, ${glowG}, ${glowB}, 0.32)`);
+  s.setProperty('--time-sun-opacity', sunOp.toFixed(3));
+  s.setProperty('--time-sun-scale', (0.82 + sunOp * 0.18).toFixed(3));
+  s.setProperty('--time-sun-ray-scale', rayScale.toFixed(3));
+  s.setProperty('--time-moon-opacity', moonOp.toFixed(3));
+  s.setProperty('--time-moon-scale', (0.84 + moonOp * 0.16).toFixed(3));
+}
+
 /**
  * Manages the top HUD bar (camera mode slider, locations dropdown, options menu,
  * DoF toggle, time-of-day slider, follow status pill, and focus ping).
@@ -21,6 +227,7 @@ export function createHud({
   getFollowingDog,
   getFollowingMedic = () => false,
   getFollowedSkierId,
+  isModalOpen = () => false,
   onSelectViewMode,
   onTimeChange,
   onToggleDof,
@@ -65,6 +272,7 @@ export function createHud({
   let locationsMenuOpen = false;
   let menuOpen = false;
   let lastCompassDeg = NaN;
+  let lastVisualHours = NaN;
   let uiHidden = false;
   let toastTimer = null;
 
@@ -168,7 +376,13 @@ export function createHud({
 
   function setTimeDisplay(hours, formatted) {
     const pct = (hours - timeMinH) / (timeMaxH - timeMinH);
-    if (timeKnob) timeKnob.style.left = `${pct * 100}%`;
+    if (timeKnob) {
+      timeKnob.style.left = `${pct * 100}%`;
+      if (Math.abs(hours - lastVisualHours) >= 0.004 || Number.isNaN(lastVisualHours)) {
+        lastVisualHours = hours;
+        applyTimeKnobVisuals(timeKnob, hours);
+      }
+    }
     if (timeLabelEl) timeLabelEl.textContent = formatted;
     if (timeSliderWrap) {
       timeSliderWrap.setAttribute('aria-valuenow', hours.toFixed(2));
@@ -182,17 +396,14 @@ export function createHud({
     dofToggleBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
   }
 
-  function setSpeedScale(scale) {
+  function setSpeedScale(scale, fastScale = 10) {
     if (!speedToggleBtn) return;
     const isFast = scale > 1;
     speedToggleBtn.textContent = isFast ? `${scale}x` : '1x';
     speedToggleBtn.classList.toggle('is-active', isFast);
     speedToggleBtn.setAttribute('aria-pressed', isFast ? 'true' : 'false');
-  }
-
-  function setSpeedButtonVisible(visible) {
-    if (!speedToggleBtn) return;
-    speedToggleBtn.classList.toggle('is-hidden-mobile', !visible);
+    speedToggleBtn.setAttribute('aria-label', `Toggle Simulation Speed (1x / ${fastScale}x)`);
+    speedToggleBtn.title = `Simulation Speed (1x / ${fastScale}x)`;
   }
 
   function triggerFocusPing(clientX, clientY) {
@@ -464,7 +675,7 @@ export function createHud({
   });
 
   window.addEventListener('keydown', (e) => {
-    if (uiHidden) return;
+    if (uiHidden || isModalOpen()) return;
     if (e.key === 'Escape' && (menuOpen || locationsMenuOpen)) {
       closeMenus();
       return;
@@ -516,7 +727,6 @@ export function createHud({
     setTimeDisplay,
     setDofActive,
     setSpeedScale,
-    setSpeedButtonVisible,
     triggerFocusPing,
     setFollowPillVisible,
     setFollowStatus,

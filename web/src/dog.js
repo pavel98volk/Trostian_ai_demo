@@ -239,6 +239,7 @@ export function buildMountainDog({
   skiGraph,
   liftsData,
   landmarksData,
+  houses = [],
   treeObstacles,
   sampleTerrainY,
   sampleTerrainNormal,
@@ -266,12 +267,10 @@ export function buildMountainDog({
   }
 
   const staticObstacles = [];
-  if (landmarksData?.huts) {
-    for (const h of landmarksData.huts) {
-      if (!h.pos) continue;
-      const r = Math.hypot(h.length_u || 1.0, h.width_u || 0.7) * 0.5 + 0.28;
-      staticObstacles.push({ x: h.pos[0], z: h.pos[2], r });
-    }
+  for (const h of houses || []) {
+    if (!h.pos) continue;
+    const r = Math.hypot(h.length || 1.0, h.width || 0.7) * 0.5 + 0.28;
+    staticObstacles.push({ x: h.pos[0], z: h.pos[2], r });
   }
   if (landmarksData?.radio_tower?.pos) {
     const p = landmarksData.radio_tower.pos;

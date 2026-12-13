@@ -184,6 +184,7 @@ export function buildMedicsSimulation({
   skiGraph,
   mapRoutesData,
   landmarksData,
+  houses = [],
   treeObstacles = [],
   sampleTerrainY,
   sampleTerrainNormal,
@@ -269,11 +270,11 @@ export function buildMedicsSimulation({
   }
 
   // --- Hut / Spawn / Exit Building Metadata ---
-  const huts = landmarksData?.huts || [];
+  const huts = houses || [];
   const hutColliders = [];
   for (let i = 0; i < huts.length; i++) {
     const h = huts[i];
-    const yaw = h.yaw || 0;
+    const yaw = h.rotation || 0;
     hutColliders.push({
       idx: i,
       x: h.pos[0],
@@ -281,14 +282,14 @@ export function buildMedicsSimulation({
       z: h.pos[2],
       cosY: Math.cos(yaw),
       sinY: Math.sin(yaw),
-      halfL: (h.length_u || 0.8) * 0.55 + 0.28,
-      halfW: (h.width_u || 0.5) * 0.55 + 0.28,
+      halfL: (h.length || 0.8) * 0.55 + 0.28,
+      halfW: (h.width || 0.5) * 0.55 + 0.28,
     });
   }
 
   function hutDoorFront(h, distOut = 0.42) {
-    const yaw = h.yaw || 0;
-    const off = (h.width_u || 0.5) * 0.5 + distOut;
+    const yaw = h.rotation || 0;
+    const off = (h.width || 0.5) * 0.5 + distOut;
     const x = h.pos[0] + Math.sin(yaw) * off;
     const z = h.pos[2] + Math.cos(yaw) * off;
     return new THREE.Vector3(x, sampleSurfaceY(x, z), z);
@@ -299,7 +300,7 @@ export function buildMedicsSimulation({
     let bestD2 = Infinity;
     for (let i = 0; i < huts.length; i++) {
       const h = huts[i];
-      if ((h.length_u || 0) * (h.width_u || 0) < minArea) continue;
+      if ((h.length || 0) * (h.width || 0) < minArea) continue;
       const d2 = (h.pos[0] - x) ** 2 + (h.pos[2] - z) ** 2;
       if (d2 < bestD2) {
         bestD2 = d2;
@@ -310,11 +311,11 @@ export function buildMedicsSimulation({
   }
 
   const centerHut =
-    huts.find((h) => Number(h.osm_id) === 194251368 || h.kind === 'center_station_house') ||
+    huts.find((h) => h.id === 'center_station_house' || Number(h.osm_id) === 194251368) ||
     findNearestHut(30.1, 35.5);
   const lowWestLift = getLiftById.get(3);
   const lowWestHut =
-    huts.find((h) => Number(h.osm_id) === 1466215050) ||
+    huts.find((h) => h.id === 'low_west_hut_4' || Number(h.osm_id) === 1466215050) ||
     (lowWestLift ? findNearestHut(lowWestLift.upCable.samples[0].x, lowWestLift.upCable.samples[0].z, 0.35) : null);
   const northLift = getLiftById.get(5);
   const northHut = northLift

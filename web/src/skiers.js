@@ -1034,7 +1034,8 @@ export function buildSkiersSimulation(
   ghostMat = null,
   treeObstacles = null,
   // EXPERIMENTAL CENTER SLEIGHER HOOKS (tree snow strip, hut break, pole black shader) — remove when finished
-  expOpts = null
+  expOpts = null,
+  houses = []
 ) {
   const {
     liftSimData,
@@ -3403,12 +3404,12 @@ export function buildSkiersSimulation(
   }
 
   const hutColliders = [];
-  for (const h of landmarksData?.huts || []) {
-    const yaw = h.yaw || 0;
+  for (const h of houses || []) {
+    const yaw = h.rotation || 0;
     const cos = Math.cos(yaw);
     const sin = Math.sin(yaw);
-    const halfL = h.length_u * 0.5 + 0.24;
-    const halfW = h.width_u * 0.5 + 0.24;
+    const halfL = h.length * 0.5 + 0.24;
+    const halfW = h.width * 0.5 + 0.24;
     const boundR = Math.hypot(halfL, halfW);
     hutColliders.push({
       x: h.pos[0],
@@ -3422,13 +3423,13 @@ export function buildSkiersSimulation(
       minZ: h.pos[2] - boundR,
       maxZ: h.pos[2] + boundR,
     });
-    if (h.roof_style === 'inverted') {
-      const ax = h.length_u * 0.48 + 0.23 - 0.03;
-      const az = -h.width_u * 0.08;
+    if (h.geometry === 'inverted_station') {
+      const ax = h.length * 0.48 + 0.23 - 0.03;
+      const az = -h.width * 0.08;
       const wx = h.pos[0] + ax * cos + az * sin;
       const wz = h.pos[2] - ax * sin + az * cos;
       const aHalfL = 0.23 + 0.22;
-      const aHalfW = h.width_u * 0.36 + 0.22;
+      const aHalfW = h.width * 0.36 + 0.22;
       const aBoundR = Math.hypot(aHalfL, aHalfW);
       hutColliders.push({
         x: wx,
@@ -3822,7 +3823,7 @@ export function buildSkiersSimulation(
         if (py.pos) expPylons.push({ x: py.pos[0], z: py.pos[2], r: py.is_station ? 0.34 : 0.20 });
       }
     }
-    const expHuts = landmarksData?.huts || [];
+    const expHuts = houses || [];
     const brokenHuts = new Set();
     const expTumblingHouses = [];
     const houseBoxGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -3833,17 +3834,17 @@ export function buildSkiersSimulation(
     const tmpHouseEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
     const spawnExpTumblingHouse = (h, ped, hitNx, hitNz) => {
-      const L = h.length_u || 0.8;
-      const H = h.height_u || 0.45;
-      const W = h.width_u || 0.6;
+      const L = h.length || 0.8;
+      const H = h.height || 0.45;
+      const W = h.width || 0.6;
       const mesh = new THREE.Mesh(houseBoxGeo, houseBoxMats);
       mesh.scale.set(L, H, W);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
-      const gy = sampleTerrainY(h.pos[0], h.pos[2]);
+      const gy = sampleTerrainY(h.pos[0], h.pos[2]) + (h.groundOffset || 0);
       mesh.position.set(h.pos[0], gy + H * 0.5, h.pos[2]);
       mesh.rotation.order = 'YXZ';
-      mesh.rotation.y = h.yaw || 0;
+      mesh.rotation.y = h.rotation || 0;
       mesh.updateMatrixWorld();
       group.add(mesh);
 
@@ -4009,12 +4010,12 @@ export function buildSkiersSimulation(
           const dx = px - h.pos[0];
           const dz = pz - h.pos[2];
           if (dx * dx + dz * dz > 4.0) continue;
-          const cy = Math.cos(h.yaw || 0);
-          const sy = Math.sin(h.yaw || 0);
+          const cy = Math.cos(h.rotation || 0);
+          const sy = Math.sin(h.rotation || 0);
           const lx = dx * cy - dz * sy;
           const lz = dx * sy + dz * cy;
-          const hx = (h.length_u || 0.8) * 0.5 + 0.14;
-          const hz = (h.width_u || 0.6) * 0.5 + 0.14;
+          const hx = (h.length || 0.8) * 0.5 + 0.14;
+          const hz = (h.width || 0.6) * 0.5 + 0.14;
           if (Math.abs(lx) < hx && Math.abs(lz) < hz) {
             const penX = hx - Math.abs(lx);
             const penZ = hz - Math.abs(lz);
@@ -4606,9 +4607,9 @@ export function buildSkiersSimulation(
     return targetYaw;
   }
 
-  function updateSkiers(dt, elapsedSec = 0, camPos = null, culler = null, forceVisibleId = -1) {
+  function updateSkiers(dt, elapsedSec = 0, camPos = null, culler = null, forceVisibleId = -1, updateVisuals = true) {
     if (currentSeason === 'summer') {
-      updateSummerRiders(culler, forceVisibleId);
+      if (updateVisuals) updateSummerRiders(culler, forceVisibleId);
       return;
     }
 
@@ -5388,7 +5389,7 @@ export function buildSkiersSimulation(
           } else {
             sk.pos.y = sampleTerrainY(px, pz) + 0.016;
             emitTrailIfMoved(sk, sk.isSnowboarder ? 0.18 : 0.14, 0.78, elapsedSec, sk.moveYaw);
-            if (culler) culler.stats.skiersTrailOnly++;
+            if (updateVisuals && culler) culler.stats.skiersTrailOnly++;
           }
         } else {
           sk.hasLastTrail = false;
@@ -6091,7 +6092,7 @@ export function buildSkiersSimulation(
             sk.hasLastGrade = false;
             sk.pos.y = curHalfW < 0.10 ? Math.max(sampleTerrainY(px, pz) + 0.014, curPosY) : sampleTerrainY(px, pz) + 0.016 - (1 - sk.scale) * 0.010;
             emitTrailIfMoved(sk, sk.isBaby ? 0.11 * sk.scale : sk.isSnowboarder ? 0.15 : 0.11, 0.34 + carveIntensity * 0.35, elapsedSec, sk.moveYaw);
-            if (culler) culler.stats.skiersTrailOnly++;
+            if (updateVisuals && culler) culler.stats.skiersTrailOnly++;
           }
         } else {
           sk.hasLastGrade = false;
@@ -6127,6 +6128,8 @@ export function buildSkiersSimulation(
           }
         }
       }
+
+      if (!updateVisuals) continue;
 
       if (!inVisual) {
         if (sk.wasVisible) {
@@ -6810,6 +6813,8 @@ export function buildSkiersSimulation(
 
       ped.walkAmp += (wantWalkAmp - ped.walkAmp) * Math.min(1, dt * 10.0);
       ped.climbMix += (wantClimbMix - ped.climbMix) * Math.min(1, dt * 10.0);
+
+      if (!updateVisuals) continue;
 
       if (!inVisual) {
         if (ped.wasVisible) {

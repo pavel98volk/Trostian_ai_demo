@@ -29,7 +29,6 @@ from rasterio.fill import fillnodata
 from rasterio.warp import Resampling, reproject
 from rasterio.windows import from_bounds
 from scipy.ndimage import binary_fill_holes, distance_transform_edt, gaussian_filter, gaussian_filter1d, map_coordinates, minimum_filter1d
-from shapely.affinity import translate as shp_translate
 from shapely.geometry import LineString, MultiPoint, Point, box
 from shapely.ops import split
 from pyproj import Transformer
@@ -924,6 +923,30 @@ def build_ski_graph(
     return {"routes": routes}
 
 
+def load_houses_for_sim(houses_path: Path) -> list[dict[str, Any]]:
+    if not houses_path.exists():
+        return []
+    data = json.loads(houses_path.read_text(encoding="utf-8"))
+    models = data.get("models", {})
+    default_model = data.get("defaultModel", "")
+    out: list[dict[str, Any]] = []
+    for h in data.get("houses", []):
+        if h.get("disabled"):
+            continue
+        model_id = h.get("model") or default_model
+        def_size = models.get(model_id, {}).get("defaults", {}).get("size", [0.9, 0.6, 0.42])
+        size = h.get("size") or def_size
+        pos = h.get("pos") or [0.0, 0.0]
+        out.append({
+            "id": h.get("id", ""),
+            "x": float(pos[0]),
+            "z": float(pos[1]),
+            "length": float(size[0]),
+            "width": float(size[1]),
+        })
+    return out
+
+
 def main() -> None:
     cfg = load_config(Path("config.yaml"))
     out_dir = Path("web/public/assets")
@@ -1159,186 +1182,18 @@ def main() -> None:
         "base_half_u": 0.34,
     }
 
-    def footprint_params(geom: Any) -> tuple[float, float, float, float, float]:
-        c = geom.centroid
-        mrr = geom.minimum_rotated_rectangle
-        coords = list(mrr.exterior.coords)
-        dx1, dy1 = coords[1][0] - coords[0][0], coords[1][1] - coords[0][1]
-        dx2, dy2 = coords[2][0] - coords[1][0], coords[2][1] - coords[1][1]
-        e1, e2 = math.hypot(dx1, dy1), math.hypot(dx2, dy2)
-        if e1 >= e2:
-            len_m, wid_m = e1, e2
-            yaw = math.atan2(dy1, dx1)
-        else:
-            len_m, wid_m = e2, e1
-            yaw = math.atan2(dy2, dx2)
-        return c.x, c.y, len_m, wid_m, yaw
-
-    summit_hut_ids = {
-        190913468: ("lodge", 0.68),
-        190913376: ("hut", 0.44),
-        190913691: ("hut", 0.42),
-        190913722: ("hut", 0.38),
-        564239355: ("station", 0.48),
-    }
-    huts_list: list[dict[str, Any]] = []
+    houses_sim = load_houses_for_sim(out_dir / "houses.json")
     extra_excl_geoms: list[Any] = [Point(tower_x, tower_y).buffer(6.5)]
-
-    for oid, (kind, h_u) in summit_hut_ids.items():
-        sub = buildings[buildings["osm_id"] == oid]
-        if sub.empty:
-            continue
-        geom = sub.iloc[0].geometry
-        if oid == 190913376:
-            # Move hut near North бугель exit out of the lift exit path without clipping nearby spruces
-            geom = shp_translate(geom, xoff=-6.5, yoff=6.5)
-        bx, by, len_m, wid_m, yaw = footprint_params(geom)
-        bz = float(bilinear_sample(dem_3, tf_3, np.array([bx]), np.array([by]))[0])
-        huts_list.append({
-            "osm_id": oid,
-            "kind": kind,
-            "has_smoke": True,
-            "pos": [round(v, 3) for v in m_to_three(bx, by, bz, xc, yc)],
-            "length_u": round(len_m * UNIT_PER_M, 3),
-            "width_u": round(wid_m * UNIT_PER_M, 3),
-            "height_u": h_u,
-            "yaw": round(yaw, 4),
-        })
-        extra_excl_geoms.append(geom.buffer(4.0))
-
-    # 3 satellite/OSM POI-verified wooden summit huts (fast_food 7071646586, rescue 7077879247 area, ridge kalyba)
-    ff_x, ff_y = find_overpass_node(7071646586, 48.856667, 23.390319)
-    doc_x, doc_y = find_overpass_node(7077879247, 48.856536, 23.390595)
-    sat_huts_utm = [
-        ("hut", ff_x, ff_y, 7.6, 5.2, 0.40, 2.65),
-        ("hut", doc_x - 10.0, doc_y - 6.0, 8.2, 5.4, 0.42, 2.62),
-        ("hut", ff_x - 20.0, ff_y + 11.0, 6.8, 4.8, 0.38, 2.72),
-    ]
-    for kind, hx, hy, lm, wm, hu, hyaw in sat_huts_utm:
-        hz = float(bilinear_sample(dem_3, tf_3, np.array([hx]), np.array([hy]))[0])
-        huts_list.append({
-            "osm_id": 0,
-            "kind": kind,
-            "has_smoke": True,
-            "pos": [round(v, 3) for v in m_to_three(hx, hy, hz, xc, yc)],
-            "length_u": round(lm * UNIT_PER_M, 3),
-            "width_u": round(wm * UNIT_PER_M, 3),
-            "height_u": hu,
-            "yaw": hyaw,
-        })
-        extra_excl_geoms.append(Point(hx, hy).buffer(4.5))
+    for h in houses_sim:
+        hx = xc + h["x"] / UNIT_PER_M
+        hy = yc - h["z"] / UNIT_PER_M
+        rad_m = max(h["length"], h["width"]) * 5.0 + 4.5
+        extra_excl_geoms.append(Point(hx, hy).buffer(rad_m))
 
     # Center-2 (tilted_green) non-OSM T-bar corridor (from commit ee9372c)
     center2_bot_m = (676412.3298039904, 5414494.013202324)
     center2_top_m = (675345.2345997537, 5414243.568498482)
     extra_excl_geoms.append(LineString([center2_bot_m, center2_top_m]).buffer(6.0))
-
-    # T-bar bottom wooden huts (Center L1/L8, West L2/L3/L4/L6; North L5 equalized below)
-    tbar_base_osm_ids = [
-        # Center L1 / L8
-        194251368, 1461313572, 194251406, 1461313574, 1461313573, 194251475, 194251394,
-        # Lower West L3
-        1466215052, 1466215053, 1466215051, 1466215050, 1466215056, 1466215040, 1466215057, 1466215055, 1466215058,
-        # Upper West L6
-        193280563, 193280560, 193280558, 193280556, 193280553,
-    ]
-    for oid in tbar_base_osm_ids:
-        sub = buildings[buildings["osm_id"] == oid]
-        if sub.empty:
-            continue
-        if oid == 194251368:
-            # Inverted-roof Center-2 station house from commit ee9372c
-            bx = xc + 30.132 / UNIT_PER_M
-            by = yc - 35.515 / UNIT_PER_M
-            bz = float(bilinear_sample(dem_3, tf_3, np.array([bx]), np.array([by]))[0])
-            huts_list.append({
-                "osm_id": oid,
-                "kind": "center_station_house",
-                "has_smoke": True,
-                "pos": [round(v, 3) for v in m_to_three(bx, by, bz, xc, yc)],
-                "length_u": 1.9,
-                "width_u": 0.96,
-                "height_u": 0.64,
-                "yaw": -1.3454,
-                "roof_style": "inverted",
-            })
-            extra_excl_geoms.append(Point(bx, by).buffer(5.0))
-            continue
-        bx, by, len_m, wid_m, yaw = footprint_params(sub.iloc[0].geometry)
-        if oid == 193280560:
-            # Shift upper lift-base hut slightly up-left in map orientation (along green arrow, clear of cable)
-            bx += 1.0
-            by -= 5.0
-        bz = float(bilinear_sample(dem_3, tf_3, np.array([bx]), np.array([by]))[0])
-        len_u = max(0.45, min(1.75, len_m * UNIT_PER_M))
-        wid_u = max(0.35, min(1.25, wid_m * UNIT_PER_M))
-        huts_list.append({
-            "osm_id": oid,
-            "kind": "base_hut",
-            "has_smoke": True,
-            "pos": [round(v, 3) for v in m_to_three(bx, by, bz, xc, yc)],
-            "length_u": round(len_u, 3),
-            "width_u": round(wid_u, 3),
-            "height_u": 0.44 if len_u > 0.9 else 0.38,
-            "yaw": round(yaw, 4),
-        })
-        extra_excl_geoms.append(Point(bx, by).buffer(5.5) if oid == 193280560 else sub.iloc[0].geometry.buffer(4.0))
-
-    # Additional satellite-clearing base huts right at L2, L4, and L5 lift stations
-    lift_bots: dict[int, tuple[float, float]] = {}
-    for idx_l, lrow in lifts_gdf.iterrows():
-        lg = lrow.geometry
-        lp0, lp1 = lg.interpolate(0.0), lg.interpolate(lg.length)
-        lz0 = float(bilinear_sample(dem_3, tf_3, np.array([lp0.x]), np.array([lp0.y]))[0])
-        lz1 = float(bilinear_sample(dem_3, tf_3, np.array([lp1.x]), np.array([lp1.y]))[0])
-        bp = lp0 if lz0 <= lz1 else lp1
-        lift_bots[int(idx_l)] = (bp.x, bp.y)
-
-    tbar_sat_huts = [
-        # Middle West L2 station wooden hut
-        (lift_bots[2][0] + 12.0, lift_bots[2][1] + 10.0, 7.8, 5.4, 0.42, -0.45),
-        # Far West L4 station wooden hut
-        (lift_bots[4][0] + 14.0, lift_bots[4][1] - 16.0, 7.8, 5.4, 0.42, 0.35),
-    ]
-
-    # North L5 entry huts: 5 equalized perpendicular-ish houses
-    # (tight uphill row of 3 above + 1 lower + 1 lower-far duplicate across clearing)
-    l5_raw = lifts_gdf.iloc[5].geometry
-    l5_p0, l5_p1 = l5_raw.interpolate(0.0), l5_raw.interpolate(l5_raw.length)
-    l5_z0 = float(bilinear_sample(dem_3, tf_3, np.array([l5_p0.x]), np.array([l5_p0.y]))[0])
-    l5_z1 = float(bilinear_sample(dem_3, tf_3, np.array([l5_p1.x]), np.array([l5_p1.y]))[0])
-    l5_bt = l5_raw if l5_z0 <= l5_z1 else LineString(list(reversed(l5_raw.coords)))
-    l5_b = l5_bt.interpolate(0.0)
-    l5_n = l5_bt.interpolate(min(l5_bt.length, 60.0))
-    l5_len = max(1e-4, math.hypot(l5_n.x - l5_b.x, l5_n.y - l5_b.y))
-    ux5, uy5 = (l5_n.x - l5_b.x) / l5_len, (l5_n.y - l5_b.y) / l5_len
-    rx5, ry5 = uy5, -ux5  # UTM uphill-right vector
-    # Ridge (+X local) perpendicular to North L5 line: matches Three.js rightVec = (rx5, -ry5)
-    yaw_l5_perp = math.atan2(ry5, rx5)
-    north_hut_offsets = [
-        (+18.5, -14.5, -0.02),  # Row #1 (above)
-        (+26.5, -14.5, +0.02),  # Row #2 (above dup 1)
-        (+34.5, -14.5, -0.01),  # Row #3 (above dup 2)
-        (-2.5,  -14.5, +0.03),  # Below #1
-        (+4.5,  -34.0, -0.03),  # Below #2 (further from lift & slightly higher)
-    ]
-    for along_m, across_m, dyaw in north_hut_offsets:
-        hx = l5_b.x + ux5 * along_m + rx5 * across_m
-        hy = l5_b.y + uy5 * along_m + ry5 * across_m
-        tbar_sat_huts.append((hx, hy, 9.2, 6.4, 0.42, round(yaw_l5_perp + dyaw, 4)))
-    for hx, hy, lm, wm, hu, hyaw in tbar_sat_huts:
-        hz = float(bilinear_sample(dem_3, tf_3, np.array([hx]), np.array([hy]))[0])
-        huts_list.append({
-            "osm_id": 0,
-            "kind": "base_hut",
-            "has_smoke": True,
-            "pos": [round(v, 3) for v in m_to_three(hx, hy, hz, xc, yc)],
-            "length_u": round(lm * UNIT_PER_M, 3),
-            "width_u": round(wm * UNIT_PER_M, 3),
-            "height_u": hu,
-            "yaw": hyaw,
-        })
-        extra_excl_geoms.append(Point(hx, hy).buffer(4.5))
 
     # 12-та станція mid-station pole, centered perpendicular platform, boarding spot & cabin
     l0_raw = lifts_gdf.iloc[0].geometry
@@ -1374,29 +1229,7 @@ def main() -> None:
 
     plat_w_u = 1.00
     plat_d_u = 0.72
-    cab_l_u = 0.44
-    cab_w_u = 0.34
-    cab_h_u = 0.42
-    cab_along_m = (plat_d_u * 0.5 + cab_w_u * 0.5) / UNIT_PER_M
-    cab_across_m = (plat_w_u * 0.5 + cab_l_u * 0.5) / UNIT_PER_M
-    cx = mid_px + ux0 * cab_along_m + rx0 * cab_across_m
-    cy = mid_py + uy0 * cab_along_m + ry0 * cab_across_m
-    cz = float(bilinear_sample(dem_3, tf_3, np.array([cx]), np.array([cy]))[0])
-    cyaw = plat_yaw + math.radians(2.0)
-
-    extra_excl_geoms.append(Point(cx, cy).buffer(5.5))
     extra_excl_geoms.append(Point(mid_px, mid_py).buffer(6.5))
-    huts_list.append({
-        "osm_id": 564239353,
-        "kind": "mid_cabin",
-        "has_smoke": True,
-        "name": "12-та станція",
-        "pos": [round(v, 3) for v in m_to_three(cx, cy, cz, xc, yc)],
-        "length_u": cab_l_u,
-        "width_u": cab_w_u,
-        "height_u": cab_h_u,
-        "yaw": round(cyaw, 4),
-    })
 
     # Flat bank-embedded snow-covered wooden bridge: shifted downstream, rotated 5 deg CW, lowered & cropped to valley banks
     br_sub = pistes[pistes["osm_id"] == 784961382]
@@ -1511,7 +1344,6 @@ def main() -> None:
             })
 
     landmarks_out = {
-        "huts": huts_list,
         "radio_tower": radio_tower_info,
         "mid_station": {
             "name": "12-та станція",
@@ -1531,7 +1363,7 @@ def main() -> None:
         },
     }
     (out_dir / "landmarks.json").write_text(json.dumps(landmarks_out, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"[WEB-PREP] landmarks.json: {len(huts_list)} huts, tower={radio_tower_info['pos']}, bridge={bridge_info['p0']}->{bridge_info['p1']}, mid_u={mid_u:.3f}")
+    print(f"[WEB-PREP] landmarks.json: houses={len(houses_sim)} (from houses.json), tower={radio_tower_info['pos']}, bridge={bridge_info['p0']}->{bridge_info['p1']}, mid_u={mid_u:.3f}")
 
     # 4. 2x Denser, More Uniform Trees -> Quantized Uint16 (exclude landmarks/spring/bridge)
     extra_blds = gpd.GeoDataFrame(geometry=list(buildings.geometry) + extra_excl_geoms, crs=buildings.crs)
@@ -1687,8 +1519,8 @@ def main() -> None:
     t_cols = np.clip(((obs_tx_m - tf_3.c) / tf_3.a).astype(int), 0, C3 - 1)
     t_rows = np.clip(((obs_ty_m - tf_3.f) / tf_3.e).astype(int), 0, R3 - 1)
     obs_centers[t_rows, t_cols] = True
-    # Also mark huts & tower & lift lines as non-ski obstacles
-    obs_huts = [Point(xc + h["pos"][0] * 10.0, yc - h["pos"][2] * 10.0).buffer(max(h["length_u"], h["width_u"]) * 5.0 + 1.5) for h in huts_list]
+    # Also mark houses & tower & lift lines as non-ski obstacles
+    obs_huts = [Point(xc + h["x"] / UNIT_PER_M, yc - h["z"] / UNIT_PER_M).buffer(max(h["length"], h["width"]) * 5.0 + 1.5) for h in houses_sim]
     obs_huts.append(Point(tower_x, tower_y).buffer(4.0))
     obs_centers |= rasterize_bool(obs_huts, 0.0, (R3, C3), tf_3)
     obs_centers |= rasterize_bool(list(lifts_gdf.geometry) + [LineString([center2_bot_m, center2_top_m])], 1.5, (R3, C3), tf_3)

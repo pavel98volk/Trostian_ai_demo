@@ -32,7 +32,7 @@ Real-time Three.js WebGL diorama of Mount Trostian (Slavsko, Ukraine) with Pytho
 - **Clarify early (planning):** For non-trivial or ambiguous requests, do a quick context pass and ask focused clarifying questions (intent, trade-offs, resort details) before deep exploration or code edits—unless told to proceed autonomously.
 - **Exhaust local sources (execution):** Once aligned, thoroughly check the codebase, GIS/asset files, git history, and available tools before asking for facts already in the repo or claiming you are blocked.
 - **Escalate cleanly:** Hand off specific manual tests, unexpected trade-off decisions, missing external data, or tasks stuck after 2–3 attempts / excessive complexity. Always ask before adding npm/Python dependencies or making broad out-of-scope refactors.
-- **Visual/3D verification split:** Ask the user for quick checks when short text feedback or a casual screenshot suffices (faster and saves tokens); use browser integration first when precise camera framing, exact color/metric inspection, or verifying many fixes at once is needed.
+- **Visual/3D verification & rapid iteration:** Default to handing visual, camera, and feel tweaks back to the user right after `npm run build` (skip heavy simulations and browser runs unless explicitly requested or diagnosing a complex/multi-fix visual bug). Note: the built-in browser subagent has no `page.evaluate` access to `window.__TROSTIAN_SIM__`.
 
 ## Coordinate System (`prepare_web_sim.py`)
 

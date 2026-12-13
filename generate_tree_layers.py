@@ -238,17 +238,29 @@ def main() -> None:
     buildings = gpd.read_file(ROOT / "data" / "raw" / "osm" / "buildings.geojson")
 
     landmarks = json.loads((ASSETS_DIR / "landmarks.json").read_text(encoding="utf-8"))
+    houses_path = ASSETS_DIR / "houses.json"
+    houses_cfg = json.loads(houses_path.read_text(encoding="utf-8")) if houses_path.exists() else {}
+    house_models = houses_cfg.get("models", {})
     ski_graph = json.loads((ASSETS_DIR / "ski_graph.json").read_text(encoding="utf-8"))
     streams_path = ASSETS_DIR / "streams.json"
     streams_data = json.loads(streams_path.read_text(encoding="utf-8")) if streams_path.exists() else None
     stream_segs = streams_json_to_segs(streams_data, xc, yc) if streams_data else None
 
-    # Landmarks, streams, bridges, Slavsko road, and special piste connectors
+    # Landmarks, houses, streams, bridges, Slavsko road, and special piste connectors
     lm_geoms: list[Any] = []
-    for h in landmarks.get("huts", []):
-        hx = xc + float(h["pos"][0]) / UNIT_PER_M
-        hy = yc - float(h["pos"][2]) / UNIT_PER_M
-        rad_m = max(float(h["length_u"]), float(h["width_u"])) * 5.0 + 4.5
+    default_model = houses_cfg.get("defaultModel", "")
+    for h in houses_cfg.get("houses", []):
+        if h.get("disabled"):
+            continue
+        model_id = h.get("model") or default_model
+        def_size = house_models.get(model_id, {}).get("defaults", {}).get("size", [0.9, 0.6, 0.42])
+        size = h.get("size") or def_size
+        pos = h.get("pos") or [0.0, 0.0]
+        hx = xc + float(pos[0]) / UNIT_PER_M
+        hy = yc - float(pos[1]) / UNIT_PER_M
+        length_u = float(size[0])
+        width_u = float(size[1])
+        rad_m = max(length_u, width_u) * 5.0 + 4.5
         lm_geoms.append(Point(hx, hy).buffer(rad_m))
 
     if landmarks.get("radio_tower", {}).get("pos"):

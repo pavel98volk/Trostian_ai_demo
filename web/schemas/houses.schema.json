@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://trostian.local/schemas/houses.schema.json",
+  "title": "Trostian Houses Config",
+  "description": "Catalog of house models and placed houses on Mount Trostian.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "models", "houses"],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "version": {
+      "const": 1
+    },
+    "units": {
+      "type": "string"
+    },
+    "defaultModel": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$"
+    },
+    "models": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": false,
+      "patternProperties": {
+        "^[a-z0-9][a-z0-9_-]*$": {
+          "$ref": "#/$defs/houseModel"
+        }
+      }
+    },
+    "houses": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/housePlacement"
+      }
+    }
+  },
+  "$defs": {
+    "houseModel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "geometry", "defaults"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "geometry": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Procedural mesh generator key, e.g. 'gable_hut' or 'inverted_station'."
+        },
+        "description": {
+          "type": "string"
+        },
+        "defaults": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["size"],
+          "properties": {
+            "size": {
+              "type": "array",
+              "items": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "minItems": 3,
+              "maxItems": 3,
+              "description": "Default [length, width, height] in world units (1 unit = 10 m)."
+            },
+            "flags": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Bitmask: bit 0 (1) = window lights & chimney smoke, bit 1 (2) = stone foundation plinth. Default: 3."
+            },
+            "color": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            }
+          }
+        }
+      }
+    },
+    "housePlacement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "pos"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]*$"
+        },
+        "model": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9_-]*$",
+          "description": "Model key in 'models'; omits to use top-level 'defaultModel'."
+        },
+        "pos": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 2,
+          "maxItems": 3,
+          "description": "[x, z] or [x, z, groundOffset] in Three.js world units (1 unit = 10 m)."
+        },
+        "rot": {
+          "type": "number",
+          "description": "Yaw angle in radians around +Y (defaults to 0)."
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "minItems": 2,
+          "maxItems": 3,
+          "description": "[length, width] or [length, width, height] overriding model defaults."
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "flags": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Bitmask: bit 0 (1) = window lights & chimney smoke, bit 1 (2) = stone foundation plinth. Default: 3."
+        },
+        "disabled": {
+          "type": "boolean",
+          "description": "If true, house is omitted from rendering, collisions, and bubbles."
+        },
+        "osm_id": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}
