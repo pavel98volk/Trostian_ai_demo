@@ -452,8 +452,10 @@ export function createHud({
     menuLowGraphicsBtn.setAttribute('aria-checked', enabled ? 'true' : 'false');
   }
 
-  function setFpsText(text) {
-    if (menuFpsEl) menuFpsEl.textContent = text;
+  function setFpsText(text, { isGood = false } = {}) {
+    if (!menuFpsEl) return;
+    menuFpsEl.textContent = text;
+    menuFpsEl.classList.toggle('is-good', Boolean(isGood));
   }
 
   function setMapModeActive(active) {

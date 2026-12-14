@@ -397,6 +397,9 @@ body.is-editor-mode #menu-dropdown [data-action="follow-medic"] {
   font-variant-numeric: tabular-nums;
   user-select: none;
 }
+.menu-fps.is-good {
+  color: rgba(74, 152, 98, 0.86);
+}
 #mode-thumb {
   position: absolute;
   top: 0;

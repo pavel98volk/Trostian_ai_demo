@@ -584,10 +584,22 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
     if (monumentCtrl) monumentCtrl.setSnowVisible(visible);
   }
 
+  let isSummerSeason = false;
+  let smokeEnabled = true;
+
+  function syncSmokeVisibility() {
+    if (smokeMesh) smokeMesh.visible = !isSummerSeason && smokeEnabled;
+  }
+
+  function setSmokeVisible(visible) {
+    smokeEnabled = Boolean(visible);
+    syncSmokeVisibility();
+  }
+
   function setSeason(season) {
-    const isSummer = season === 'summer';
-    if (smokeMesh) smokeMesh.visible = !isSummer;
-    winterCarsGroup.visible = !isSummer;
+    isSummerSeason = season === 'summer';
+    syncSmokeVisibility();
+    winterCarsGroup.visible = !isSummerSeason;
   }
 
   // Experimental sleigher helper: collapse vertex positions of a single struck hut (no-op when disabled)
@@ -607,5 +619,5 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
     zeroRange(windowMesh, rng.win);
   }
 
-  return { group, updateLandmarks, setNightGlow, setTimeColors, setSnowVisible, setSeason, hideHut };
+  return { group, updateLandmarks, setNightGlow, setTimeColors, setSnowVisible, setSmokeVisible, setSeason, hideHut };
 }

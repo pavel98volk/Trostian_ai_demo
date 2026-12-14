@@ -45,6 +45,7 @@ import {
 import { createStreamField, prepareSpringCarveData, buildStreamsWaterMesh } from './springs.js';
 import { buildChunkedTerrain } from './terrain.js';
 import { createPerfProfiler } from './perf.js';
+import { createFramePacer } from './framePacer.js';
 import { createInfoBubbleSystem } from './infoBubbles.js';
 import { loadConfigs } from './config_uploader.js';
 import { resolveHousesData } from './housesConfig.js';
@@ -123,6 +124,7 @@ async function init() {
   renderer.shadowMap.type = THREE.VSMShadowMap;
   container.appendChild(renderer.domElement);
   const profiler = perfEnabled ? createPerfProfiler(renderer) : null;
+  const framePacer = createFramePacer({ enabled: false });
   const macroDof = createMacroDofEffect({ renderer, isMobile });
 
   const NORMAL_FOG_DENSITY = 0.00068;
@@ -521,6 +523,33 @@ async function init() {
   let followingMedicId = null;
   let medicsDispatched = false;
   let mapMode = false;
+  let rafId = 0;
+  let mapIdleSleeping = false;
+  let justWokeFromSleep = false;
+  let mapRenderDirty = true;
+  let mapIdleFrames = 0;
+  let mapIdleSleepEnabled = true;
+  let renderedFramesTotal = 0;
+  const lastMapCamPos = new THREE.Vector3();
+  const lastMapCamQuat = new THREE.Quaternion();
+  const lastMapTgt = new THREE.Vector3();
+  let lastMapFov = -1;
+
+  function scheduleNextFrame() {
+    if (rafId === 0) {
+      rafId = requestAnimationFrame(animate);
+    }
+  }
+
+  function wakeMapRender() {
+    mapRenderDirty = true;
+    mapIdleFrames = 0;
+    if (mapIdleSleeping) {
+      mapIdleSleeping = false;
+      justWokeFromSleep = true;
+      scheduleNextFrame();
+    }
+  }
 
   let activeEditor = null;
   let isGizmoDragging = false;
@@ -573,6 +602,7 @@ async function init() {
     if (trailsCtrl) trailsCtrl.mesh.visible = show && currentSeason === 'winter';
     if (sprayCtrl) sprayCtrl.points.visible = show;
     if (atmoCtrl) atmoCtrl.group.visible = show;
+    if (landmarksCtrl) landmarksCtrl.setSmokeVisible(show);
   }
 
   async function ensureSimulationInitialized() {
@@ -713,6 +743,7 @@ async function init() {
   }
 
   function applyTimeOfDay(hours, { immediateBake = false, skipForestBake = false, todOverride = null } = {}) {
+    wakeMapRender();
     currentTimeH = THREE.MathUtils.clamp(hours, TIME_MIN_H, TIME_MAX_H);
     const tod = todOverride || evaluateTimeOfDay(currentTimeH, seasonProgress);
 
@@ -825,6 +856,7 @@ async function init() {
 
   function rotateMapByAzimuth(deltaRad) {
     if (!mapMode || transMode !== 'none' || !Number.isFinite(deltaRad) || Math.abs(deltaRad) < 1e-6) return;
+    wakeMapRender();
     sMapRotOffset.subVectors(camera.position, controls.target);
     sMapRotOffset.applyAxisAngle(sMapRotAxis, deltaRad);
     camera.position.copy(controls.target).add(sMapRotOffset);
@@ -955,6 +987,7 @@ async function init() {
   }
 
   function enterMapMode({ immediate = false } = {}) {
+    wakeMapRender();
     hud.closeMenus();
     transFromMap = false;
     const wasAlreadyMap = mapMode;
@@ -1056,6 +1089,7 @@ async function init() {
 
   function exitMapMode({ keepOverlayForFade = false } = {}) {
     if (!mapMode) return;
+    wakeMapRender();
     mapCtxMenu.close();
     mapMode = false;
     activeEditor?.onMapModeChange?.(false);
@@ -1768,6 +1802,7 @@ async function init() {
 
   function triggerSeasonSwitch() {
     if (seasonPhase !== 'idle') return;
+    wakeMapRender();
     infoBubbles.closeModal();
     targetSeason = currentSeason === 'winter' ? 'summer' : 'winter';
     savedSeasonTimeH = currentTimeH;
@@ -1808,6 +1843,7 @@ async function init() {
             }
             seasonAnimElapsed = 0;
             seasonPhase = 'transition';
+            wakeMapRender();
           })
           .catch((err) => {
             console.error('Failed to load summer texture:', err);
@@ -1827,6 +1863,7 @@ async function init() {
             hud.setSeasonLabel('Switch to Summer');
             applyTimeOfDay(savedSeasonTimeH, { immediateBake: true });
             hud.setUiHidden(false);
+            wakeMapRender();
           });
       } else {
         ensureShrubs();
@@ -1843,6 +1880,7 @@ async function init() {
   }
 
   function applyEffectiveLowGraphics({ skipForestBake = false } = {}) {
+    wakeMapRender();
     lowGraphics = userLowGraphics || mapMode;
     renderer.shadowMap.enabled = !lowGraphics;
     sun.castShadow = !lowGraphics;
@@ -1855,17 +1893,27 @@ async function init() {
 
   function setLowGraphics(enabled) {
     userLowGraphics = Boolean(enabled);
+    framePacer.setEnabled(!perfEnabled && userLowGraphics);
     applyEffectiveLowGraphics();
   }
 
   // Cancel scripted glide immediately if the user grabs the camera
   controls.addEventListener('start', () => {
+    wakeMapRender();
     if (transMode !== 'none') {
       if (transMode === 'to_map' && mapMode) {
         applyMapControlsLock(mapFitDist);
       }
       transMode = 'none';
     }
+  });
+  controls.addEventListener('change', wakeMapRender);
+  renderer.domElement.addEventListener('pointerdown', wakeMapRender, { passive: true });
+  renderer.domElement.addEventListener('wheel', wakeMapRender, { passive: true });
+  renderer.domElement.addEventListener('touchstart', wakeMapRender, { passive: true });
+  renderer.domElement.addEventListener('webglcontextrestored', wakeMapRender);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && mapMode) wakeMapRender();
   });
 
   const raycaster = new THREE.Raycaster();
@@ -2276,6 +2324,7 @@ async function init() {
   });
 
   window.addEventListener('resize', () => {
+    wakeMapRender();
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
@@ -2291,6 +2340,7 @@ async function init() {
   });
 
   function focusPoint(x, y, z, dist, polarDeg, azimDeg) {
+    wakeMapRender();
     transMode = 'none';
     transFromMap = false;
     if (!mapMode && mapOverlay.group.visible) mapOverlay.setVisible(false);
@@ -2371,6 +2421,12 @@ async function init() {
     resetPerfSamples: () => {
       if (profiler) profiler.reset();
     },
+    getFramePacerState: () => framePacer.getState(),
+    getMapIdleState: () => ({ enabled: mapIdleSleepEnabled, sleeping: mapIdleSleeping, renderedFramesTotal }),
+    setMapIdleSleepEnabled: (enabled) => {
+      mapIdleSleepEnabled = Boolean(enabled);
+      wakeMapRender();
+    },
     ...(perfEnabled
       ? {
           __perfRefs: {
@@ -2402,12 +2458,14 @@ async function init() {
     getCustomFocusPoint: () => (customFocusPoint ? customFocusPoint.toArray() : null),
     setTimeOfDay: (h) => applyTimeOfDay(h, { immediateBake: true }),
     getTimeOfDay: () => currentTimeH,
-    setSunDirection: (x, y, z) =>
-      shadowCtrl.setSunDirection(new THREE.Vector3(x, y, z), {
+    setSunDirection: (x, y, z) => {
+      wakeMapRender();
+      return shadowCtrl.setSunDirection(new THREE.Vector3(x, y, z), {
         forestCtrl,
         skyDome,
         terrainMat: terrMat,
-      }),
+      });
+    },
     getDogState: () => (dogCtrl ? dogCtrl.getStateSummary() : null),
     getDogScreenPos: () => {
       if (!dogCtrl) return null;
@@ -2514,7 +2572,21 @@ async function init() {
   let fpsFrameCount = 0;
   let fpsLastTime = lastT;
   function animate(now) {
-    requestAnimationFrame(animate);
+    rafId = 0;
+    if (!framePacer.shouldRender(now)) {
+      scheduleNextFrame();
+      return;
+    }
+
+    if (justWokeFromSleep) {
+      justWokeFromSleep = false;
+      lastT = now;
+      fpsFrameCount = 0;
+      fpsLastTime = now;
+      framePacer.resetCadence();
+    }
+    renderedFramesTotal++;
+
     const frameStartMs = profiler ? performance.now() : 0;
     const intervalMs = now - lastT;
     const dt = Math.min(0.05, intervalMs / 1000);
@@ -2523,7 +2595,11 @@ async function init() {
     fpsFrameCount++;
     const fpsElapsed = now - fpsLastTime;
     if (fpsElapsed >= 1000) {
-      hud.setFpsText(`${Math.round((fpsFrameCount * 1000) / fpsElapsed)} fps`);
+      const fps = Math.round((fpsFrameCount * 1000) / fpsElapsed);
+      const isGood = fps >= 59;
+      const isCappedMode = userLowGraphics && !perfEnabled;
+      const label = isCappedMode && isGood ? '60+ fps' : `${fps} fps`;
+      hud.setFpsText(label, { isGood });
       fpsFrameCount = 0;
       fpsLastTime = now;
     }
@@ -2985,6 +3061,46 @@ async function init() {
       profiler.record('totalCpu', nowEnd - frameStartMs);
       if (intervalMs > 0) profiler.record('frameInterval', intervalMs);
     }
+
+    const canSleepInMap =
+      mapIdleSleepEnabled &&
+      mapMode &&
+      !isEditorMode &&
+      transMode === 'none' &&
+      !transFromMap &&
+      seasonPhase === 'idle' &&
+      macroDof.getState().strength <= 0.001;
+
+    if (canSleepInMap) {
+      const camMoved =
+        camera.position.distanceToSquared(lastMapCamPos) > 1e-5 ||
+        controls.target.distanceToSquared(lastMapTgt) > 1e-5 ||
+        Math.abs(camera.quaternion.dot(lastMapCamQuat)) < 1 - 1e-6 ||
+        Math.abs(camera.fov - lastMapFov) > 1e-4;
+
+      lastMapCamPos.copy(camera.position);
+      lastMapCamQuat.copy(camera.quaternion);
+      lastMapTgt.copy(controls.target);
+      lastMapFov = camera.fov;
+
+      if (camMoved || mapRenderDirty) {
+        mapIdleFrames = 0;
+        mapRenderDirty = false;
+        scheduleNextFrame();
+      } else {
+        mapIdleFrames++;
+        if (mapIdleFrames >= 3) {
+          mapIdleSleeping = true;
+          hud.setFpsText('0 fps (idle)', { isGood: true });
+        } else {
+          scheduleNextFrame();
+        }
+      }
+    } else {
+      mapIdleFrames = 0;
+      mapRenderDirty = false;
+      scheduleNextFrame();
+    }
   }
   if (startInMapMode) {
     enterMapMode({ immediate: true });
@@ -3075,6 +3191,7 @@ async function init() {
         isExternalModalOpen: () => infoBubbles.isModalOpen(),
         onSwitchEditor: switchEditor,
         onHousesChanged: () => {
+          wakeMapRender();
           infoBubbles.clearAll();
           registerConfiguredBubbles({
             infoBubbles,
@@ -3106,7 +3223,7 @@ async function init() {
       });
     }
   }
-  requestAnimationFrame(animate);
+  scheduleNextFrame();
   // Hide the loading screen after the first rendered frame
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
