@@ -933,6 +933,148 @@ body.force-mobile #fly-hint,
 body.is-fly-touch #fly-hint {
   display: none !important;
 }
+#drag-hint {
+  position: fixed;
+  left: 50%;
+  top: 56%;
+  transform: translate(-50%, -50%);
+  z-index: 28;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.25s ease-out;
+}
+#drag-hint.is-playing {
+  opacity: 1;
+  visibility: visible;
+}
+#drag-hint.is-dismissed {
+  opacity: 0;
+}
+.drag-hint-stage {
+  position: relative;
+  width: 300px;
+  height: 180px;
+}
+.drag-hint-trail {
+  position: absolute;
+  top: 34px;
+  left: 66px;
+  width: 168px;
+  height: 9px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.45), rgba(255, 255, 255, 0.05));
+  transform-origin: right center;
+  opacity: 0;
+}
+.drag-hint-cursor {
+  position: absolute;
+  left: 50%;
+  top: 16px;
+  margin-left: -60px;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+.drag-hint-ripple {
+  position: absolute;
+  left: 60px;
+  top: 23px;
+  width: 48px;
+  height: 48px;
+  margin: -24px 0 0 -24px;
+  border-radius: 50%;
+  border: 3.5px solid rgba(255, 255, 255, 0.75);
+  box-shadow: 0 0 10px rgba(15, 23, 42, 0.35);
+  opacity: 0;
+}
+.drag-hint-hand {
+  display: block;
+  fill: rgba(255, 255, 255, 0.86);
+  stroke: rgba(15, 23, 42, 0.55);
+  stroke-width: 0.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 5px 14px rgba(15, 23, 42, 0.38));
+}
+.drag-hint-crease {
+  fill: none;
+  stroke: rgba(15, 23, 42, 0.42);
+  stroke-width: 0.7;
+}
+#drag-hint.is-playing .drag-hint-trail {
+  animation: drag-hint-trail-anim 2.1s cubic-bezier(0.35, 0, 0.2, 1) 1 forwards;
+}
+#drag-hint.is-playing .drag-hint-cursor {
+  animation: drag-hint-move 2.1s cubic-bezier(0.35, 0, 0.2, 1) 1 forwards;
+}
+#drag-hint.is-playing .drag-hint-ripple {
+  animation: drag-hint-ripple-anim 2.1s ease-out 1 forwards;
+}
+@keyframes drag-hint-move {
+  0% {
+    opacity: 0;
+    transform: translate3d(84px, 0, 0) scale(1.06);
+  }
+  14% {
+    opacity: 0.72;
+    transform: translate3d(84px, 0, 0) scale(1);
+  }
+  26% {
+    opacity: 0.78;
+    transform: translate3d(84px, 6px, 0) scale(0.9) rotate(-6deg);
+  }
+  74% {
+    opacity: 0.78;
+    transform: translate3d(-84px, 6px, 0) scale(0.9) rotate(-6deg);
+  }
+  84% {
+    opacity: 0.72;
+    transform: translate3d(-84px, 0, 0) scale(1) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(-84px, 0, 0) scale(1.02);
+  }
+}
+@keyframes drag-hint-trail-anim {
+  0%,
+  24% {
+    opacity: 0;
+    transform: scaleX(0.05);
+  }
+  32% {
+    opacity: 0.7;
+    transform: scaleX(0.2);
+  }
+  74% {
+    opacity: 0.65;
+    transform: scaleX(1);
+  }
+  88%,
+  100% {
+    opacity: 0;
+    transform: scaleX(1);
+  }
+}
+@keyframes drag-hint-ripple-anim {
+  0%,
+  19% {
+    opacity: 0;
+    transform: scale(0.35);
+  }
+  24% {
+    opacity: 0.75;
+    transform: scale(0.5);
+  }
+  44%,
+  100% {
+    opacity: 0;
+    transform: scale(1.9);
+  }
+}
 #fly-pad {
   display: none;
   transition: opacity 0.24s ease-out;
@@ -1491,10 +1633,12 @@ body.is-fly-touch.is-flying #fly-pad {
 body.is-ui-hidden #hud-stack,
 body.is-ui-hidden .info-bubbles-layer,
 body.is-ui-hidden #fly-hint,
+body.is-ui-hidden #drag-hint,
 body.is-ui-hidden #fly-pad,
 body.is-info-modal-open #hud-stack,
 body.is-info-modal-open .info-bubbles-layer,
 body.is-info-modal-open #fly-hint,
+body.is-info-modal-open #drag-hint,
 body.is-info-modal-open #fly-pad,
 body.is-info-modal-open #focus-ping,
 body.is-info-modal-open #ctx-menu,

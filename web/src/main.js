@@ -10,6 +10,7 @@ import {
 import { resolveTextureAsset } from 'virtual:texture-assets';
 import './styles.css';
 import { createHud } from './hud.js';
+import { startDragHint } from './dragHint.js';
 import {
   createGhostMaterial,
   createHorizonMaterial,
@@ -3106,7 +3107,17 @@ async function init() {
   }
   requestAnimationFrame(animate);
   // Hide the loading screen after the first rendered frame
-  requestAnimationFrame(() => requestAnimationFrame(() => window.__loader?.finish()));
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      window.__loader?.finish();
+      if (!isEditorMode) {
+        startDragHint({
+          domElement: renderer.domElement,
+          isBlocked: () => isAnyModalOpen(),
+        });
+      }
+    })
+  );
 }
 
 init().catch((err) => {
