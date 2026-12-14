@@ -5,7 +5,7 @@
 export function startDragHint({
   domElement,
   isBlocked,
-  initialDelayMs = 1000,
+  initialDelayMs = 2000,
   repeatIntervalMs = 6000,
   durationMs = 2100,
 }) {

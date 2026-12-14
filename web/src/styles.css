@@ -1075,6 +1075,67 @@ body.is-fly-touch #fly-hint {
     transform: scale(1.9);
   }
 }
+#ui-helper-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 29;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  opacity: 0;
+  transition: opacity 0.65s ease-out;
+}
+#ui-helper-overlay.is-visible {
+  opacity: 0.92;
+}
+#ui-helper-overlay.is-dismissing {
+  opacity: 0;
+  transition: opacity 0.24s ease-out;
+}
+.ui-helper-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  opacity: 0.86;
+  filter: drop-shadow(0 1px 3px rgba(8, 16, 30, 0.72));
+}
+.ui-helper-arrow-path {
+  fill: none;
+  stroke: #ffffff;
+  stroke-width: 1.5;
+  stroke-linecap: butt;
+}
+.ui-helper-arrow-head {
+  fill: #ffffff;
+}
+.ui-helper-pill {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(15, 25, 42, 0.74);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 4px 14px rgba(8, 16, 30, 0.34);
+  color: rgba(244, 248, 255, 0.96);
+  font: 600 11.5px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  .ui-helper-pill {
+    padding: 3px 8px;
+    font-size: 10.5px;
+  }
+}
+body.force-mobile .ui-helper-pill {
+  padding: 3px 8px;
+  font-size: 10.5px;
+}
 #fly-pad {
   display: none;
   transition: opacity 0.24s ease-out;
@@ -1634,11 +1695,13 @@ body.is-ui-hidden #hud-stack,
 body.is-ui-hidden .info-bubbles-layer,
 body.is-ui-hidden #fly-hint,
 body.is-ui-hidden #drag-hint,
+body.is-ui-hidden #ui-helper-overlay,
 body.is-ui-hidden #fly-pad,
 body.is-info-modal-open #hud-stack,
 body.is-info-modal-open .info-bubbles-layer,
 body.is-info-modal-open #fly-hint,
 body.is-info-modal-open #drag-hint,
+body.is-info-modal-open #ui-helper-overlay,
 body.is-info-modal-open #fly-pad,
 body.is-info-modal-open #focus-ping,
 body.is-info-modal-open #ctx-menu,

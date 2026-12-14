@@ -11,6 +11,7 @@ import { resolveTextureAsset } from 'virtual:texture-assets';
 import './styles.css';
 import { createHud } from './hud.js';
 import { startDragHint } from './dragHint.js';
+import { startUiHelper } from './uiHelper.js';
 import {
   createGhostMaterial,
   createHorizonMaterial,
@@ -3113,6 +3114,9 @@ async function init() {
       if (!isEditorMode) {
         startDragHint({
           domElement: renderer.domElement,
+          isBlocked: () => isAnyModalOpen(),
+        });
+        startUiHelper({
           isBlocked: () => isAnyModalOpen(),
         });
       }
