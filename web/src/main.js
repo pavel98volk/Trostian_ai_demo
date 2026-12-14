@@ -1,5 +1,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import {
+  createMountCamera,
+  MOUNT_MIN_POLAR,
+  MOUNT_MAX_POLAR,
+  MOUNT_MIN_DIST,
+  MOUNT_MAX_DIST,
+} from './mountCamera.js';
 import { resolveTextureAsset } from 'virtual:texture-assets';
 import './styles.css';
 import { createHud } from './hud.js';
@@ -195,34 +202,10 @@ async function init() {
     terrainHiY[i] = zMinU + (terrainU16[i] / 65535.0) * zSpan;
   }
 
-  // Mount View orbits a target sliding along the mountain slope (summit -> base ring), keeping ray distance D steady while hovering
+  // Mount View orbits a target sliding along the mountain slope (summit -> base ring)
   const mountPivot = new THREE.Vector3(meta.summit_top_3[0], 0, meta.summit_top_3[2]);
-  const MOUNT_MIN_POLAR = THREE.MathUtils.degToRad(40);
-  const MOUNT_MAX_POLAR = THREE.MathUtils.degToRad(62);
-  const MOUNT_POLAR_SPAN = MOUNT_MAX_POLAR - MOUNT_MIN_POLAR;
-  const MOUNT_MIN_DIST = 15;
-  const MOUNT_MAX_DIST = 380;
-  const MOUNT_DIST_SPAN = MOUNT_MAX_DIST - MOUNT_MIN_DIST;
-  const MOUNT_BASE_RHO = 106.0;
-  const MOUNT_BASE_LOBES = [
-    { azim: THREE.MathUtils.degToRad(-163.1), extra: 88.0, power: 6 }, // Low West base
-    { azim: THREE.MathUtils.degToRad(72.7), extra: 31.0, power: 12 },  // 12-та станція mid-station
-  ];
-  const MOUNT_ROTATE_SPEED = 0.5;
-  const MOUNT_AZIM_SPEED_MIN_ZOOM = 1.0;
-  const MOUNT_AZIM_SPEED_MAX_ZOOM = 0.30; // 3.33x slower horizontally at max zoom (0.5 -> 0.15)
-  const MOUNT_AZIM_FULL_SPEED_DIST = 235; // Full horizontal sensitivity from default/long zoom out to max zoom out (380)
-  const MOUNT_POLAR_SPEED_MIN_ZOOM = 0.30;
-  const MOUNT_POLAR_SPEED_MAX_ZOOM = 0.025; // 2x slower vertically at max zoom (was 0.05)
-  const MOUNT_ZOOM_SPEED = 1.0;
   const DEFAULT_ROTATE_SPEED = 1.0;
   const DEFAULT_ZOOM_SPEED = 1.0;
-  let prevMountPolar = null;
-  let prevMountYaw = null;
-  function resetMountAngleTracking() {
-    prevMountPolar = null;
-    prevMountYaw = null;
-  }
 
   const defaultTarget = mountPivot.clone();
   const defaultCamPos = new THREE.Vector3(mountPivot.x + 120, 194, mountPivot.z - 144);
@@ -241,8 +224,7 @@ async function init() {
   controls.maxDistance = MOUNT_MAX_DIST;
   controls.minPolarAngle = MOUNT_MIN_POLAR;
   controls.maxPolarAngle = MOUNT_MAX_POLAR;
-  controls.rotateSpeed = MOUNT_ROTATE_SPEED;
-  controls.zoomSpeed = MOUNT_ZOOM_SPEED;
+  controls.enabled = false;
   controls.update();
 
   const mountLookMat = new THREE.Matrix4();
@@ -310,107 +292,35 @@ async function init() {
     return outVec.set(yL - yR, 2 * e, yU - yD).normalize();
   };
 
-  function sampleSmoothMountTargetY(x, z) {
-    const r = 6.0;
-    return (
-      sampleTerrainY(x, z) * 0.4 +
-      (sampleTerrainY(x + r, z) +
-        sampleTerrainY(x - r, z) +
-        sampleTerrainY(x, z + r) +
-        sampleTerrainY(x, z - r)) *
-        0.15
-    );
-  }
-
-  function getMountBotTargetRho(yaw) {
-    let rho = MOUNT_BASE_RHO;
-    for (let i = 0; i < MOUNT_BASE_LOBES.length; i++) {
-      const lobe = MOUNT_BASE_LOBES[i];
-      const align = Math.max(0, Math.cos(yaw - lobe.azim));
-      if (align > 0) rho += lobe.extra * Math.pow(align, lobe.power);
-    }
-    return rho;
-  }
-
-  // Slides controls.target (and shifts camera.position by the exact same delta) along the mountain slope
-  // so tilting up/down keeps the camera-to-terrain ray length D unchanged while hovering over the ground contour.
-  function syncMountSlopeTarget(camPos, target, applyAngleScale = false) {
-    const dx = camPos.x - target.x;
-    const dy = camPos.y - target.y;
-    const dz = camPos.z - target.z;
-    const horizDist = Math.hypot(dx, dz);
-    const r = Math.max(1e-4, Math.hypot(horizDist, dy));
-    let dirX = horizDist > 1e-4 ? dx / horizDist : 0;
-    let dirZ = horizDist > 1e-4 ? dz / horizDist : 1;
-    const rawPolar = Math.acos(THREE.MathUtils.clamp(dy / r, -1, 1));
-    const rawYaw = Math.atan2(dirX, dirZ);
-    let polar = rawPolar;
-    let yaw = rawYaw;
-    if (applyAngleScale && prevMountPolar !== null && prevMountYaw !== null) {
-      const zoomOutT = THREE.MathUtils.clamp((r - MOUNT_MIN_DIST) / MOUNT_DIST_SPAN, 0, 1);
-      const polarScale = THREE.MathUtils.lerp(
-        MOUNT_POLAR_SPEED_MAX_ZOOM,
-        MOUNT_POLAR_SPEED_MIN_ZOOM,
-        zoomOutT
-      );
-      polar = THREE.MathUtils.clamp(
-        prevMountPolar + (rawPolar - prevMountPolar) * polarScale,
-        MOUNT_MIN_POLAR,
-        MOUNT_MAX_POLAR
-      );
-      const azimZoomOutT = THREE.MathUtils.clamp(
-        (r - MOUNT_MIN_DIST) / (MOUNT_AZIM_FULL_SPEED_DIST - MOUNT_MIN_DIST),
-        0,
-        1
-      );
-      const azimScale = THREE.MathUtils.lerp(
-        MOUNT_AZIM_SPEED_MAX_ZOOM,
-        MOUNT_AZIM_SPEED_MIN_ZOOM,
-        azimZoomOutT
-      );
-      let deltaYaw = rawYaw - prevMountYaw;
-      if (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
-      else if (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
-      yaw = prevMountYaw + deltaYaw * azimScale;
-      if (yaw > Math.PI) yaw -= Math.PI * 2;
-      else if (yaw < -Math.PI) yaw += Math.PI * 2;
-      dirX = Math.sin(yaw);
-      dirZ = Math.cos(yaw);
-      const nextHoriz = r * Math.sin(polar);
-      camPos.set(
-        target.x + nextHoriz * dirX,
-        target.y + r * Math.cos(polar),
-        target.z + nextHoriz * dirZ
-      );
-    }
-    prevMountPolar = polar;
-    prevMountYaw = yaw;
-    const polarT = THREE.MathUtils.clamp((polar - MOUNT_MIN_POLAR) / MOUNT_POLAR_SPAN, 0, 1);
-    const tgtRho = getMountBotTargetRho(yaw) * polarT;
-    const nextTgtX = mountPivot.x + dirX * tgtRho;
-    const nextTgtZ = mountPivot.z + dirZ * tgtRho;
-    const nextTgtY = sampleSmoothMountTargetY(nextTgtX, nextTgtZ);
-    camPos.x += nextTgtX - target.x;
-    camPos.y += nextTgtY - target.y;
-    camPos.z += nextTgtZ - target.z;
-    target.set(nextTgtX, nextTgtY, nextTgtZ);
-  }
+  const mountCam = createMountCamera({
+    camera,
+    domElement: renderer.domElement,
+    target: controls.target,
+    mountPivot,
+    sampleTerrainY,
+    terrainBounds: { widthU, heightU, zMinU, zMaxU },
+    onUserInteract: () => {
+      if (transMode !== 'none') {
+        if (transMode === 'to_map' && mapMode) {
+          applyMapControlsLock(mapFitDist);
+        }
+        transMode = 'none';
+        mountCam.syncFromCamera(camera.position, controls.target);
+      }
+    },
+  });
 
   {
-    const initPolar = THREE.MathUtils.degToRad(51);
-    const initYaw = Math.atan2(120, -144);
-    const initDist = 235;
-    const initHoriz = initDist * Math.sin(initPolar);
-    defaultTarget.set(mountPivot.x, 0, mountPivot.z);
-    defaultCamPos.set(
-      mountPivot.x + initHoriz * Math.sin(initYaw),
-      initDist * Math.cos(initPolar),
-      mountPivot.z + initHoriz * Math.cos(initYaw)
+    mountCam.setPose(
+      {
+        yaw: Math.atan2(120, -144),
+        rho: 53.0,
+        dist: 235,
+      },
+      { snap: true }
     );
-    syncMountSlopeTarget(defaultCamPos, defaultTarget);
-    controls.target.copy(defaultTarget);
-    camera.position.copy(defaultCamPos);
-    controls.update();
+    defaultTarget.copy(controls.target);
+    defaultCamPos.copy(camera.position);
   }
 
   // 1. Unified 6x6 Chunked Terrain + Lean River Corridors sharing one material (rivers shaded on terrain)
@@ -1036,6 +946,9 @@ async function init() {
       cx: camera.position.x,
       cy: camera.position.y,
       cz: camera.position.z,
+      tx: controls.target.x,
+      ty: controls.target.y,
+      tz: controls.target.z,
     };
   }
 
@@ -1056,7 +969,6 @@ async function init() {
     if (activeMode === 'mount' && transMode !== 'to_mount') {
       savedMountCamPos.copy(camera.position);
       savedMountTarget.copy(controls.target);
-      resetMountAngleTracking();
     }
     setFollowedSkierId(null);
     followingDog = false;
@@ -1066,6 +978,7 @@ async function init() {
     hud.setFollowPillVisible(false);
 
     mapMode = true;
+    syncControlsEnabled();
     activeEditor?.onMapModeChange?.(true);
     applyEffectiveLowGraphics({ skipForestBake: true });
     hud.setMapModeActive(true);
@@ -1151,6 +1064,7 @@ async function init() {
       scene.fog.density = NORMAL_FOG_DENSITY;
     }
     restore3DControls();
+    syncControlsEnabled();
     applyEffectiveLowGraphics();
     if (simInitialized) {
       setSimulationVisible(true);
@@ -1213,6 +1127,21 @@ async function init() {
   let flyDragId = null;
   let flyLastX = 0;
   let flyLastY = 0;
+
+  const isMountViewActive = () =>
+    !flyMode &&
+    !mapMode &&
+    inspectTarget === null &&
+    followedSkierId === null &&
+    !followingDog &&
+    followingMedicId === null;
+
+  function syncControlsEnabled() {
+    const blocked = isAnyModalOpen() || isGizmoDragging;
+    const useMount = isMountViewActive();
+    controls.enabled = !blocked && !flyMode && !useMount;
+    mountCam.setEnabled(!blocked && useMount);
+  }
   const flyKeys = new Set();
   const flyEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   const flyFwd = new THREE.Vector3();
@@ -1247,7 +1176,7 @@ async function init() {
   function exitFlyCleanup() {
     flyMode = false;
     flyDragId = null;
-    controls.enabled = !isAnyModalOpen() && !isGizmoDragging;
+    syncControlsEnabled();
     flyKeys.clear();
     flyPad.jx = flyPad.jy = flyPad.v = 0;
     clearTimeout(flyHintTimer);
@@ -1267,7 +1196,6 @@ async function init() {
     if (activeMode === 'mount' && transMode !== 'to_mount') {
       savedMountCamPos.copy(camera.position);
       savedMountTarget.copy(controls.target);
-      resetMountAngleTracking();
     }
     setFollowedSkierId(null);
     followingDog = false;
@@ -1289,7 +1217,7 @@ async function init() {
     flyPitch = flyTargetPitch = THREE.MathUtils.clamp(flyEuler.x, -FLY_PITCH_LIMIT, FLY_PITCH_LIMIT);
     flyVel.set(0, 0, 0);
     flyMode = true;
-    controls.enabled = false;
+    syncControlsEnabled();
     document.body.classList.add('is-flying');
     renderer.domElement.style.cursor = 'grab';
     updateModeSliderUI('fly');
@@ -1495,7 +1423,6 @@ async function init() {
     if (activeMode === 'mount' && transMode !== 'to_mount') {
       savedMountCamPos.copy(camera.position);
       savedMountTarget.copy(controls.target);
-      resetMountAngleTracking();
     }
 
     inspectTarget = null;
@@ -1503,6 +1430,7 @@ async function init() {
     followingMedicId = null;
     customFocusPoint = null;
     setFollowedSkierId(skierId);
+    syncControlsEnabled();
     prevSkierPos.copy(sk.pos);
 
     controls.enablePan = false;
@@ -1561,7 +1489,6 @@ async function init() {
     if (activeMode === 'mount' && transMode !== 'to_mount') {
       savedMountCamPos.copy(camera.position);
       savedMountTarget.copy(controls.target);
-      resetMountAngleTracking();
     }
 
     inspectTarget = null;
@@ -1569,6 +1496,7 @@ async function init() {
     followingMedicId = null;
     customFocusPoint = null;
     followingDog = true;
+    syncControlsEnabled();
     prevSkierPos.copy(dogCtrl.pos);
 
     controls.enablePan = false;
@@ -1643,7 +1571,6 @@ async function init() {
     if (activeMode === 'mount' && transMode !== 'to_mount') {
       savedMountCamPos.copy(camera.position);
       savedMountTarget.copy(controls.target);
-      resetMountAngleTracking();
     }
 
     inspectTarget = null;
@@ -1651,6 +1578,7 @@ async function init() {
     followingDog = false;
     customFocusPoint = null;
     followingMedicId = team.id;
+    syncControlsEnabled();
     prevSkierPos.copy(team.focusPos);
 
     controls.enablePan = false;
@@ -1700,13 +1628,13 @@ async function init() {
     if (activeMode === 'mount' && transMode !== 'to_mount') {
       savedMountCamPos.copy(camera.position);
       savedMountTarget.copy(controls.target);
-      resetMountAngleTracking();
     }
     setFollowedSkierId(null);
     followingDog = false;
     followingMedicId = null;
     customFocusPoint = null;
     inspectTarget = new THREE.Vector3(tx, ty, tz);
+    syncControlsEnabled();
 
     controls.enablePan = isEditorMode;
     controls.zoomToCursor = false;
@@ -1739,7 +1667,6 @@ async function init() {
   }
 
   function returnToMountView(force = false, { fromMap = false } = {}) {
-    resetMountAngleTracking();
     if (mapMode) {
       fromMap = true;
       exitMapMode({ keepOverlayForFade: true });
@@ -1748,12 +1675,16 @@ async function init() {
     const wasFly = flyMode;
     hud.setFollowPillVisible(false);
     updateModeSliderUI('mount');
-    if (!force && !wasFly && followedSkierId === null && !followingDog && followingMedicId === null && inspectTarget === null && transMode === 'none') return;
+    if (!force && !wasFly && followedSkierId === null && !followingDog && followingMedicId === null && inspectTarget === null && transMode === 'none') {
+      syncControlsEnabled();
+      return;
+    }
     setFollowedSkierId(null);
     followingDog = false;
     followingMedicId = null;
     inspectTarget = null;
     customFocusPoint = null;
+    syncControlsEnabled();
 
     controls.enablePan = false;
     controls.zoomToCursor = false;
@@ -1761,8 +1692,8 @@ async function init() {
     controls.maxDistance = MOUNT_MAX_DIST;
     controls.minPolarAngle = MOUNT_MIN_POLAR;
     controls.maxPolarAngle = MOUNT_MAX_POLAR;
-    controls.rotateSpeed = MOUNT_ROTATE_SPEED;
-    controls.zoomSpeed = MOUNT_ZOOM_SPEED;
+    controls.rotateSpeed = DEFAULT_ROTATE_SPEED;
+    controls.zoomSpeed = DEFAULT_ZOOM_SPEED;
 
     transMode = 'to_mount';
     transElapsed = 0;
@@ -2336,9 +2267,9 @@ async function init() {
       isRightDown = false;
       twistActive = false;
       twistEngaged = false;
-      controls.enabled = false;
+      syncControlsEnabled();
     } else {
-      controls.enabled = !flyMode && !isGizmoDragging;
+      syncControlsEnabled();
     }
   });
 
@@ -2358,7 +2289,6 @@ async function init() {
   });
 
   function focusPoint(x, y, z, dist, polarDeg, azimDeg) {
-    resetMountAngleTracking();
     transMode = 'none';
     transFromMap = false;
     if (!mapMode && mapOverlay.group.visible) mapOverlay.setVisible(false);
@@ -2376,7 +2306,12 @@ async function init() {
     const sph = new THREE.Spherical(dist, THREE.MathUtils.degToRad(polarDeg), THREE.MathUtils.degToRad(azimDeg));
     const offset = new THREE.Vector3().setFromSpherical(sph);
     camera.position.copy(controls.target).add(offset);
-    controls.update();
+    syncControlsEnabled();
+    if (isMountViewActive()) {
+      mountCam.syncFromCamera(camera.position, controls.target);
+    } else {
+      controls.update();
+    }
   }
 
   window.__TROSTIAN_SIM__ = {
@@ -2816,10 +2751,9 @@ async function init() {
         scene.fog.density = NORMAL_FOG_DENSITY;
         if (mapOverlay.group.visible) mapOverlay.setVisible(false);
         if (transMode === 'to_mount') {
+          camera.position.copy(transEndCam);
           controls.target.copy(transEndTgt);
-          controls.update();
-          syncMountSlopeTarget(camera.position, controls.target);
-          camera.lookAt(controls.target);
+          mountCam.syncFromCamera(camera.position, controls.target);
         } else {
           controls.update();
         }
@@ -2876,10 +2810,9 @@ async function init() {
           camera.updateProjectionMatrix();
         }
         if (transMode === 'to_mount') {
+          camera.position.copy(transEndCam);
           controls.target.copy(transEndTgt);
-          controls.update();
-          syncMountSlopeTarget(camera.position, controls.target);
-          camera.lookAt(controls.target);
+          mountCam.syncFromCamera(camera.position, controls.target);
         }
         transMode = 'none';
       }
@@ -2980,14 +2913,8 @@ async function init() {
         camera.lookAt(controls.target);
       }
     } else {
-      // Mount View: target glides along the mountain slope (summit -> base ring) preserving camera-to-terrain ray length D
-      controls.update();
-      syncMountSlopeTarget(camera.position, controls.target, true);
-      const camGroundY = sampleTerrainY(camera.position.x, camera.position.z);
-      if (camera.position.y < camGroundY + 2.5) {
-        camera.position.y = camGroundY + 2.5;
-      }
-      camera.lookAt(controls.target);
+      // Mount View: terrain-pick grab-and-rotate + decoupled radial slope slide
+      mountCam.update(dt);
     }
 
     if (profiler) profiler.record('controls', performance.now() - tCtrl0);
@@ -3068,15 +2995,18 @@ async function init() {
       camera.quaternion.setFromEuler(flyEuler);
       enterFlyMode();
     } else if (pose.mode === 'mount') {
+      camera.position.set(pose.cx, pose.cy, pose.cz);
       if (Number.isFinite(pose.tx) && Number.isFinite(pose.ty) && Number.isFinite(pose.tz)) {
         controls.target.set(pose.tx, pose.ty, pose.tz);
+        mountCam.syncFromCamera(camera.position, controls.target);
       } else {
-        controls.target.set(mountPivot.x, sampleSmoothMountTargetY(mountPivot.x, mountPivot.z), mountPivot.z);
+        controls.target.set(
+          mountPivot.x,
+          mountCam.sampleSmoothMountTargetY(mountPivot.x, mountPivot.z),
+          mountPivot.z
+        );
+        mountCam.syncFromCamera(camera.position, controls.target, { inferRhoFromPolar: true });
       }
-      camera.position.set(pose.cx, pose.cy, pose.cz);
-      controls.update();
-      syncMountSlopeTarget(camera.position, controls.target);
-      camera.lookAt(controls.target);
     } else {
       if (pose.mode === 'west') activeWest = pose.west;
       inspectTarget = new THREE.Vector3(pose.tx, pose.ty, pose.tz);
@@ -3094,6 +3024,7 @@ async function init() {
       updateModeSliderUI(pose.mode === 'orbit' ? 'mount' : pose.mode, false);
     }
   }
+  syncControlsEnabled();
   if (isEditorMode) {
     const focusOnWorldPos = (x, y, z, dist = 6.5) => {
       if (mapMode) exitMapMode({ keepOverlayForFade: false });
@@ -3115,6 +3046,7 @@ async function init() {
       camera.position.copy(inspectTarget).add(offset);
       const camGroundY = sampleTerrainY(camera.position.x, camera.position.z);
       if (camera.position.y < camGroundY + 1.5) camera.position.y = camGroundY + 1.5;
+      syncControlsEnabled();
       controls.update();
     };
     const switchEditor = () => {
@@ -3135,7 +3067,7 @@ async function init() {
         focusOnWorldPos,
         setGizmoDragging: (dragging) => {
           isGizmoDragging = Boolean(dragging);
-          controls.enabled = !isGizmoDragging && !flyMode && !isAnyModalOpen();
+          syncControlsEnabled();
         },
         isMapMode: () => mapMode,
         isExternalModalOpen: () => infoBubbles.isModalOpen(),

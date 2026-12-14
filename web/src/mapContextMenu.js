@@ -112,10 +112,12 @@ export function buildShareViewUrl(state, baseHref = window.location.href) {
   if (mode === 'fly') {
     url.searchParams.set('yaw', state.yaw.toFixed(2));
     url.searchParams.set('pitch', state.pitch.toFixed(2));
-  } else if (mode !== 'mount') {
-    url.searchParams.set('tx', state.tx.toFixed(2));
-    url.searchParams.set('ty', state.ty.toFixed(2));
-    url.searchParams.set('tz', state.tz.toFixed(2));
+  } else {
+    if (Number.isFinite(state.tx) && Number.isFinite(state.ty) && Number.isFinite(state.tz)) {
+      url.searchParams.set('tx', state.tx.toFixed(2));
+      url.searchParams.set('ty', state.ty.toFixed(2));
+      url.searchParams.set('tz', state.tz.toFixed(2));
+    }
     if (mode === 'west' && VALID_WEST_VARIANTS.has(state.west)) {
       url.searchParams.set('west', state.west);
     }
@@ -158,6 +160,12 @@ export function parseViewShareParams(searchParams) {
   }
 
   if (mode === 'mount') {
+    const tx = parseFiniteParam(searchParams, 'tx');
+    const ty = parseFiniteParam(searchParams, 'ty');
+    const tz = parseFiniteParam(searchParams, 'tz');
+    if (tx !== null && ty !== null && tz !== null) {
+      return { mode, cx, cy, cz, tx, ty, tz };
+    }
     return { mode, cx, cy, cz };
   }
 
