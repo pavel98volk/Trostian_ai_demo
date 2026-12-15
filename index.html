@@ -66,8 +66,8 @@
         opacity: 0.8;
       }
     </style>
-    <script type="module" crossorigin src="./assets/index-EtDoRuIF.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-EWc8O3uE.css">
+    <script type="module" crossorigin src="./assets/index-CVX3sDKi.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-BgKyhDJ2.css">
   </head>
   <body>
     <div id="loader" role="status" aria-live="polite">
@@ -293,12 +293,21 @@
               </svg>
               <span id="season-menu-label">Switch to Summer</span>
             </button>
-            <button class="menu-item" type="button" role="menuitemcheckbox" aria-checked="false" data-action="low-graphics">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-              </svg>
-              <span>Low Graphics</span>
-            </button>
+            <div class="menu-graphics" id="menu-graphics">
+              <div class="menu-graphics-head">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                </svg>
+                <span>Graphics</span>
+                <span class="menu-graphics-badge" id="graphics-map-badge" style="display: none;">Map</span>
+              </div>
+              <div id="graphics-slider" class="graphics-slider" role="radiogroup" aria-label="Graphics Quality" data-quality="normal">
+                <span class="graphics-slider-thumb" aria-hidden="true"></span>
+                <button class="graphics-opt" type="button" role="radio" aria-checked="false" data-quality="low">Low</button>
+                <button class="graphics-opt is-active" type="button" role="radio" aria-checked="true" data-quality="normal">Normal</button>
+                <button class="graphics-opt" type="button" role="radio" aria-checked="false" data-quality="high">High</button>
+              </div>
+            </div>
             <div id="menu-fps" class="menu-fps" aria-live="off">-- fps</div>
           </div>
         </div>
