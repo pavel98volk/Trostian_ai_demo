@@ -533,6 +533,13 @@ async function init() {
   let userGraphicsQuality = 'normal';
   let effectiveGraphicsQuality = startInMapMode ? 'low' : userGraphicsQuality;
   let lowGraphics = effectiveGraphicsQuality === 'low';
+  let snowCarveStrengthOverride = null;
+  function syncSnowCarveState(highActive) {
+    const effStrength = snowCarveStrengthOverride !== null ? snowCarveStrengthOverride : highActive ? 1.0 : 0.0;
+    terrMat.userData.setSnowCarveEnabled(effStrength > 0.005);
+    terrMat.userData.setSnowCarveConfig({ strength: effStrength });
+  }
+  syncSnowCarveState(effectiveGraphicsQuality === 'high');
   let dofEnabled = false;
   let simTimeScale = 1;
   const fastSimTimeScale = isMobile ? 5 : 10;
@@ -1966,6 +1973,7 @@ async function init() {
     renderer.shadowMap.enabled = !lowGraphics;
     sun.castShadow = !lowGraphics;
     hud.setGraphicsQuality(effectiveGraphicsQuality, { locked: mapMode });
+    syncSnowCarveState(highGraphics);
     // High graphics currently only enables horizon trees; keep shadow quality at 'normal'.
     // Re-enable high-tier shadows via shadowCtrl.setQuality() in web/src/shadows.js when ready:
     // shadowCtrl.setQuality(userGraphicsQuality === 'high' ? 'high' : 'normal', {
@@ -2550,6 +2558,35 @@ async function init() {
     setLowGraphics: (enabled) => setGraphicsQuality(enabled ? 'low' : 'normal'),
     isLowGraphics: () => lowGraphics,
     isUserLowGraphics: () => userGraphicsQuality === 'low',
+    setSnowCarveExperiment: (opts = {}) => {
+      const cfg = {};
+      if (opts.strength === null) {
+        snowCarveStrengthOverride = null;
+      } else if (opts.enabled === false) {
+        snowCarveStrengthOverride = 0.0;
+      } else if (Number.isFinite(opts.strength)) {
+        snowCarveStrengthOverride = opts.strength;
+      } else if (opts.enabled === true) {
+        snowCarveStrengthOverride = 1.0;
+      }
+      if (Number.isFinite(opts.hills)) cfg.hills = opts.hills;
+      if (Number.isFinite(opts.scale)) cfg.scale = opts.scale;
+      terrMat.userData.setSnowCarveConfig(cfg);
+      syncSnowCarveState(effectiveGraphicsQuality === 'high');
+      wakeMapRender();
+      return {
+        compiled: terrMat.userData.isSnowCarveCompiled(),
+        strength: terrMat.userData.snowCarveUniforms.uSnowCarveStrength.value,
+        hills: terrMat.userData.snowCarveUniforms.uSnowCarveHills.value,
+        scale: terrMat.userData.snowCarveUniforms.uSnowCarveScale.value,
+      };
+    },
+    getSnowCarveExperiment: () => ({
+      compiled: terrMat.userData.isSnowCarveCompiled(),
+      strength: terrMat.userData.snowCarveUniforms.uSnowCarveStrength.value,
+      hills: terrMat.userData.snowCarveUniforms.uSnowCarveHills.value,
+      scale: terrMat.userData.snowCarveUniforms.uSnowCarveScale.value,
+    }),
     infoBubbles,
     rotateMapByAzimuth,
     getMapShareUrl: () => buildShareMapUrl(getCurrentMapState()),
