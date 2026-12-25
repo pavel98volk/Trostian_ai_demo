@@ -1,4 +1,4 @@
-import { computeHouseAvoidPts } from './housesConfig.js';
+import { computeHouseAvoidPts, computeHouseHitBoxes } from './housesConfig.js';
 
 const ALLOWED_HTML_TAGS = new Set([
   'P',
@@ -259,6 +259,7 @@ export function registerConfiguredBubbles({
       const hh = house.height + 0.25;
       const anchorPos = applyOffsets([hx, hy + hh * 0.85, hz], b.heightOffset, b.anchorOffset);
       const avoidPts = computeHouseAvoidPts(house, b.avoidLiftIds, liftsData);
+      const hitVolume = computeHouseHitBoxes(house);
 
       infoBubbles.registerBubble({
         id: b.id,
@@ -267,6 +268,7 @@ export function registerConfiguredBubbles({
         description: b.description,
         anchorPos,
         avoidPts,
+        hitVolume,
         badges: Array.isArray(b.badges) ? b.badges : [],
         showInMapMode: b.showInMapMode !== undefined ? Boolean(b.showInMapMode) : true,
         initiallyOpen,

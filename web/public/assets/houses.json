@@ -146,7 +146,7 @@
     "multi_gable_lodge": {
       "name": "Multi-Gable Guesthouse",
       "geometry": "multi_gable_lodge",
-      "description": "Two-story cross-gable / L-shaped alpine guesthouse with intersecting snow roofs.",
+      "description": "Two-story cross-gable / T-shaped alpine guesthouse with intersecting snow roofs.",
       "defaults": {
         "size": [
           1.85,
@@ -296,7 +296,7 @@
       "size": [
         1.9,
         1.55,
-        0.35
+        0.55
       ],
       "color": "#d8b28a",
       "doorColor": "#3a2920",
@@ -1333,7 +1333,7 @@
       "doorSide": "-x"
     },
     {
-      "id": "garage_near_center",
+      "id": "snowcat_garage_center",
       "model": "shed_kiosk",
       "pos": [
         27.3,
@@ -1349,6 +1349,70 @@
       "color": "#9a9996",
       "doorColor": "#deddda",
       "flags": 14
+    },
+    {
+      "id": "center_base_high_hut_1",
+      "pos": [
+        14.03,
+        44.86
+      ],
+      "rot": 1.57,
+      "size": [
+        1.35,
+        1,
+        0.55
+      ],
+      "roofColor": "#5e5c64",
+      "doorSide": "-z"
+    },
+    {
+      "id": "center_base_high_hut_3",
+      "model": "gable_front_hut",
+      "pos": [
+        14.2,
+        47.49,
+        0.05
+      ],
+      "rot": 1.54,
+      "size": [
+        0.85,
+        0.65,
+        0.4
+      ],
+      "doorSide": "-z"
+    },
+    {
+      "id": "center_base_high_hut_2",
+      "pos": [
+        14.45,
+        46.06,
+        -0.2
+      ],
+      "rot": 0.05,
+      "size": [
+        1.35,
+        1,
+        0.6
+      ],
+      "roofColor": "#5e5c64",
+      "doorSide": "+x"
+    },
+    {
+      "id": "center_base_high_hut_1_copy",
+      "pos": [
+        16.71,
+        51.51,
+        0.1
+      ],
+      "rot": 1.54,
+      "size": [
+        1.35,
+        1,
+        0.55
+      ],
+      "color": "#c0bfbc",
+      "roofColor": "#5e5c64",
+      "doorSide": "-z"
     }
   ]
 }

@@ -11,6 +11,8 @@ const _pickRaycaster = new THREE.Raycaster();
 const _pickNdc = new THREE.Vector2();
 const _segPtRay = new THREE.Vector3();
 const _segPtSeg = new THREE.Vector3();
+const _localRay = new THREE.Ray();
+const _boxHitPt = new THREE.Vector3();
 const _candidates = Array.from({ length: 10 }, () => ({ x: 0, y: 0 }));
 const _placedPool = Array.from({ length: 16 }, () => ({ x: 0, y: 0, r: 0 }));
 
@@ -837,6 +839,7 @@ export function createInfoBubbleSystem({
     anchorPts = null,
     poleData = null,
     avoidPts = [],
+    hitVolume = null,
     badges = [],
     details = null,
     variant = 'building',
@@ -1093,6 +1096,24 @@ export function createInfoBubbleSystem({
             ? anchorVecs[0].clone()
             : new THREE.Vector3();
 
+    const normHitVolume =
+      hitVolume && Array.isArray(hitVolume.boxes) && hitVolume.boxes.length > 0
+        ? {
+            px: Number(hitVolume.pos?.[0]) || 0,
+            py: Number(hitVolume.pos?.[1]) || 0,
+            pz: Number(hitVolume.pos?.[2]) || 0,
+            cosYaw: Math.cos(hitVolume.rotation || 0),
+            sinYaw: Math.sin(hitVolume.rotation || 0),
+            boxes: hitVolume.boxes.map(
+              (b) =>
+                new THREE.Box3(
+                  new THREE.Vector3(b.min[0], b.min[1], b.min[2]),
+                  new THREE.Vector3(b.max[0], b.max[1], b.max[2])
+                )
+            ),
+          }
+        : null;
+
     const entry = {
       id,
       type: resolvedType,
@@ -1113,6 +1134,7 @@ export function createInfoBubbleSystem({
       anchorPts: anchorVecs,
       poleData: normPoles,
       avoidPts: avoidPts.map((p) => (p instanceof THREE.Vector3 ? p.clone() : new THREE.Vector3(...p))),
+      hitVolume: normHitVolume,
       maxDistance,
       el,
       mapBadgeEl,
@@ -1521,7 +1543,7 @@ export function createInfoBubbleSystem({
   }
 
   /**
-   * Picks dismissed buildings (screen-space) or dismissed lift poles (exact 3D ray-vs-segment hit).
+   * Picks dismissed buildings (exact 3D ray-vs-OBB with screen-space fallback) or dismissed lift poles (exact 3D ray-vs-segment hit).
    */
   function pickBuildingAtClientXY(clientX, clientY, camera, maxPx = 42) {
     const viewW = window.innerWidth;
@@ -1529,11 +1551,15 @@ export function createInfoBubbleSystem({
     _pickNdc.set((clientX / viewW) * 2 - 1, -(clientY / viewH) * 2 + 1);
     _pickRaycaster.setFromCamera(_pickNdc, camera);
 
-    let bestPoleId = null;
-    let bestPoleIdx = -1;
+    const ro = _pickRaycaster.ray.origin;
+    const rd = _pickRaycaster.ray.direction;
+
+    let bestRayId = null;
+    let bestRayPoleIdx = -1;
     let bestRayDist = Infinity;
 
     let bestScreenId = null;
+    let bestScreenPoleIdx = -1;
     let bestScreenDist = maxPx;
 
     for (const entry of bubbles.values()) {
@@ -1556,8 +1582,8 @@ export function createInfoBubbleSystem({
               const hitDist = camera.position.distanceTo(_segPtRay);
               if (hitDist < bestRayDist) {
                 bestRayDist = hitDist;
-                bestPoleId = entry.id;
-                bestPoleIdx = i;
+                bestRayId = entry.id;
+                bestRayPoleIdx = i;
               }
             }
           }
@@ -1579,13 +1605,41 @@ export function createInfoBubbleSystem({
           if (d < bestScreenDist) {
             bestScreenDist = d;
             bestScreenId = entry.id;
-            bestPoleIdx = i;
+            bestScreenPoleIdx = i;
           }
         }
       } else {
+        if (camera.position.distanceTo(entry.anchorPos) > entry.maxDistance) continue;
+
+        const hv = entry.hitVolume;
+        if (hv) {
+          const ox = ro.x - hv.px;
+          const oy = ro.y - hv.py;
+          const oz = ro.z - hv.pz;
+          _localRay.origin.set(
+            ox * hv.cosYaw - oz * hv.sinYaw,
+            oy,
+            ox * hv.sinYaw + oz * hv.cosYaw
+          );
+          _localRay.direction.set(
+            rd.x * hv.cosYaw - rd.z * hv.sinYaw,
+            rd.y,
+            rd.x * hv.sinYaw + rd.z * hv.cosYaw
+          );
+          for (let b = 0; b < hv.boxes.length; b++) {
+            if (_localRay.intersectBox(hv.boxes[b], _boxHitPt)) {
+              const hitDist = _localRay.origin.distanceTo(_boxHitPt);
+              if (hitDist < bestRayDist) {
+                bestRayDist = hitDist;
+                bestRayId = entry.id;
+                bestRayPoleIdx = -1;
+              }
+            }
+          }
+        }
+
         _projVec.copy(entry.anchorPos).project(camera);
         if (_projVec.z < -1 || _projVec.z > 1) continue;
-        if (camera.position.distanceTo(entry.anchorPos) > entry.maxDistance) continue;
 
         const anchorX = (_projVec.x * 0.5 + 0.5) * viewW;
         const anchorY = (-_projVec.y * 0.5 + 0.5) * viewH;
@@ -1593,14 +1647,19 @@ export function createInfoBubbleSystem({
         if (d < bestScreenDist) {
           bestScreenDist = d;
           bestScreenId = entry.id;
+          bestScreenPoleIdx = -1;
         }
       }
     }
 
-    if (bestPoleId !== null) {
-      const hitEntry = bubbles.get(bestPoleId);
-      if (hitEntry && bestPoleIdx >= 0) hitEntry.preferredPoleIdx = bestPoleIdx;
-      return bestPoleId;
+    if (bestRayId !== null) {
+      const hitEntry = bubbles.get(bestRayId);
+      if (hitEntry && bestRayPoleIdx >= 0) hitEntry.preferredPoleIdx = bestRayPoleIdx;
+      return bestRayId;
+    }
+    if (bestScreenId !== null) {
+      const hitEntry = bubbles.get(bestScreenId);
+      if (hitEntry && bestScreenPoleIdx >= 0) hitEntry.preferredPoleIdx = bestScreenPoleIdx;
     }
     return bestScreenId;
   }

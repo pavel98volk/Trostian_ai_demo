@@ -387,15 +387,16 @@ export function buildPorchLodge(ctx) {
 }
 
 /**
- * Two-story cross-gable / L-shaped alpine guesthouse (peach Center Base guesthouse, Summit Lodge).
+ * Two-story cross-gable / T-shaped alpine guesthouse (peach Center Base guesthouse, Summit Lodge).
  */
 export function buildMultiGableLodge(ctx) {
   const { L, W, H, woodGeos, wallCol, addLocalBox } = ctx;
+  const mainL = L * 0.96;
   const mainD = W * 0.62;
   const mainZ = -W * 0.16;
   const wingL = L * 0.44;
   const wingD = W * 0.64;
-  const wingX = L * 0.18;
+  const wingX = 0;
   const wingZ = W * 0.16;
   const wingH = H * 0.94;
 
@@ -403,11 +404,11 @@ export function buildMultiGableLodge(ctx) {
   addFoundation(ctx, { halfL: wingL * 0.51, halfW: wingD * 0.51, centerX: wingX, centerZ: wingZ });
 
   // Main rear volume along X
-  addLocalBox(woodGeos, 0, H * 0.5 + 0.03, mainZ, L * 0.96, H, mainD, 0, 0, 0, wallCol);
+  addLocalBox(woodGeos, 0, H * 0.5 + 0.03, mainZ, mainL, H, mainD, 0, 0, 0, wallCol);
   addConstantGableRoof(ctx, {
     centerX: 0,
     centerZ: mainZ,
-    len: L * 0.96,
+    len: mainL,
     wid: mainD,
     eaveBaseY: H + 0.02,
     pitchRad: 0.50,
@@ -417,7 +418,7 @@ export function buildMultiGableLodge(ctx) {
     chimneyOffset: [-0.24, -0.15],
   });
 
-  // Perpendicular projecting front wing along Z
+  // Centered perpendicular projecting front wing (T-leg) along Z
   addLocalBox(woodGeos, wingX, wingH * 0.5 + 0.03, wingZ, wingL, wingH, wingD, 0, 0, 0, wallCol);
   addConstantGableRoof(ctx, {
     centerX: wingX,
@@ -432,16 +433,37 @@ export function buildMultiGableLodge(ctx) {
     chimneyOffset: [0.18, 0.12],
   });
 
+  const dSide = resolveDoorSide(ctx.hut, '-x');
   addParametricWalls(ctx, {
     centerX: 0,
     centerZ: mainZ,
-    len: L * 0.96,
+    len: mainL,
     wid: mainD,
     height: H,
     defaultDoorSide: '-x',
     sides: ['-z', '-x', '+x'],
+    skipDoor: dSide === '+z' || dSide === 'none',
     twoStoryThreshold: 0.55,
   });
+
+  // Symmetric front cheeks on the main crossbar flanking the centered T-leg
+  const cheekLen = (mainL - wingL) * 0.5 - 0.04;
+  if (cheekLen > 0.14) {
+    const cheekOffX = wingL * 0.5 + 0.04 + cheekLen * 0.5;
+    for (const sx of [-1, 1]) {
+      addParametricWalls(ctx, {
+        centerX: sx * cheekOffX,
+        centerZ: mainZ,
+        len: cheekLen,
+        wid: mainD,
+        height: H,
+        sides: ['+z'],
+        skipDoor: true,
+        twoStoryThreshold: 0.55,
+      });
+    }
+  }
+
   addParametricWalls(ctx, {
     centerX: wingX,
     centerZ: wingZ,
@@ -449,10 +471,27 @@ export function buildMultiGableLodge(ctx) {
     wid: wingD,
     height: wingH,
     defaultDoorSide: '+z',
-    sides: ['+z', '-x', '+x'],
-    skipDoor: ctx.hut.doorSide === '-x',
+    sides: ['+z'],
+    skipDoor: dSide !== '+z',
     twoStoryThreshold: 0.55,
   });
+
+  const mainFrontZ = mainZ + mainD * 0.5;
+  const wingFrontZ = wingZ + wingD * 0.5;
+  const projD = wingFrontZ - mainFrontZ;
+  if (projD > 0.16) {
+    const projZ = (mainFrontZ + wingFrontZ) * 0.5;
+    addParametricWalls(ctx, {
+      centerX: wingX,
+      centerZ: projZ,
+      len: wingL,
+      wid: projD,
+      height: wingH,
+      sides: ['-x', '+x'],
+      skipDoor: true,
+      twoStoryThreshold: 0.55,
+    });
+  }
 }
 
 /**
