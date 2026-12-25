@@ -270,7 +270,7 @@ export function registerConfiguredBubbles({
         badges: Array.isArray(b.badges) ? b.badges : [],
         showInMapMode: b.showInMapMode !== undefined ? Boolean(b.showInMapMode) : true,
         initiallyOpen,
-        maxDistance: b.maxDistance ?? 21.5,
+        maxDistance: b.maxDistance ?? 86,
         seed,
       });
     } else if (b.type === 'lift') {
@@ -303,7 +303,7 @@ export function registerConfiguredBubbles({
         badges: [],
         showInMapMode: b.showInMapMode !== undefined ? Boolean(b.showInMapMode) : false,
         initiallyOpen,
-        maxDistance: b.maxDistance ?? 24,
+        maxDistance: b.maxDistance ?? 96,
         seed,
       });
     }

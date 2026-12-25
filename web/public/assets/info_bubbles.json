@@ -18,6 +18,7 @@
       "badges": [
         "pass"
       ],
+      "initiallyOpen": false,
       "avoidLiftIds": [
         1,
         8
@@ -39,7 +40,8 @@
         "food",
         "sleep"
       ],
-      "maxDistance": 28
+      "maxDistance": 28,
+      "initiallyOpen": false
     },
     {
       "id": "lift_0",
@@ -196,7 +198,8 @@
       },
       "badges": [
         "food"
-      ]
+      ],
+      "initiallyOpen": false
     },
     {
       "id": "three_little_pigs_house_2",
@@ -212,7 +215,8 @@
       },
       "badges": [
         "sleep"
-      ]
+      ],
+      "initiallyOpen": false
     },
     {
       "id": "three_little_pigs_house_3",
@@ -228,7 +232,8 @@
       },
       "badges": [
         "sleep"
-      ]
+      ],
+      "initiallyOpen": false
     },
     {
       "id": "center_base_hut_3",
@@ -244,7 +249,8 @@
       },
       "badges": [
         "equipment"
-      ]
+      ],
+      "initiallyOpen": false
     },
     {
       "id": "center_base_hut_2",
@@ -260,7 +266,8 @@
       },
       "badges": [
         "equipment"
-      ]
+      ],
+      "initiallyOpen": false
     },
     {
       "id": "summit_hut_1",
@@ -376,7 +383,8 @@
       },
       "badges": [
         "equipment"
-      ]
+      ],
+      "initiallyOpen": false
     },
     {
       "id": "minihotel_copy",
@@ -440,7 +448,8 @@
       },
       "badges": [
         "food"
-      ]
+      ],
+      "initiallyOpen": false
     },
     {
       "id": "center_slope_chalet_1",
