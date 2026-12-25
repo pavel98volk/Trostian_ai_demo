@@ -296,7 +296,8 @@
           35.5043
         ],
         "is_station": true,
-        "is_mid_station": false
+        "is_mid_station": false,
+        "height": 0.45
       },
       {
         "pos": [

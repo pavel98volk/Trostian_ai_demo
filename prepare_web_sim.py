@@ -1309,17 +1309,15 @@ def main() -> None:
     if not p_main_sub.empty:
         extra_excl_geoms.append(p_main_sub.iloc[0].geometry.buffer(3.5))
 
-    # Parked cars waiting on the Slavsko gravel road near Center bottom clearing
+    # Parked cars waiting on the Slavsko gravel road near Center bottom clearing (2 total: 1 UAZ, 1 regular)
     cars_list: list[dict[str, Any]] = []
     if slavsko_road_line is not None:
         car_specs = [
-            # (along_m, side_offset_m, flip_dir, color_hex, length_u, width_u, height_u, yaw_jitter)
-            (20.0, 0.7, False, "#4a5d42", 0.46, 0.20, 0.19, 0.05),   # Olive UAZ / 4x4 near turnaround
-            (64.0, -0.6, True, "#d8dee4", 0.45, 0.19, 0.18, -0.04),  # Light silver/white SUV facing uphill
-            (74.0, 0.65, True, "#3a526e", 0.47, 0.20, 0.19, 0.03),   # Slate blue 4x4 behind it
-            (85.0, -0.55, False, "#8c3a34", 0.44, 0.19, 0.17, -0.05), # Muted burgundy hatchback
+            # (along_m, side_offset_m, flip_dir, model, color_hex, length_u, width_u, height_u, yaw_jitter, winter_only)
+            (16.0,  0.75, False, "uaz",     "#464f3b", 0.43, 0.195, 0.215,  0.06, False),
+            (28.0,  0.70, True,  "regular", "#d8dee4", 0.45, 0.19,  0.18,  -0.04, False),
         ]
-        for along_m, side_m, flip_dir, col_hex, clen, cwid, chgt, jyaw in car_specs:
+        for along_m, side_m, flip_dir, model_kind, col_hex, clen, cwid, chgt, jyaw, winter_only in car_specs:
             if along_m + 3.0 > slavsko_road_line.length:
                 continue
             p_a = slavsko_road_line.interpolate(along_m)
@@ -1337,10 +1335,12 @@ def main() -> None:
             cars_list.append({
                 "pos": [round(v, 3) for v in m_to_three(px_m, py_m, pz_m, xc, yc)],
                 "yaw": round(yaw, 4),
+                "model": model_kind,
                 "color": col_hex,
                 "length_u": clen,
                 "width_u": cwid,
                 "height_u": chgt,
+                "winter_only": winter_only,
             })
 
     # Anatoliy Arhangelskiy memorial monument near the summit chairlift station

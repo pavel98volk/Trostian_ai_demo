@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { attachSnowSquaresShader, createSnowPlatformMaterial } from './materials.js';
 import { buildArhangelskiyMonument } from './arhangelskiyMonument.js';
+import { appendCarsGeometry } from './cars.js';
 import {
   addBoxTransformed,
-  addColoredBoxTransformed,
   addCylinderBetween,
   appendHouseGeometry,
   createBuildingWindowMaterial,
@@ -363,76 +363,14 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
     group.add(monumentCtrl.group);
   }
 
-  // --- 4. Super-Simple Waiting Cars on Slavsko Dirt/Gravel Road near Center Bottom ---
+  // --- 4. Waiting Cars (UAZ-469 + Regular) on Slavsko Dirt/Gravel Road near Center Bottom ---
   const winterCarGeos = [];
   const winterCarDarkGeos = [];
-  const carColor = new THREE.Color();
-  const carsList = landmarksData.cars || [];
-  for (let carIdx = 0; carIdx < carsList.length; carIdx++) {
-    const car = carsList[carIdx];
-    const isWinterOnlyCar = carIdx === 1 || carIdx === 2;
-    const [cx, , cz] = car.pos;
-    const yaw = car.yaw || 0;
-    const L = car.length_u || 0.45;
-    const W = car.width_u || 0.19;
-    const H = car.height_u || 0.18;
-
-    const fwdX = Math.sin(yaw);
-    const fwdZ = Math.cos(yaw);
-    const rightX = fwdZ;
-    const rightZ = -fwdX;
-    const yC = sampleTerrainY(cx, cz);
-    const yF = sampleTerrainY(cx + fwdX * 0.18, cz + fwdZ * 0.18);
-    const yB = sampleTerrainY(cx - fwdX * 0.18, cz - fwdZ * 0.18);
-    const yR = sampleTerrainY(cx + rightX * 0.08, cz + rightZ * 0.08);
-    const yL = sampleTerrainY(cx - rightX * 0.08, cz - rightZ * 0.08);
-    const pitch = Math.atan2(yB - yF, 0.36);
-    const roll = Math.atan2(yR - yL, 0.16);
-    const groundY = Math.max(yC, 0.5 * (yF + yB), 0.5 * (yL + yR));
-
-    eul.set(pitch, yaw, roll, 'YXZ');
-    const carMat = new THREE.Matrix4().compose(
-      new THREE.Vector3(cx, groundY, cz),
-      qRot.setFromEuler(eul),
-      sOne
-    );
-
-    const addCarPart = (list, lx, ly, lz, pw, ph, pd, colored = false) => {
-      mTmp.makeTranslation(lx, ly, lz);
-      mTmp.premultiply(carMat);
-      if (colored) {
-        addColoredBoxTransformed(list, pw, ph, pd, carColor, mTmp);
-      } else {
-        addBoxTransformed(list, pw, ph, pd, mTmp);
-      }
-    };
-
-    const bodyTarget = isWinterOnlyCar ? winterCarGeos : carGeos;
-    const darkTarget = isWinterOnlyCar ? winterCarDarkGeos : darkGeos;
-
-    carColor.set(car.color || '#4a5d42');
-    // Lower body + slightly set-back cabin along local +Z forward
-    addCarPart(bodyTarget, 0, H * 0.42, 0, W, H * 0.48, L, true);
-    addCarPart(bodyTarget, 0, H * 0.80, -L * 0.07, W * 0.88, H * 0.38, L * 0.54, true);
-
-    // Dark cabin glass band + 4 simple wheel blocks
-    addCarPart(darkTarget, 0, H * 0.78, -L * 0.07, W * 0.90, H * 0.24, L * 0.50);
-    const wheelR = H * 0.36;
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        addCarPart(darkTarget, sx * (W * 0.46), wheelR * 0.44, sz * (L * 0.31), W * 0.14, wheelR, wheelR * 1.15);
-      }
-    }
-
-    // Light dusting of snow on car roof + hood
-    addCarPart(snowRoofGeos, 0, H * 1.005, -L * 0.07, W * 0.82, 0.018, L * 0.48);
-
-    // Unlit headlight lenses on front (+Z) grille
-    carColor.set('#c5ccd4');
-    for (const sx of [-1, 1]) {
-      addCarPart(bodyTarget, sx * (W * 0.32), H * 0.44, L * 0.505, W * 0.18, H * 0.14, 0.015, true);
-    }
-  }
+  appendCarsGeometry(
+    landmarksData.cars || [],
+    { carGeos, darkGeos, snowRoofGeos, winterCarGeos, winterCarDarkGeos },
+    sampleTerrainY
+  );
 
   // Build merged static meshes
   let woodMesh = null;

@@ -322,10 +322,11 @@
     {
       "id": "center_base_small_hut",
       "pos": [
-        27.55,
-        36.85
+        24.36,
+        35.07,
+        -0.11
       ],
-      "rot": -1.35,
+      "rot": 0.14,
       "size": [
         0.34,
         0.34,
@@ -333,6 +334,7 @@
       ],
       "color": "#c9c4ba",
       "doorColor": "#4a3326",
+      "doorSide": "-z",
       "flags": 14,
       "note": "Tiny grey-white windowless hut near Center blue T-bar portal"
     },
