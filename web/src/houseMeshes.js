@@ -1,5 +1,11 @@
 import * as THREE from 'three';
-import { DEFAULT_HOUSE_FLAGS, HOUSE_FLAGS, resolveHousesData } from './housesConfig.js';
+import {
+  DEFAULT_HOUSE_FLAGS,
+  HOUSE_FLAGS,
+  WINDOW_LIGHT_ON_MIN_H,
+  resolveHousesData,
+  rollHouseLightOnHour,
+} from './housesConfig.js';
 import {
   HUT_DOOR_COL,
   HUT_SLATE_COL,
@@ -31,6 +37,87 @@ const SUMMIT_WHITE_WALL_COL = new THREE.Color('#d2cdc4');
 const SUMMIT_DARK_GABLE_COL = new THREE.Color('#2c2825');
 const SUMMIT_ROOF_SLATE_COL = new THREE.Color('#8c847c');
 const SUMMIT_UNDER_COL = new THREE.Color('#26221f');
+const WINDOW_UNLIT_COLOR = 0x262c34;
+const WINDOW_EMISSIVE_COLOR = 0xe89b2d;
+
+export function mergeWindowGeometriesList(geos) {
+  const out = mergeGeometriesList(geos);
+  const lightOn = new Float32Array(out.attributes.position.count);
+  let vo = 0;
+  for (const g of geos) {
+    const c = g.attributes.position.count;
+    const attr = g.attributes.aLightOnHour;
+    if (attr) {
+      lightOn.set(attr.array, vo);
+    } else {
+      lightOn.fill(WINDOW_LIGHT_ON_MIN_H, vo, vo + c);
+    }
+    vo += c;
+  }
+  out.setAttribute('aLightOnHour', new THREE.BufferAttribute(lightOn, 1));
+  return out;
+}
+
+function stampLightOnHour(geo, lightOnHour) {
+  const n = geo.attributes.position.count;
+  const arr = new Float32Array(n);
+  arr.fill(lightOnHour);
+  geo.setAttribute('aLightOnHour', new THREE.BufferAttribute(arr, 1));
+  return geo;
+}
+
+export function createBuildingWindowMaterial({ initialTimeH = 20.0, initialGlow = 1.6 } = {}) {
+  const mat = new THREE.MeshStandardMaterial({
+    color: WINDOW_UNLIT_COLOR,
+    emissive: WINDOW_EMISSIVE_COLOR,
+    emissiveIntensity: initialGlow,
+    roughness: 0.32,
+    metalness: 0.14,
+  });
+
+  const uWinTimeH = { value: initialTimeH };
+
+  mat.customProgramCacheKey = () => 'building_window_tod_v2';
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWinTimeH = uWinTimeH;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        attribute float aLightOnHour;
+        varying float vLightOnHour;`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vLightOnHour = aLightOnHour;`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uWinTimeH;
+        varying float vLightOnHour;`
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        totalEmissiveRadiance *= step(vLightOnHour, uWinTimeH);`
+      );
+  };
+
+  return {
+    mat,
+    setNightGlow(intensity, hours) {
+      mat.emissiveIntensity = intensity;
+      if (Number.isFinite(hours)) {
+        uWinTimeH.value = hours;
+      }
+    },
+  };
+}
 
 export function mergeGeometriesList(geos) {
   let totalV = 0;
@@ -258,7 +345,7 @@ const _hutDoorCol = new THREE.Color();
  * When `localOrigin` is true, vertices are emitted around (0, 0, 0) with yaw 0
  * so a parent THREE.Group can hold the world transform.
  */
-export function appendHouseGeometry(hut, hutIdx, targets, { localOrigin = false, sampleTerrainY = null } = {}) {
+function appendHouseGeometryInner(hut, hutIdx, targets, { localOrigin = false, sampleTerrainY = null } = {}) {
   const { woodGeos, darkGeos, snowRoofGeos, windowGeos, chimneyOrigins = null } = targets;
   const [hx, rawY, hz] = hut.pos;
   const hy = typeof sampleTerrainY === 'function'
@@ -689,6 +776,22 @@ export function appendHouseGeometry(hut, hutIdx, targets, { localOrigin = false,
   buildGableHut(ctx);
 }
 
+export function appendHouseGeometry(hut, hutIdx, targets, opts = {}) {
+  const { windowGeos } = targets;
+  const winStartIdx = windowGeos.length;
+  const hasLights = hut.lights !== false;
+  try {
+    appendHouseGeometryInner(hut, hutIdx, targets, opts);
+  } finally {
+    if (hasLights && windowGeos.length > winStartIdx) {
+      const lightOnHour = Number.isFinite(hut.lightOnHour) ? hut.lightOnHour : rollHouseLightOnHour();
+      for (let i = winStartIdx; i < windowGeos.length; i++) {
+        stampLightOnHour(windowGeos[i], lightOnHour);
+      }
+    }
+  }
+}
+
 export function createHouseMaterials() {
   const woodMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -706,20 +809,16 @@ export function createHouseMaterials() {
     roughness: 0.62,
     metalness: 0.02,
   });
-  const windowMat = new THREE.MeshStandardMaterial({
-    color: 0xffd794,
-    emissive: 0xe89b2d,
-    emissiveIntensity: 0.45,
-    roughness: 0.3,
-  });
+  const winMatCtrl = createBuildingWindowMaterial();
+  const windowMat = winMatCtrl.mat;
 
   return {
     woodMat,
     darkMat,
     snowRoofMat,
     windowMat,
-    setNightGlow(intensity) {
-      windowMat.emissiveIntensity = intensity;
+    setNightGlow(intensity, hours) {
+      winMatCtrl.setNightGlow(intensity, hours);
     },
     setSnowVisible(visible) {
       snowRoofMat.visible = Boolean(visible);
@@ -772,7 +871,7 @@ function populateHouseGroup(group, house, houseIdx, sharedMats, snowVisible = tr
     group.add(m);
   }
   if (windowGeos.length > 0) {
-    const m = tagMesh(new THREE.Mesh(mergeGeometriesList(windowGeos), sharedMats.windowMat), 'window');
+    const m = tagMesh(new THREE.Mesh(mergeWindowGeometriesList(windowGeos), sharedMats.windowMat), 'window');
     group.add(m);
   }
 

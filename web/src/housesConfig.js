@@ -11,6 +11,13 @@ export const HOUSE_FLAGS = Object.freeze({
 
 export const DEFAULT_HOUSE_FLAGS = HOUSE_FLAGS.LIGHTS_AND_SMOKE | HOUSE_FLAGS.FOUNDATION; // 3
 
+export const WINDOW_LIGHT_ON_MIN_H = 17.5; // 17:30
+export const WINDOW_LIGHT_ON_MAX_H = 18.5; // 18:30
+
+export function rollHouseLightOnHour() {
+  return WINDOW_LIGHT_ON_MIN_H + Math.random() * (WINDOW_LIGHT_ON_MAX_H - WINDOW_LIGHT_ON_MIN_H);
+}
+
 export function resolveHousesData(housesConfig, sampleTerrainY) {
   const models = housesConfig?.models && typeof housesConfig.models === 'object' ? housesConfig.models : {};
   const defaultModel = housesConfig?.defaultModel || '';
@@ -75,6 +82,7 @@ export function resolveHousesData(housesConfig, sampleTerrainY) {
       noChimney,
       smoke,
       foundation,
+      lightOnHour: rollHouseLightOnHour(),
       disabled: Boolean(raw.disabled),
       osm_id: Number.isFinite(raw.osm_id) ? raw.osm_id : 0,
       note: raw.note || '',

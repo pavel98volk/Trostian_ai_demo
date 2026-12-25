@@ -795,8 +795,8 @@ async function init() {
     landmarksCtrl.setTimeColors(tod.fogColor, sEffectTint);
     if (streamsWater) streamsWater.setLighting(tod.fogColor, sEffectTint);
     if (horizonTreesCtrl) horizonTreesCtrl.setTimeColors(tod);
-    landmarksCtrl.setNightGlow(tod.windowEmissive);
-    if (editableHouses) editableHouses.setNightGlow(tod.windowEmissive);
+    landmarksCtrl.setNightGlow(tod.windowEmissive, tod.hours);
+    if (editableHouses) editableHouses.setNightGlow(tod.windowEmissive, tod.hours);
     if (skiersCtrl) skiersCtrl.setNightGlow(tod.windowEmissive);
     shadowCtrl.setStaticShadowStrength(lowGraphics ? 0.0 : tod.staticShadowStrength);
 

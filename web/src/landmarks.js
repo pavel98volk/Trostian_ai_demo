@@ -6,8 +6,10 @@ import {
   addColoredBoxTransformed,
   addCylinderBetween,
   appendHouseGeometry,
+  createBuildingWindowMaterial,
   mergeColoredGeometriesList,
   mergeGeometriesList,
+  mergeWindowGeometriesList,
 } from './houseMeshes.js';
 
 const SMOKE_VERTEX_SHADER = /* glsl */ `
@@ -364,7 +366,6 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
   // --- 4. Super-Simple Waiting Cars on Slavsko Dirt/Gravel Road near Center Bottom ---
   const winterCarGeos = [];
   const winterCarDarkGeos = [];
-  const winterCarHeadlightGeos = [];
   const carColor = new THREE.Color();
   const carsList = landmarksData.cars || [];
   for (let carIdx = 0; carIdx < carsList.length; carIdx++) {
@@ -408,7 +409,6 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
 
     const bodyTarget = isWinterOnlyCar ? winterCarGeos : carGeos;
     const darkTarget = isWinterOnlyCar ? winterCarDarkGeos : darkGeos;
-    const headTarget = isWinterOnlyCar ? winterCarHeadlightGeos : windowGeos;
 
     carColor.set(car.color || '#4a5d42');
     // Lower body + slightly set-back cabin along local +Z forward
@@ -427,9 +427,10 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
     // Light dusting of snow on car roof + hood
     addCarPart(snowRoofGeos, 0, H * 1.005, -L * 0.07, W * 0.82, 0.018, L * 0.48);
 
-    // Tiny warm headlight dots on front (+Z) grille
+    // Unlit headlight lenses on front (+Z) grille
+    carColor.set('#c5ccd4');
     for (const sx of [-1, 1]) {
-      addCarPart(headTarget, sx * (W * 0.32), H * 0.44, L * 0.505, W * 0.18, H * 0.14, 0.015);
+      addCarPart(bodyTarget, sx * (W * 0.32), H * 0.44, L * 0.505, W * 0.18, H * 0.14, 0.015, true);
     }
   }
 
@@ -476,15 +477,13 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
   }
 
   let windowMat = null;
+  let setWindowNightGlow = null;
   let windowMesh = null;
   if (windowGeos.length > 0) {
-    windowMat = new THREE.MeshStandardMaterial({
-      color: 0xffd794,
-      emissive: 0xe89b2d,
-      emissiveIntensity: 0.45,
-      roughness: 0.3,
-    });
-    windowMesh = new THREE.Mesh(mergeGeometriesList(windowGeos), windowMat);
+    const winMatCtrl = createBuildingWindowMaterial();
+    windowMat = winMatCtrl.mat;
+    setWindowNightGlow = winMatCtrl.setNightGlow;
+    windowMesh = new THREE.Mesh(mergeWindowGeometriesList(windowGeos), windowMat);
     group.add(windowMesh);
   }
 
@@ -556,10 +555,6 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
     wDarkMesh.receiveShadow = true;
     winterCarsGroup.add(wDarkMesh);
   }
-  if (winterCarHeadlightGeos.length > 0 && windowMat) {
-    const wHeadMesh = new THREE.Mesh(mergeGeometriesList(winterCarHeadlightGeos), windowMat);
-    winterCarsGroup.add(wHeadMesh);
-  }
   group.add(winterCarsGroup);
 
   let smokeMat = null;
@@ -583,9 +578,9 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
     }
   }
 
-  function setNightGlow(intensity) {
-    if (windowMat) {
-      windowMat.emissiveIntensity = intensity;
+  function setNightGlow(intensity, hours) {
+    if (setWindowNightGlow) {
+      setWindowNightGlow(intensity, hours);
     }
   }
 
