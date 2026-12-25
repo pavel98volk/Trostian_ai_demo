@@ -30,6 +30,7 @@ import { buildMedicsSimulation } from './medics.js';
 import { buildBilberryShrubs } from './shrubs.js';
 import { createViewCuller } from './culling.js';
 import { buildChunkedForest } from './forest.js';
+import { buildHorizonTrees } from './horizonTrees.js';
 import { createShadowSystem } from './shadows.js';
 import { createMacroDofEffect } from './macroDof.js';
 import { buildMapOverlay, MAP_AZIMUTH_RAD, MAP_POLAR_RAD } from './mapOverlay.js';
@@ -375,11 +376,8 @@ async function init() {
   }
 
   // 2. Real GEM-15 Carpathian Horizon Extension
-  const { nVerts: nHorV, positions: hPos, forest: hForest, indices: horIdx } = decodeHorizon(
-    horizonBuf,
-    widthU,
-    heightU
-  );
+  const horizonData = decodeHorizon(horizonBuf, widthU, heightU);
+  const { nVerts: nHorV, positions: hPos, forest: hForest, indices: horIdx } = horizonData;
   const hCol = new Float32Array(nHorV * 3);
   const hSumCol = new Float32Array(nHorV * 3);
   const cSnow = new THREE.Color('#eef4fb');
@@ -411,6 +409,22 @@ async function init() {
   horMesh.receiveShadow = true;
   scene.add(horMesh);
 
+  let horizonTreesCtrl = null;
+  function ensureHorizonTrees() {
+    if (horizonTreesCtrl) return horizonTreesCtrl;
+    horizonTreesCtrl = buildHorizonTrees({
+      horizonData,
+      widthU,
+      heightU,
+      isMobile,
+      sunDir,
+      summerTUniform: horMat.userData.summerTUniform,
+    });
+    horizonTreesCtrl.setTimeColors(evaluateTimeOfDay(currentTimeH, seasonProgress));
+    scene.add(horizonTreesCtrl.group);
+    return horizonTreesCtrl;
+  }
+
   // 3. Spatially Chunked Carpathian Spruce Forest (base_trees + gap-filling extra_trees)
   const treesData = decodeTreesCompact(treesBuf, chunksMeta);
   const forestCtrl = buildChunkedForest({
@@ -425,7 +439,7 @@ async function init() {
   // 4. Blue/Red Chairlift, S-Bar Seats & Blue П-Shaped Bugels (with Far West ghost lift)
   const metalMat = createOldPaintedMetalMaterial();
   const ghostMat = createGhostMaterial();
-  const liftsCtrl = buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat, {
+  let liftsCtrl = buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat, {
     sampleTerrainNormal,
     snowMixUniform: terrMat.userData.snowMixUniform,
     sunDirUniform: terrMat.userData.sunDirUniform,
@@ -509,8 +523,9 @@ async function init() {
   let seasonProgress = 0.0;
   let savedSeasonTimeH = DEFAULT_TIME_H;
   let shrubsCtrl = null;
-  let userLowGraphics = false;
-  let lowGraphics = startInMapMode;
+  let userGraphicsQuality = 'normal';
+  let effectiveGraphicsQuality = startInMapMode ? 'low' : userGraphicsQuality;
+  let lowGraphics = effectiveGraphicsQuality === 'low';
   let dofEnabled = false;
   let simTimeScale = 1;
   const fastSimTimeScale = isMobile ? 5 : 10;
@@ -576,11 +591,11 @@ async function init() {
     onFollowDog: () => enterFollowDogMode(),
     onFollowMedic: () => enterFollowMedicMode(),
     onSwitchSeason: () => triggerSeasonSwitch(),
-    onToggleLowGraphics: () => setLowGraphics(!userLowGraphics),
+    onGraphicsQualityChange: (q) => setGraphicsQuality(q),
     onResetMapView: () => enterMapMode({ immediate: false }),
     onRotateMap: (deltaRad) => rotateMapByAzimuth(deltaRad),
   });
-  hud.setLowGraphicsActive(lowGraphics);
+  hud.setGraphicsQuality(effectiveGraphicsQuality, { locked: startInMapMode });
   hud.setSpeedScale(simTimeScale, fastSimTimeScale);
 
   function dispatch_medics(person) {
@@ -779,6 +794,7 @@ async function init() {
     if (sprayCtrl) sprayCtrl.setTimeColors(tod.fogColor, sEffectTint);
     landmarksCtrl.setTimeColors(tod.fogColor, sEffectTint);
     if (streamsWater) streamsWater.setLighting(tod.fogColor, sEffectTint);
+    if (horizonTreesCtrl) horizonTreesCtrl.setTimeColors(tod);
     landmarksCtrl.setNightGlow(tod.windowEmissive);
     if (editableHouses) editableHouses.setNightGlow(tod.windowEmissive);
     if (skiersCtrl) skiersCtrl.setNightGlow(tod.windowEmissive);
@@ -1015,7 +1031,7 @@ async function init() {
     mapMode = true;
     syncControlsEnabled();
     activeEditor?.onMapModeChange?.(true);
-    applyEffectiveLowGraphics({ skipForestBake: true });
+    applyEffectiveGraphics({ skipForestBake: true });
     hud.setMapModeActive(true);
     setSimulationVisible(false);
     renderer.domElement.style.cursor = 'grab';
@@ -1101,7 +1117,7 @@ async function init() {
     }
     restore3DControls();
     syncControlsEnabled();
-    applyEffectiveLowGraphics();
+    applyEffectiveGraphics();
     if (simInitialized) {
       setSimulationVisible(true);
     }
@@ -1879,22 +1895,38 @@ async function init() {
     }
   }
 
-  function applyEffectiveLowGraphics({ skipForestBake = false } = {}) {
+  function applyEffectiveGraphics({ skipForestBake = false } = {}) {
     wakeMapRender();
-    lowGraphics = userLowGraphics || mapMode;
+    effectiveGraphicsQuality = mapMode ? 'low' : userGraphicsQuality;
+    lowGraphics = effectiveGraphicsQuality === 'low';
+    const highGraphics = effectiveGraphicsQuality === 'high';
     renderer.shadowMap.enabled = !lowGraphics;
     sun.castShadow = !lowGraphics;
-    hud.setLowGraphicsActive(lowGraphics);
+    hud.setGraphicsQuality(effectiveGraphicsQuality, { locked: mapMode });
+    // High graphics currently only enables horizon trees; keep shadow quality at 'normal'.
+    // Re-enable high-tier shadows via shadowCtrl.setQuality() in web/src/shadows.js when ready:
+    // shadowCtrl.setQuality(userGraphicsQuality === 'high' ? 'high' : 'normal', {
+    //   forestCtrl,
+    //   rebake: !lowGraphics && !skipForestBake,
+    // });
+    if (highGraphics) {
+      const ht = ensureHorizonTrees();
+      ht.group.visible = true;
+    } else if (horizonTreesCtrl) {
+      horizonTreesCtrl.group.visible = false;
+    }
     applyTimeOfDay(currentTimeH, {
       immediateBake: !lowGraphics && !skipForestBake,
       skipForestBake: lowGraphics || skipForestBake,
     });
   }
 
-  function setLowGraphics(enabled) {
-    userLowGraphics = Boolean(enabled);
-    framePacer.setEnabled(!perfEnabled && userLowGraphics);
-    applyEffectiveLowGraphics();
+  function setGraphicsQuality(quality) {
+    const next = quality === 'low' || quality === 'high' ? quality : 'normal';
+    if (next === userGraphicsQuality) return;
+    userGraphicsQuality = next;
+    framePacer.setEnabled(!perfEnabled && userGraphicsQuality === 'low');
+    applyEffectiveGraphics();
   }
 
   // Cancel scripted glide immediately if the user grabs the camera
@@ -2381,7 +2413,7 @@ async function init() {
       return skiGraph ? skiGraph.routes.length : 0;
     },
     nLifts: liftsData.length,
-    setLiftActive: liftsCtrl.setLiftActive,
+    setLiftActive: (liftId, active, opts) => liftsCtrl.setLiftActive(liftId, active, opts),
     switchSeason: triggerSeasonSwitch,
     getSeason: () => currentSeason,
     getShrubCount: () => shrubsCtrl?.totalShrubs ?? 0,
@@ -2406,6 +2438,7 @@ async function init() {
     getTerrainStats: () => terrainCtrl.stats,
     getTerrainLodStats: () => terrainCtrl.getLodStats(),
     getTreeLodStats: () => forestCtrl.getLodStats(),
+    getHorizonTreesStats: () => (horizonTreesCtrl ? horizonTreesCtrl.getStats() : null),
     getMacroDofState: () => macroDof.getState(),
     getPerfSnapshot: () =>
       profiler
@@ -2435,6 +2468,9 @@ async function init() {
             terrainCtrl,
             streamsWater,
             forestCtrl,
+            get horizonTreesCtrl() {
+              return horizonTreesCtrl;
+            },
             get shrubsCtrl() {
               return shrubsCtrl;
             },
@@ -2446,9 +2482,12 @@ async function init() {
     setTimeScale: setSimTimeScale,
     getTimeScale: () => simTimeScale,
     getSimTimeSec: () => simTimeSec,
-    setLowGraphics,
+    setGraphicsQuality,
+    getGraphicsQuality: () => effectiveGraphicsQuality,
+    getUserGraphicsQuality: () => userGraphicsQuality,
+    setLowGraphics: (enabled) => setGraphicsQuality(enabled ? 'low' : 'normal'),
     isLowGraphics: () => lowGraphics,
-    isUserLowGraphics: () => userLowGraphics,
+    isUserLowGraphics: () => userGraphicsQuality === 'low',
     infoBubbles,
     rotateMapByAzimuth,
     getMapShareUrl: () => buildShareMapUrl(getCurrentMapState()),
@@ -2597,7 +2636,7 @@ async function init() {
     if (fpsElapsed >= 1000) {
       const fps = Math.round((fpsFrameCount * 1000) / fpsElapsed);
       const isGood = fps >= 59;
-      const isCappedMode = userLowGraphics && !perfEnabled;
+      const isCappedMode = userGraphicsQuality === 'low' && !perfEnabled;
       const label = isCappedMode && isGood ? '60+ fps' : `${fps} fps`;
       hud.setFpsText(label, { isGood });
       fpsFrameCount = 0;
@@ -2609,6 +2648,9 @@ async function init() {
     viewCuller.updateFromCamera(camera);
     terrainCtrl.updateVisibility(viewCuller, { forceLow: forceLowLod });
     forestCtrl.updateVisibility(viewCuller, { forceLow: forceLowLod });
+    if (horizonTreesCtrl && horizonTreesCtrl.group.visible) {
+      horizonTreesCtrl.updateVisibility(viewCuller);
+    }
     if (shrubsCtrl && shrubsCtrl.group.visible) {
       shrubsCtrl.updateVisibility(viewCuller);
     }
@@ -3173,6 +3215,44 @@ async function init() {
       window.location.href = nextUrl.toString();
     };
     if (editorKind === 'houses') {
+      const rebuildLifts = () => {
+        const prevCenterConfig = liftsCtrl.centerConfig ? { ...liftsCtrl.centerConfig } : undefined;
+        const prevActive = new Map();
+        for (const ls of liftsCtrl.liftSimData || []) {
+          prevActive.set(ls.id, ls.active);
+        }
+        liftsCtrl.dispose?.();
+        liftsCtrl = buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat, {
+          sampleTerrainNormal,
+          snowMixUniform: terrMat.userData.snowMixUniform,
+          sunDirUniform: terrMat.userData.sunDirUniform,
+          enableExpPoleShader: ENABLE_CENTER_EXPERIMENT_SLEIGHER,
+          ...(prevCenterConfig ? { centerConfig: prevCenterConfig } : {}),
+        });
+        for (const [id, active] of prevActive.entries()) {
+          liftsCtrl.setLiftActive(id, active);
+        }
+        const snowMix = terrMat.userData.snowMixUniform.value;
+        liftsCtrl.setSnowVisible(snowMix > 0.35);
+        liftsCtrl.setSeason(currentSeason === 'summer' ? 'summer' : 'winter');
+        const tod = evaluateTimeOfDay(currentTimeH, seasonProgress);
+        liftsCtrl.setTimeColors(tod.fogColor, tod.trailTint, tod.sunIntensity);
+        scene.add(liftsCtrl.group);
+        shadowCtrl.attachToScene(liftsCtrl.group);
+        liftsCtrl.updateCarrierVisuals(viewCuller);
+        wakeMapRender();
+        infoBubbles.clearAll();
+        registerConfiguredBubbles({
+          infoBubbles,
+          bubblesConfig: infoBubblesConfig,
+          housesById: editableHouses.getResolvedByIdMap(),
+          landmarksData,
+          liftsData,
+          liftsCtrl,
+          sampleTerrainY,
+        });
+        return liftsCtrl;
+      };
       const { initHouseEditor } = await import('./editor/houseEditor.js');
       activeEditor = initHouseEditor({
         scene,
@@ -3180,6 +3260,9 @@ async function init() {
         renderer,
         terrainCtrl,
         editableHouses,
+        liftsData,
+        getLiftsCtrl: () => liftsCtrl,
+        rebuildLifts,
         sampleTerrainY,
         hud,
         focusOnWorldPos,

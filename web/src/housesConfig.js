@@ -4,7 +4,9 @@
 
 export const HOUSE_FLAGS = Object.freeze({
   LIGHTS_AND_SMOKE: 1 << 0, // 1: lit amber windows + chimney smoke
-  FOUNDATION: 1 << 1, // 2: stone foundation plinth
+  FOUNDATION: 1 << 1, // 2: foundation plinth / stilts
+  NO_WINDOWS: 1 << 2, // 4: hide windows
+  NO_CHIMNEY: 1 << 3, // 8: hide chimney
 });
 
 export const DEFAULT_HOUSE_FLAGS = HOUSE_FLAGS.LIGHTS_AND_SMOKE | HOUSE_FLAGS.FOUNDATION; // 3
@@ -33,8 +35,16 @@ export function resolveHousesData(housesConfig, sampleTerrainY) {
     const defaultFlags = Number.isInteger(defaults.flags) ? defaults.flags : DEFAULT_HOUSE_FLAGS;
     const flags = Number.isInteger(raw.flags) ? raw.flags : defaultFlags;
     const lights = Boolean(flags & HOUSE_FLAGS.LIGHTS_AND_SMOKE);
-    const smoke = lights;
-    const foundation = Boolean(flags & HOUSE_FLAGS.FOUNDATION);
+    const noWindows = Boolean(flags & HOUSE_FLAGS.NO_WINDOWS);
+    const noChimney = Boolean(flags & HOUSE_FLAGS.NO_CHIMNEY);
+    const smoke = lights && !noChimney;
+    const rawFoundationStyle = raw.foundationStyle ?? defaults.foundationStyle ?? null;
+    const flagFoundation = Boolean(flags & HOUSE_FLAGS.FOUNDATION);
+    const foundationStyle = rawFoundationStyle ?? (flagFoundation ? 'stone' : 'none');
+    const foundation = flagFoundation && foundationStyle !== 'none';
+    const doorOffset = Number.isFinite(raw.doorOffset)
+      ? raw.doorOffset
+      : (Number.isFinite(defaults.doorOffset) ? defaults.doorOffset : 0);
 
     const x = Number(raw.pos?.[0]) || 0;
     const z = Number(raw.pos?.[1]) || 0;
@@ -54,8 +64,15 @@ export function resolveHousesData(housesConfig, sampleTerrainY) {
       width: Number.isFinite(size?.[1]) ? size[1] : defSize[1],
       height: Number.isFinite(size?.[2]) ? size[2] : defSize[2],
       wallColor: raw.color ?? defaults.color ?? null,
+      doorColor: raw.doorColor ?? defaults.doorColor ?? null,
+      roofColor: raw.roofColor ?? defaults.roofColor ?? null,
+      doorSide: raw.doorSide ?? defaults.doorSide ?? 'auto',
+      doorOffset,
+      foundationStyle,
       flags,
       lights,
+      noWindows,
+      noChimney,
       smoke,
       foundation,
       disabled: Boolean(raw.disabled),

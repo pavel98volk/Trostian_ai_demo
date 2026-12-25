@@ -683,6 +683,13 @@
   align-items: center;
 }
 
+.house-range-val {
+  float: right;
+  font-variant-numeric: tabular-nums;
+  color: rgba(252, 211, 77, 0.9);
+  margin-left: 6px;
+}
+
 .house-checks {
   display: flex;
   flex-direction: column;
@@ -696,6 +703,12 @@
   gap: 8px;
   font-size: 12.5px;
   cursor: pointer;
+}
+
+.house-check input[type="checkbox"] {
+  width: auto;
+  flex-shrink: 0;
+  margin: 0;
 }
 
 .house-inspector-actions {
@@ -998,4 +1011,415 @@
 .popup-mode-btn.is-active {
   background: #0284c7;
   color: #ffffff;
+}
+
+/* ── Lift Pylon Inspector ─────────────────────────────────────────────────── */
+.pylon-inspector {
+  width: 300px;
+}
+
+.pylon-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.pylon-title {
+  color: #7dd3fc;
+}
+
+.pylon-subtitle {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(208, 222, 238, 0.72);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pylon-lift-type-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+
+.pylon-lift-type-row label {
+  font-size: 11px;
+  font-weight: 700;
+  color: rgba(186, 230, 253, 0.85);
+  white-space: nowrap;
+}
+
+.pylon-lift-type-row select {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 7px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(8, 14, 24, 0.76);
+  color: #f4f8fc;
+  font-size: 12px;
+  font-weight: 600;
+  outline: none;
+}
+
+.pylon-lift-type-row select:focus {
+  border-color: rgba(56, 189, 248, 0.8);
+}
+
+.pylon-nav-row {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) 30px;
+  gap: 5px;
+  align-items: center;
+}
+
+.pylon-nav-btn {
+  padding: 5px 0;
+  justify-content: center;
+  font-weight: 800;
+}
+
+.pylon-nav-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.pylon-nav-row select {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 6px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(8, 14, 24, 0.72);
+  color: #f4f8fc;
+  font-size: 12px;
+  outline: none;
+}
+
+.pylon-nav-row select:focus {
+  border-color: rgba(56, 189, 248, 0.75);
+}
+
+.pylon-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pylon-section[hidden] {
+  display: none !important;
+}
+
+.pylon-gizmo-modes {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.pylon-inspector .house-gizmo-btn.is-active {
+  background: rgba(56, 189, 248, 0.28);
+  color: #e0f2fe;
+}
+
+.pylon-inspector .house-field input:focus,
+.pylon-inspector .house-field select:focus {
+  border-color: rgba(56, 189, 248, 0.75);
+}
+
+.pylon-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pylon-default-hint {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: rgba(186, 230, 253, 0.72);
+}
+
+.pylon-height-row {
+  display: grid;
+  grid-template-columns: 64px 1fr auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.pylon-rot-row {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  gap: 6px;
+  align-items: center;
+}
+
+.pylon-height-row input[type="range"],
+.pylon-rot-row input[type="range"] {
+  padding: 0;
+  border: none;
+  background: transparent;
+  accent-color: #38bdf8;
+  cursor: pointer;
+}
+
+.pylon-height-row .editor-btn {
+  padding: 5px 8px;
+  font-size: 11px;
+}
+
+.pylon-mini-reset {
+  padding: 2px 7px;
+  font-size: 10.5px;
+}
+
+.pylon-type-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.pylon-type-seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 2px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.pylon-type-btn {
+  padding: 5px 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: rgba(235, 242, 250, 0.76);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pylon-type-btn.is-active {
+  background: rgba(56, 189, 248, 0.3);
+  color: #f0f9ff;
+}
+
+.pylon-type-row .editor-btn {
+  padding: 5px 8px;
+  font-size: 11px;
+}
+
+.pylon-meta {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(208, 222, 238, 0.68);
+  padding-top: 2px;
+}
+
+.pylon-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.pylon-badges:empty {
+  display: none;
+}
+
+.pylon-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #bae6fd;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.pylon-big-slider-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(8, 14, 24, 0.6);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+
+.pylon-big-slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pylon-big-slider-head label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #e0f2fe;
+}
+
+.pylon-u-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.pylon-u-input-wrap input {
+  width: 74px;
+  padding: 5px 7px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(12, 24, 40, 0.85);
+  color: #f0f9ff;
+  font-size: 16px;
+  font-weight: 800;
+  text-align: right;
+  outline: none;
+}
+
+.pylon-u-unit {
+  font-size: 14px;
+  font-weight: 800;
+  color: #7dd3fc;
+}
+
+.pylon-big-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  outline: none;
+  cursor: pointer;
+}
+
+.pylon-big-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #38bdf8;
+  border: 2px solid #f0f9ff;
+  box-shadow: 0 2px 10px rgba(56, 189, 248, 0.55);
+  cursor: pointer;
+}
+
+.pylon-big-range::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #38bdf8;
+  border: 2px solid #f0f9ff;
+  box-shadow: 0 2px 10px rgba(56, 189, 248, 0.55);
+  cursor: pointer;
+}
+
+.pylon-u-bounds {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(186, 230, 253, 0.7);
+  text-align: right;
+}
+
+.pylon-lat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.05);
+  font-size: 11.5px;
+  color: rgba(224, 234, 244, 0.8);
+}
+
+.pylon-lat-row[hidden] {
+  display: none !important;
+}
+
+.pylon-lat-row .editor-btn {
+  padding: 4px 9px;
+  font-size: 11px;
+}
+
+.pylon-manage-row {
+  display: flex;
+  gap: 6px;
+}
+
+.pylon-add-btn {
+  flex: 1 1 auto;
+  justify-content: center;
+  border-color: rgba(56, 189, 248, 0.42);
+  background: rgba(56, 189, 248, 0.14);
+  color: #e0f2fe;
+}
+
+.pylon-add-btn:hover {
+  background: rgba(56, 189, 248, 0.24);
+}
+
+.pylon-manage-row [hidden] {
+  display: none !important;
+}
+
+.pylon-ramp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  background: rgba(8, 14, 24, 0.52);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+}
+
+.pylon-ramp-card[hidden],
+.pylon-ramp-fields[hidden],
+.pylon-ramp-head [hidden] {
+  display: none !important;
+}
+
+.pylon-ramp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pylon-ramp-head label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #e0f2fe;
+}
+
+.pylon-ramp-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pylon-ramp-u-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+  align-items: center;
+}
+
+.pylon-ramp-u-row .pylon-u-input-wrap input {
+  width: 64px;
+  font-size: 13px;
+  padding: 4px 6px;
+}
+
+.pylon-ramp-u-row input[type="range"] {
+  padding: 0;
+  border: none;
+  background: transparent;
+  accent-color: #38bdf8;
+  cursor: pointer;
 }

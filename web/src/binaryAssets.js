@@ -148,6 +148,13 @@ export function decodeHorizon(buf, widthU, heightU) {
   return {
     nGrid,
     nVerts,
+    x0,
+    x1,
+    z0,
+    z1,
+    yMin,
+    yMax,
+    yU16,
     positions,
     forest,
     indices: tmpIndices.slice(0, cursor),

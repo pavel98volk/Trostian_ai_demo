@@ -29,11 +29,11 @@ export function showEditorChooser() {
           <path d="M9.5 21v-6h5v6" />
         </svg>
       </div>
-      <div class="editor-choice-title">Houses Editor</div>
+      <div class="editor-choice-title">Houses &amp; Lifts Editor</div>
       <p class="editor-choice-desc">
-        Place new 3D huts on the mountain, rotate, scale, move, customize properties, and export <code>houses.json</code>.
+        Place and edit 3D huts and ski lift pylons on the mountain, then export <code>houses.json</code> and <code>lifts_sim.json</code>.
       </p>
-      <span class="editor-choice-cta">Open Houses Editor</span>
+      <span class="editor-choice-cta">Open Houses &amp; Lifts Editor</span>
     `;
 
     const popupsBtn = document.createElement('button');

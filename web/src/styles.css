@@ -206,7 +206,7 @@ body.is-editor-mode #menu-dropdown [data-action="follow-medic"] {
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
-  min-width: 162px;
+  min-width: 194px;
   padding: 5px;
   border-radius: 16px;
   background: rgba(15, 25, 42, 0.84);
@@ -385,6 +385,103 @@ body.is-editor-mode #menu-dropdown [data-action="follow-medic"] {
 }
 .medic-cross-icon {
   color: #ef4444;
+}
+.menu-graphics {
+  padding: 6px 6px 4px;
+  margin-top: 2px;
+  border-top: 1px solid rgba(255, 255, 255, 0.10);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.menu-graphics-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 5px;
+  color: rgba(244, 248, 255, 0.90);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+}
+.menu-graphics-head svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+.menu-graphics-badge {
+  margin-left: auto;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(210, 222, 240, 0.82);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.graphics-slider {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  align-items: center;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  touch-action: pan-y;
+  user-select: none;
+}
+.graphics-slider.is-locked {
+  opacity: 0.62;
+  pointer-events: none;
+}
+.graphics-slider-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: calc((100% - 4px) / 3);
+  height: calc(100% - 4px);
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 2px 6px rgba(8, 16, 30, 0.28);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  z-index: 0;
+}
+.graphics-slider[data-quality="low"] .graphics-slider-thumb {
+  transform: translateX(0%);
+}
+.graphics-slider[data-quality="normal"] .graphics-slider-thumb {
+  transform: translateX(100%);
+}
+.graphics-slider[data-quality="high"] .graphics-slider-thumb {
+  transform: translateX(200%);
+}
+.graphics-opt {
+  position: relative;
+  z-index: 1;
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: rgba(226, 236, 250, 0.78);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 7px 6px;
+  border-radius: 999px;
+  cursor: pointer;
+  text-align: center;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 0.16s ease;
+}
+.graphics-opt:hover {
+  color: #ffffff;
+}
+.graphics-opt.is-active {
+  color: #0f192a;
 }
 .menu-fps {
   padding: 6px 11px 4px;

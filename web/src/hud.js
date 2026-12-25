@@ -235,7 +235,7 @@ export function createHud({
   onFollowDog,
   onFollowMedic,
   onSwitchSeason,
-  onToggleLowGraphics,
+  onGraphicsQualityChange,
   onResetMapView,
   onRotateMap,
 }) {
@@ -256,7 +256,9 @@ export function createHud({
   const menuFollowDogBtn = document.querySelector('#menu-dropdown [data-action="follow-dog"]');
   const menuFollowMedicBtn = document.querySelector('#menu-dropdown [data-action="follow-medic"]');
   const menuSwitchSeasonBtn = document.querySelector('#menu-dropdown [data-action="switch-season"]');
-  const menuLowGraphicsBtn = document.querySelector('#menu-dropdown [data-action="low-graphics"]');
+  const graphicsSlider = document.getElementById('graphics-slider');
+  const graphicsOptions = Array.from(document.querySelectorAll('#graphics-slider .graphics-opt'));
+  const graphicsMapBadge = document.getElementById('graphics-map-badge');
   const menuFpsEl = document.getElementById('menu-fps');
   const seasonMenuLabelEl = document.getElementById('season-menu-label');
   const timeSliderWrap = document.getElementById('time-slider-wrap');
@@ -446,10 +448,27 @@ export function createHud({
     if (seasonMenuLabelEl) seasonMenuLabelEl.textContent = text;
   }
 
-  function setLowGraphicsActive(enabled) {
-    if (!menuLowGraphicsBtn) return;
-    menuLowGraphicsBtn.classList.toggle('is-active', Boolean(enabled));
-    menuLowGraphicsBtn.setAttribute('aria-checked', enabled ? 'true' : 'false');
+  const GRAPHICS_TIERS = ['low', 'normal', 'high'];
+  let lastGraphicsQuality = 'normal';
+  let graphicsLocked = false;
+
+  function setGraphicsQuality(quality, { locked = false } = {}) {
+    const normalized = GRAPHICS_TIERS.includes(quality) ? quality : 'normal';
+    lastGraphicsQuality = normalized;
+    graphicsLocked = Boolean(locked);
+    if (graphicsSlider) {
+      graphicsSlider.dataset.quality = normalized;
+      graphicsSlider.classList.toggle('is-locked', graphicsLocked);
+      graphicsSlider.setAttribute('aria-disabled', graphicsLocked ? 'true' : 'false');
+    }
+    if (graphicsMapBadge) {
+      graphicsMapBadge.style.display = graphicsLocked ? '' : 'none';
+    }
+    for (const btn of graphicsOptions) {
+      const active = btn.dataset.quality === normalized;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-checked', active ? 'true' : 'false');
+    }
   }
 
   function setFpsText(text, { isGood = false } = {}) {
@@ -658,11 +677,54 @@ export function createHud({
       onSwitchSeason();
     });
   }
-  if (menuLowGraphicsBtn) {
-    menuLowGraphicsBtn.addEventListener('click', (e) => {
+  if (graphicsSlider) {
+    let graphicsDragging = false;
+    let graphicsPointerId = null;
+
+    const pickQualityFromClientX = (clientX) => {
+      const rect = graphicsSlider.getBoundingClientRect();
+      if (rect.width <= 0) return lastGraphicsQuality;
+      const frac = Math.max(0, Math.min(0.9999, (clientX - rect.left) / rect.width));
+      return GRAPHICS_TIERS[Math.floor(frac * GRAPHICS_TIERS.length)] || 'normal';
+    };
+
+    const commitQuality = (nextQuality) => {
+      if (graphicsLocked || !GRAPHICS_TIERS.includes(nextQuality) || nextQuality === lastGraphicsQuality) return;
+      onGraphicsQualityChange?.(nextQuality);
+    };
+
+    graphicsSlider.addEventListener('pointerdown', (e) => {
+      if (graphicsLocked) return;
       e.stopPropagation();
-      setMenuOpen(false);
-      onToggleLowGraphics();
+      graphicsDragging = true;
+      graphicsPointerId = e.pointerId;
+      graphicsSlider.setPointerCapture?.(e.pointerId);
+      commitQuality(pickQualityFromClientX(e.clientX));
+    });
+
+    graphicsSlider.addEventListener('pointermove', (e) => {
+      if (!graphicsDragging || e.pointerId !== graphicsPointerId || graphicsLocked) return;
+      commitQuality(pickQualityFromClientX(e.clientX));
+    });
+
+    const endGraphicsDrag = (e) => {
+      if (!graphicsDragging || e.pointerId !== graphicsPointerId) return;
+      graphicsDragging = false;
+      graphicsPointerId = null;
+    };
+    graphicsSlider.addEventListener('pointerup', endGraphicsDrag);
+    graphicsSlider.addEventListener('pointercancel', endGraphicsDrag);
+
+    graphicsSlider.addEventListener('keydown', (e) => {
+      if (graphicsLocked) return;
+      const idx = GRAPHICS_TIERS.indexOf(lastGraphicsQuality);
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        commitQuality(GRAPHICS_TIERS[Math.max(0, idx - 1)]);
+      } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        commitQuality(GRAPHICS_TIERS[Math.min(GRAPHICS_TIERS.length - 1, idx + 1)]);
+      }
     });
   }
 
@@ -739,7 +801,7 @@ export function createHud({
     setMedicButtonVisible,
     showToast,
     setSeasonLabel,
-    setLowGraphicsActive,
+    setGraphicsQuality,
     setFpsText,
     setMapModeActive,
     setCompassAngle,

@@ -393,79 +393,29 @@ export function buildMedicsSimulation({
     };
   }
 
-  function getRampExitFrame(ls) {
-    if (!ls || (!ls.exitRamp && !(ls.rampStartOffsetU > 0))) return null;
-    let originX, originZ, tx, tz, rx, rz, startOffsetU, endOffsetU, halfW;
-    if (ls.exitRamp) {
-      const er = ls.exitRamp;
-      originX = er.topStationPos.x;
-      originZ = er.topStationPos.z;
-      const tLen = Math.hypot(er.tVec.x, er.tVec.z) || 1;
-      tx = er.tVec.x / tLen;
-      tz = er.tVec.z / tLen;
-      const rLen = Math.hypot(er.rightVec.x, er.rightVec.z) || 1;
-      rx = er.rightVec.x / rLen;
-      rz = er.rightVec.z / rLen;
-      startOffsetU = er.startOffsetU;
-      endOffsetU = er.endOffsetU;
-      halfW = er.halfW;
-    } else {
-      const samples = ls.upCable.samples;
-      const last = samples[samples.length - 1];
-      const prev = samples[Math.max(0, samples.length - 2)];
-      const dx = last.x - prev.x;
-      const dz = last.z - prev.z;
-      const len = Math.hypot(dx, dz) || 1;
-      tx = dx / len;
-      tz = dz / len;
-      rx = -tz;
-      rz = tx;
-      const upSideSign = ls.isReversed ? -1 : 1;
-      const crossHalf = ls.crossHalf || 0.25;
-      originX = last.x - rx * crossHalf * upSideSign;
-      originZ = last.z - rz * crossHalf * upSideSign;
-      startOffsetU = ls.rampStartOffsetU;
-      endOffsetU = Math.max(0.5, startOffsetU - 0.9);
-      halfW = crossHalf + 0.18;
-    }
-    const disAlong = -(ls.disembarkOffsetU || startOffsetU + 0.55);
-    const rampStartAlong = -startOffsetU;
-    const rampEndAlong = -endOffsetU;
-    const clearRight = halfW + 0.58;
+  function getRampDisAlong(ls, ramp) {
+    return -Math.max(0.45, (ls.disembarkOffsetU || ramp.startOffsetU + 0.55) - ramp.startOffsetU);
+  }
+
+  function rampLocal(ramp, pt) {
+    const dx = pt.x - ramp.startPos.x;
+    const dz = pt.z - ramp.startPos.z;
     return {
-      originX,
-      originZ,
-      tx,
-      tz,
-      rx,
-      rz,
-      startOffsetU,
-      endOffsetU,
-      halfW,
-      disAlong,
-      rampStartAlong,
-      rampEndAlong,
-      clearRight,
-      mkPt(along, right) {
-        const wx = originX + tx * along + rx * right;
-        const wz = originZ + tz * along + rz * right;
-        return new THREE.Vector3(wx, sampleSurfaceY(wx, wz), wz);
-      },
-      toLocal(pt) {
-        const dx = pt.x - originX;
-        const dz = pt.z - originZ;
-        return {
-          along: dx * tx + dz * tz,
-          right: dx * rx + dz * rz,
-        };
-      },
+      along: dx * ramp.tVec.x + dz * ramp.tVec.z,
+      right: dx * ramp.rightVec.x + dz * ramp.rightVec.z,
     };
   }
 
+  function rampPoint(ramp, along, right) {
+    const wx = ramp.startPos.x + ramp.tVec.x * along + ramp.rightVec.x * right;
+    const wz = ramp.startPos.z + ramp.tVec.z * along + ramp.rightVec.z * right;
+    return new THREE.Vector3(wx, sampleSurfaceY(wx, wz), wz);
+  }
+
   function getLiftTopExitPos(ls, sideSign = 1) {
-    const ramp = getRampExitFrame(ls);
-    if (ramp) {
-      return ramp.mkPt(ramp.disAlong, (sideSign < 0 ? -1 : 1) * ramp.clearRight);
+    if (ls?.exitRamp) {
+      const ramp = ls.exitRamp;
+      return rampPoint(ramp, getRampDisAlong(ls, ramp), (sideSign < 0 ? -1 : 1) * (ramp.halfW + 0.58));
     }
     const upLen = ls.upCable.totalLen;
     const disembarkS = upLen - (ls.disembarkOffsetU || 1.1);
@@ -481,7 +431,7 @@ export function buildMedicsSimulation({
   }
 
   function buildTopExitRouteStart(lsFrom, routePts, routeWidths) {
-    const ramp = getRampExitFrame(lsFrom);
+    const ramp = lsFrom?.exitRamp;
     if (!ramp) {
       const topExit = getLiftTopExitPos(lsFrom);
       const connStart = buildConnectorPoints(topExit, routePts[0]);
@@ -491,29 +441,23 @@ export function buildMedicsSimulation({
       };
     }
 
-    let spliceIdx = 0;
-    if (lsFrom.id === 3) {
-      const disCenter = ramp.mkPt(ramp.disAlong, 0);
-      while (spliceIdx < routePts.length) {
-        const loc = ramp.toLocal(routePts[spliceIdx]);
-        const distFromDis = Math.hypot(
-          routePts[spliceIdx].x - disCenter.x,
-          routePts[spliceIdx].z - disCenter.z
-        );
-        if (loc.along < ramp.disAlong - 0.70 && distFromDis > 1.25) break;
-        spliceIdx++;
-      }
-      if (spliceIdx >= routePts.length) {
-        spliceIdx = routePts.findIndex((p) => Math.abs(ramp.toLocal(p).right) > ramp.halfW + 0.35);
-        if (spliceIdx < 0) spliceIdx = routePts.length - 1;
-      }
-    } else {
-      spliceIdx = Math.min(2, routePts.length - 1);
+    const disAlong = getRampDisAlong(lsFrom, ramp);
+    const clearRight = ramp.halfW + 0.58;
+    let spliceIdx = routePts.findIndex((p) => {
+      const loc = rampLocal(ramp, p);
+      return (
+        (loc.along < disAlong - 0.70 && Math.hypot(loc.along - disAlong, loc.right) > 1.25) ||
+        (Math.abs(loc.right) > ramp.halfW + 0.55 && loc.along <= 0.15)
+      );
+    });
+    if (spliceIdx < 0) {
+      spliceIdx = routePts.findIndex((p) => Math.abs(rampLocal(ramp, p).right) > ramp.halfW + 0.35);
+      if (spliceIdx < 0) spliceIdx = Math.min(2, routePts.length - 1);
     }
 
-    const spliceLocal = ramp.toLocal(routePts[spliceIdx]);
-    const sideSign = spliceLocal.right < -0.15 ? -1 : 1;
-    const sidePt = ramp.mkPt(ramp.disAlong, sideSign * ramp.clearRight);
+    const spliceLoc = rampLocal(ramp, routePts[spliceIdx]);
+    const sideSign = spliceLoc.right < -0.15 ? -1 : 1;
+    const sidePt = rampPoint(ramp, disAlong, sideSign * clearRight);
 
     const prefixPts = [];
     const appendConn = (a, b) => {
@@ -523,15 +467,14 @@ export function buildMedicsSimulation({
       }
     };
 
-    if (spliceLocal.along > ramp.disAlong + 0.15) {
-      const bypass1 = ramp.mkPt(ramp.disAlong, sideSign * (ramp.clearRight + 0.90));
-      const bypass2 = ramp.mkPt(
-        Math.min(spliceLocal.along, ramp.rampStartAlong + 0.05),
-        sideSign * Math.max(ramp.clearRight + 0.95, Math.abs(spliceLocal.right))
+    if (spliceLoc.along > disAlong + 0.15) {
+      const bypass = rampPoint(
+        ramp,
+        Math.min(spliceLoc.along, 0.05),
+        sideSign * Math.max(clearRight + 0.90, Math.abs(spliceLoc.right))
       );
-      appendConn(sidePt, bypass1);
-      appendConn(bypass1, bypass2);
-      appendConn(bypass2, routePts[spliceIdx]);
+      appendConn(sidePt, bypass);
+      appendConn(bypass, routePts[spliceIdx]);
     } else {
       appendConn(sidePt, routePts[spliceIdx]);
     }
@@ -901,8 +844,7 @@ export function buildMedicsSimulation({
     if (isActiveTbar(3) && isActiveTbar(6)) {
       const ls3 = getLiftById.get(3);
       const bot6 = getLiftGatePos(getLiftById.get(6)).pos;
-      const ramp3 = getRampExitFrame(ls3);
-      const sideSign = ramp3 && ramp3.toLocal(bot6).right < 0 ? -1 : 1;
+      const sideSign = ls3.exitRamp && rampLocal(ls3.exitRamp, bot6).right < 0 ? -1 : 1;
       const top3 = getLiftTopExitPos(ls3, sideSign);
       const d = Math.hypot(bot6.x - top3.x, bot6.z - top3.z);
       addEdge(topKey(3), botKey(6), d / EMPTY_SKI_SPEED + 1.5, {

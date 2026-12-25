@@ -1,12 +1,30 @@
 import * as THREE from 'three';
 import { DEFAULT_HOUSE_FLAGS, HOUSE_FLAGS, resolveHousesData } from './housesConfig.js';
+import {
+  HUT_DOOR_COL,
+  HUT_SLATE_COL,
+  HUT_STONE_COL,
+  STATION_TRIM_COL,
+  addFoundation,
+  addParametricWalls,
+  buildCenterHillHotel,
+  buildGableHut,
+  buildMedicalContainer,
+  buildMultiGableLodge,
+  buildNorthOperatorCabin,
+  buildOrientedGableGeo,
+  buildPorchLodge,
+  buildShedKiosk,
+  clamp,
+  computeSlopeContext,
+  resolveDoorSide,
+} from './houseBuilders.js';
 
 export const HOUSE_WOOD_PALETTE = ['#563d2b', '#4d3727', '#5f4430', '#483426'].map(
   (hex) => new THREE.Color(hex)
 );
-const HUT_STONE_COL = new THREE.Color('#3d3834');
-const HUT_DOOR_COL = new THREE.Color('#2e2118');
-const HUT_SLATE_COL = new THREE.Color('#52565c');
+const STATION_BURGUNDY_COL = new THREE.Color('#5e2422');
+const STATION_DOOR_COL = new THREE.Color('#2e1714');
 const SUMMIT_PLANK_COL = new THREE.Color('#7d6f63');
 const SUMMIT_RED_COL = new THREE.Color('#6e2d31');
 const SUMMIT_WHITE_WALL_COL = new THREE.Color('#d2cdc4');
@@ -233,6 +251,7 @@ const _eul = new THREE.Euler();
 const _yAxis = new THREE.Vector3(0, 1, 0);
 const _hutWoodCol = new THREE.Color();
 const _hutFasciaCol = new THREE.Color();
+const _hutDoorCol = new THREE.Color();
 
 /**
  * Appends procedural geometry for one house into the target geometry lists.
@@ -250,16 +269,32 @@ export function appendHouseGeometry(hut, hutIdx, targets, { localOrigin = false,
   const H = hut.height;
   const yaw = hut.rotation || 0;
   const hasFoundation = hut.foundation !== false;
+  const foundationStyle = hut.foundationStyle || (hasFoundation ? 'stone' : 'none');
   const hasLights = hut.lights !== false;
-  const hasSmoke = hut.smoke !== false;
+  const noWindows = Boolean(hut.noWindows);
+  const noChimney = Boolean(hut.noChimney);
+  const hasSmoke = hut.smoke !== false && !noChimney;
   const winTarget = hasLights ? windowGeos : darkGeos;
 
   if (hut.wallColor) {
     _hutWoodCol.set(hut.wallColor);
+  } else if (hut.geometry === 'inverted_station') {
+    _hutWoodCol.copy(STATION_BURGUNDY_COL);
   } else {
     _hutWoodCol.copy(HOUSE_WOOD_PALETTE[hutIdx % HOUSE_WOOD_PALETTE.length]);
   }
-  _hutFasciaCol.copy(_hutWoodCol).multiplyScalar(0.86);
+  if (hut.roofColor) {
+    _hutFasciaCol.set(hut.roofColor);
+  } else {
+    _hutFasciaCol.copy(_hutWoodCol).multiplyScalar(0.82);
+  }
+  if (hut.doorColor) {
+    _hutDoorCol.set(hut.doorColor);
+  } else if (hut.geometry === 'inverted_station') {
+    _hutDoorCol.copy(STATION_DOOR_COL);
+  } else {
+    _hutDoorCol.copy(HUT_DOOR_COL);
+  }
 
   const hutMat = new THREE.Matrix4();
   if (!localOrigin) {
@@ -277,10 +312,66 @@ export function appendHouseGeometry(hut, hutIdx, targets, { localOrigin = false,
     addBoxTransformed(targetList, bw, bh, bd, _mTmp, colorObj);
   };
 
+  const addLocalGable = (targetList, len, wid, rise, baseY, colorObj, centerX = 0, centerZ = 0, ridgeAlongX = true) => {
+    targetList.push(buildOrientedGableGeo(len, wid, rise, baseY, centerX, centerZ, ridgeAlongX, localOrigin ? null : hutMat, colorObj, colorizeGeo));
+  };
+
+  const pushChimney = (chX, chY, chZ) => {
+    if (!hasSmoke || !chimneyOrigins) return;
+    const origin = new THREE.Vector3(chX, chY, chZ);
+    if (!localOrigin) origin.applyMatrix4(hutMat);
+    chimneyOrigins.push(origin);
+  };
+
+  const slope = computeSlopeContext(hut, sampleTerrainY, hy);
+  const ctx = {
+    hut,
+    L,
+    W,
+    H,
+    woodGeos,
+    darkGeos,
+    snowRoofGeos,
+    winTarget,
+    wallCol: _hutWoodCol,
+    roofCol: _hutFasciaCol,
+    doorCol: _hutDoorCol,
+    hasFoundation,
+    foundationStyle,
+    slope,
+    hutMat,
+    addLocalBox,
+    addLocalGable,
+    pushChimney,
+  };
+
+  if (hut.geometry === 'center_hill_hotel') {
+    buildCenterHillHotel(ctx);
+    return;
+  }
+  if (hut.geometry === 'north_operator_cabin') {
+    buildNorthOperatorCabin(ctx);
+    return;
+  }
+  if (hut.geometry === 'medical_container') {
+    buildMedicalContainer(ctx);
+    return;
+  }
+  if (hut.geometry === 'shed_kiosk') {
+    buildShedKiosk(ctx);
+    return;
+  }
+  if (hut.geometry === 'porch_lodge') {
+    buildPorchLodge(ctx);
+    return;
+  }
+  if (hut.geometry === 'multi_gable_lodge') {
+    buildMultiGableLodge(ctx);
+    return;
+  }
+
   if (hut.geometry === 'summit_station') {
-    if (hasFoundation) {
-      addLocalBox(woodGeos, 0, -0.25, 0, L * 0.92, 0.56, W * 0.92, 0, 0, 0, SUMMIT_UNDER_COL);
-    }
+    addFoundation(ctx, { halfL: L * 0.46, halfW: W * 0.46, col: SUMMIT_UNDER_COL });
 
     // Strict non-overlapping split at splitZ between main body and front downhill veranda
     const splitZ = W * 0.16;
@@ -290,9 +381,15 @@ export function appendHouseGeometry(hut, hutIdx, targets, { localOrigin = false,
     addLocalBox(woodGeos, 0, H * 0.5 + 0.03, mainZ, L * 0.96, H, mainD, 0, 0, 0, SUMMIT_WHITE_WALL_COL);
 
     // Chairlift-facing (-X) door + offset window, and opposite (+X) window (proud of walls)
-    addLocalBox(woodGeos, -L * 0.48 - 0.008, H * 0.34 + 0.03, mainZ + mainD * 0.22, 0.014, H * 0.68, 0.17, 0, 0, 0, HUT_DOOR_COL);
-    addLocalBox(winTarget, -L * 0.48 - 0.008, H * 0.54 + 0.03, mainZ - mainD * 0.22, 0.014, 0.14, 0.14);
-    addLocalBox(winTarget, L * 0.48 + 0.008, H * 0.54 + 0.03, mainZ, 0.014, 0.14, 0.14);
+    const dSide = resolveDoorSide(hut, '-x');
+    if (dSide !== 'none') {
+      const doorH = clamp(H * 0.68, 0.22, 0.30);
+      addLocalBox(woodGeos, -L * 0.48 - 0.008, doorH * 0.5 + 0.03, mainZ + mainD * 0.22, 0.014, doorH, 0.16, 0, 0, 0, _hutDoorCol);
+    }
+    if (!noWindows) {
+      addLocalBox(winTarget, -L * 0.48 - 0.008, H * 0.54 + 0.03, mainZ - mainD * 0.22, 0.014, 0.14, 0.14);
+      addLocalBox(winTarget, L * 0.48 + 0.008, H * 0.54 + 0.03, mainZ, 0.014, 0.14, 0.14);
+    }
 
     // Steep corrugated-slate gable roof & dark upper gable triangles (no overlapping ridge/veranda intersection)
     const eaveY = H + 0.03;
@@ -307,8 +404,9 @@ export function appendHouseGeometry(hut, hutIdx, targets, { localOrigin = false,
     const frontOffZ = Math.cos(pitch) * frontRun * 0.5;
     const frontMidY = eaveY + gableRise - Math.sin(pitch) * frontRun * 0.5 + 0.014;
 
-    addLocalBox(woodGeos, 0, rearMidY, mainZ - rearOffZ, L * 1.08, 0.036, rearRun, -pitch, 0, 0, SUMMIT_ROOF_SLATE_COL);
-    addLocalBox(woodGeos, 0, frontMidY, mainZ + frontOffZ, L * 1.08, 0.036, frontRun, pitch, 0, 0, SUMMIT_ROOF_SLATE_COL);
+    const slateCol = hut.roofColor ? _hutFasciaCol : SUMMIT_ROOF_SLATE_COL;
+    addLocalBox(woodGeos, 0, rearMidY, mainZ - rearOffZ, L * 1.08, 0.036, rearRun, -pitch, 0, 0, slateCol);
+    addLocalBox(woodGeos, 0, frontMidY, mainZ + frontOffZ, L * 1.08, 0.036, frontRun, pitch, 0, 0, slateCol);
 
     const frontSnowRun = frontRun * 0.94;
     const frontSnowOffZ = Math.cos(pitch) * frontSnowRun * 0.5;
@@ -329,12 +427,14 @@ export function appendHouseGeometry(hut, hutIdx, targets, { localOrigin = false,
     }
 
     // 3 wide panoramic horizontal windows along the front veranda
-    const verWinZ = W * 0.48 + 0.008;
-    const verWinY = 0.03 + lowerH + upperH * 0.50;
-    const verWinH = upperH * 0.72;
-    const verWinW = L * 0.25;
-    for (const wx of [-L * 0.30, 0, L * 0.30]) {
-      addLocalBox(winTarget, wx, verWinY, verWinZ, verWinW, verWinH, 0.014);
+    if (!noWindows) {
+      const verWinZ = W * 0.48 + 0.008;
+      const verWinY = 0.03 + lowerH + upperH * 0.50;
+      const verWinH = upperH * 0.72;
+      const verWinW = L * 0.25;
+      for (const wx of [-L * 0.30, 0, L * 0.30]) {
+        addLocalBox(winTarget, wx, verWinY, verWinZ, verWinW, verWinH, 0.014);
+      }
     }
 
     // Clean non-intersecting veranda shed roof connecting from splitZ down to front eave
@@ -352,9 +452,7 @@ export function appendHouseGeometry(hut, hutIdx, targets, { localOrigin = false,
   }
 
   if (hut.geometry === 'inverted_station') {
-    if (hasFoundation) {
-      addLocalBox(woodGeos, 0, -0.24, 0, L * 1.02, 0.58, W * 1.02, 0, 0, 0, HUT_STONE_COL);
-    }
+    addFoundation(ctx, { halfL: L * 0.50, halfW: W * 0.50 });
     addLocalBox(woodGeos, 0, H * 0.5 + 0.03, 0, L * 0.96, H, W * 0.96, 0, 0, 0, _hutWoodCol);
 
     const wallHL = L * 0.48;
@@ -381,69 +479,73 @@ export function appendHouseGeometry(hut, hutIdx, targets, { localOrigin = false,
     const annexPitch = 0.26;
     const annexSlopeLen = (annexW + 0.12) / Math.cos(annexPitch);
     const annexRoofY = annexH + 0.05;
-    if (hasFoundation) {
-      addLocalBox(woodGeos, ax, -0.22, az, annexW * 1.04, 0.56, annexD * 1.04, 0, 0, 0, HUT_STONE_COL);
-    }
+    addFoundation(ctx, { halfL: annexW * 0.51, halfW: annexD * 0.51, centerX: ax, centerZ: az });
     addLocalBox(woodGeos, ax, annexH * 0.5 + 0.03, az, annexW, annexH, annexD, 0, 0, 0, _hutWoodCol);
     addLocalBox(woodGeos, ax + 0.02, annexRoofY, az, annexSlopeLen, 0.036, annexD * 1.12, 0, 0, -annexPitch, _hutFasciaCol);
     addLocalBox(snowRoofGeos, ax + 0.02, annexRoofY + 0.036, az, annexSlopeLen * 1.04, 0.05, annexD * 1.14, 0, 0, -annexPitch);
 
-    const uWinY = H * 0.68 + 0.03;
-    for (const wx of [-L * 0.31, -L * 0.15]) {
-      addLocalBox(winTarget, wx, uWinY, W * 0.485, 0.17, 0.14, 0.02);
+    // Light white-frame window backing strips matching real Center Station upper windows
+    if (!noWindows) {
+      const uWinY = H * 0.68 + 0.03;
+      addLocalBox(woodGeos, -L * 0.23, uWinY, W * 0.481, 0.52, 0.17, 0.012, 0, 0, 0, STATION_TRIM_COL);
+      for (const wx of [-L * 0.31, -L * 0.15]) {
+        addLocalBox(winTarget, wx, uWinY, W * 0.489, 0.15, 0.13, 0.018);
+      }
+      addLocalBox(woodGeos, L * 0.24, uWinY, W * 0.481, 0.68, 0.14, 0.012, 0, 0, 0, STATION_TRIM_COL);
+      for (const wx of [L * 0.11, L * 0.24, L * 0.37]) {
+        addLocalBox(winTarget, wx, uWinY, W * 0.489, 0.10, 0.10, 0.018);
+      }
+      for (const wx of [-L * 0.28, 0, L * 0.28]) {
+        addLocalBox(woodGeos, wx, uWinY, -W * 0.481, 0.18, 0.16, 0.012, 0, 0, 0, STATION_TRIM_COL);
+        addLocalBox(winTarget, wx, uWinY, -W * 0.489, 0.14, 0.12, 0.018);
+      }
     }
-    for (const wx of [L * 0.11, L * 0.24, L * 0.37]) {
-      addLocalBox(winTarget, wx, uWinY, W * 0.485, 0.11, 0.11, 0.02);
+    const dSide = resolveDoorSide(hut, '+z');
+    if (dSide !== 'none') {
+      addLocalBox(woodGeos, -L * 0.25, H * 0.24 + 0.03, W * 0.486, 0.36, H * 0.44, 0.028, 0, 0, 0, _hutDoorCol);
+      addLocalBox(woodGeos, ax, annexH * 0.38 + 0.03, az + annexD * 0.505, 0.14, annexH * 0.66, 0.025, 0, 0, 0, _hutDoorCol);
     }
-    for (const wx of [-L * 0.28, 0, L * 0.28]) {
-      addLocalBox(winTarget, wx, uWinY, -W * 0.485, 0.15, 0.13, 0.02);
-    }
-    addLocalBox(woodGeos, -L * 0.25, H * 0.26 + 0.03, W * 0.485, 0.38, H * 0.46, 0.03, 0, 0, 0, HUT_DOOR_COL);
-    addLocalBox(woodGeos, ax, annexH * 0.38 + 0.03, az + annexD * 0.505, 0.14, annexH * 0.68, 0.025, 0, 0, 0, HUT_DOOR_COL);
 
-    const chX = L * 0.24;
-    const chZ = -W * 0.20;
-    const au = Math.abs(chX) / roofHL;
-    const av = Math.abs(chZ) / roofHW;
-    const roofSurfY = eaveBaseY + (1.0 - Math.max(au, av)) * hCenter + Math.min(au, av) * hCorner;
-    const chY = roofSurfY + 0.16;
-    addLocalBox(darkGeos, chX, chY, chZ, 0.065, 0.28, 0.065);
-    if (hasSmoke && chimneyOrigins) {
-      const origin = new THREE.Vector3(chX, chY + 0.16, chZ);
-      if (!localOrigin) origin.applyMatrix4(hutMat);
-      chimneyOrigins.push(origin);
+    if (!noChimney) {
+      const chX = L * 0.24;
+      const chZ = -W * 0.20;
+      const au = Math.abs(chX) / roofHL;
+      const av = Math.abs(chZ) / roofHW;
+      const roofSurfY = eaveBaseY + (1.0 - Math.max(au, av)) * hCenter + Math.min(au, av) * hCorner;
+      const chY = roofSurfY + 0.16;
+      addLocalBox(darkGeos, chX, chY, chZ, 0.065, 0.28, 0.065);
+      pushChimney(chX, chY + 0.16, chZ);
     }
     return;
   }
 
   const addGableRoofAndChimney = ({
     pitchRad = 0.50,
-    slopeRun = W * 0.62,
+    slopeRun = W * 0.5 + 0.075,
     fasciaCol = _hutFasciaCol,
     gableRiseScale = 1.9,
-    overhangL = L * 1.12,
-    snowOverhangL = L * 1.14,
+    overhangL = L * 0.96 + 0.15,
+    snowOverhangL = L * 0.96 + 0.18,
   } = {}) => {
-    const halfRise = Math.sin(pitchRad) * slopeRun * 0.5;
-    const slopeOffsetZ = Math.cos(pitchRad) * slopeRun * 0.5;
+    const run = slopeRun / Math.cos(pitchRad);
+    const halfRise = Math.sin(pitchRad) * run * 0.5;
+    const slopeOffsetZ = Math.cos(pitchRad) * run * 0.5;
     const eaveY = H + 0.02 + halfRise;
     addGablePrism(woodGeos, L * 0.96, W * 0.96, halfRise * gableRiseScale, H + 0.02, hutMat, _hutWoodCol);
 
-    addLocalBox(woodGeos, 0, eaveY, -slopeOffsetZ, overhangL, 0.04, slopeRun, -pitchRad, 0, 0, fasciaCol);
-    addLocalBox(woodGeos, 0, eaveY, slopeOffsetZ, overhangL, 0.04, slopeRun, pitchRad, 0, 0, fasciaCol);
+    addLocalBox(woodGeos, 0, eaveY, -slopeOffsetZ, overhangL, 0.036, run, -pitchRad, 0, 0, fasciaCol);
+    addLocalBox(woodGeos, 0, eaveY, slopeOffsetZ, overhangL, 0.036, run, pitchRad, 0, 0, fasciaCol);
 
-    addLocalBox(snowRoofGeos, 0, eaveY + 0.038, -slopeOffsetZ, snowOverhangL, 0.055, slopeRun * 1.04, -pitchRad, 0, 0);
-    addLocalBox(snowRoofGeos, 0, eaveY + 0.038, slopeOffsetZ, snowOverhangL, 0.055, slopeRun * 1.04, pitchRad, 0, 0);
-    addLocalBox(snowRoofGeos, 0, H + 0.05 + halfRise * 2.0, 0, snowOverhangL, 0.055, 0.10);
+    addLocalBox(snowRoofGeos, 0, eaveY + 0.036, -slopeOffsetZ, snowOverhangL, 0.052, run * 1.03, -pitchRad, 0, 0);
+    addLocalBox(snowRoofGeos, 0, eaveY + 0.036, slopeOffsetZ, snowOverhangL, 0.052, run * 1.03, pitchRad, 0, 0);
+    addLocalBox(snowRoofGeos, 0, H + 0.05 + halfRise * 2.0, 0, snowOverhangL, 0.05, 0.09);
 
-    const chX = L * 0.22;
-    const chY = eaveY + halfRise + 0.10;
-    const chZ = -W * 0.14;
-    addLocalBox(darkGeos, chX, chY, chZ, 0.065, 0.28, 0.065);
-    if (hasSmoke && chimneyOrigins) {
-      const origin = new THREE.Vector3(chX, chY + 0.16, chZ);
-      if (!localOrigin) origin.applyMatrix4(hutMat);
-      chimneyOrigins.push(origin);
+    if (!noChimney) {
+      const chX = L * 0.22;
+      const chY = eaveY + halfRise + 0.08;
+      const chZ = -W * 0.14;
+      addLocalBox(darkGeos, chX, chY, chZ, 0.065, 0.26, 0.065);
+      pushChimney(chX, chY + 0.15, chZ);
     }
     return { halfRise, eaveY };
   };
@@ -451,9 +553,8 @@ export function appendHouseGeometry(hut, hutIdx, targets, { localOrigin = false,
   if (hut.geometry === 'mansard_lodge') {
     const H1 = H * 0.50;
     const H2 = H * 0.50;
-    if (hasFoundation) {
-      addLocalBox(woodGeos, 0, -0.24, 0, L * 1.02, 0.58, W * 1.02, 0, 0, 0, HUT_STONE_COL);
-    }
+    const mansSlateCol = hut.roofColor ? _hutFasciaCol : HUT_SLATE_COL;
+    addFoundation(ctx, { halfL: L * 0.50, halfW: W * 0.50 });
     addLocalBox(woodGeos, 0, H1 * 0.5 + 0.03, 0, L * 0.96, H1, W * 0.96, 0, 0, 0, _hutWoodCol);
 
     // Upper mansard story tapering in Z with weathered slate skirts & timber gable ends
@@ -461,7 +562,7 @@ export function appendHouseGeometry(hut, hutIdx, targets, { localOrigin = false,
     const yMansTop = H1 + H2 * 0.95;
     const halfWBot = W * 0.51;
     const halfWTop = W * 0.33;
-    addMansardSidesAndGables(woodGeos, L * 0.48, halfWBot, halfWTop, yMansBot, yMansTop, hutMat, HUT_SLATE_COL, _hutWoodCol);
+    addMansardSidesAndGables(woodGeos, L * 0.48, halfWBot, halfWTop, yMansBot, yMansTop, hutMat, mansSlateCol, _hutWoodCol);
 
     // Crown snow roof over upper mansard story
     const crownPitch = 0.22;
@@ -470,30 +571,41 @@ export function appendHouseGeometry(hut, hutIdx, targets, { localOrigin = false,
     const crownOffZ = Math.cos(crownPitch) * crownRun * 0.5;
     const crownMidY = yMansTop + crownHalfRise;
     addGablePrism(woodGeos, L * 0.96, halfWTop * 2.0, crownHalfRise * 1.9, yMansTop - 0.01, hutMat, _hutWoodCol);
-    addLocalBox(woodGeos, 0, crownMidY - 0.01, -crownOffZ, L * 1.04, 0.035, crownRun, -crownPitch, 0, 0, HUT_SLATE_COL);
-    addLocalBox(woodGeos, 0, crownMidY - 0.01, crownOffZ, L * 1.04, 0.035, crownRun, crownPitch, 0, 0, HUT_SLATE_COL);
-    addLocalBox(snowRoofGeos, 0, crownMidY + 0.028, -crownOffZ, L * 1.06, 0.055, crownRun * 1.04, -crownPitch, 0, 0);
-    addLocalBox(snowRoofGeos, 0, crownMidY + 0.028, crownOffZ, L * 1.06, 0.055, crownRun * 1.04, crownPitch, 0, 0);
-    addLocalBox(snowRoofGeos, 0, yMansTop + crownHalfRise * 2.0 + 0.03, 0, L * 1.06, 0.05, 0.11);
+    addLocalBox(woodGeos, 0, crownMidY - 0.01, -crownOffZ, L * 0.96 + 0.14, 0.034, crownRun, -crownPitch, 0, 0, mansSlateCol);
+    addLocalBox(woodGeos, 0, crownMidY - 0.01, crownOffZ, L * 0.96 + 0.14, 0.034, crownRun, crownPitch, 0, 0, mansSlateCol);
+    addLocalBox(snowRoofGeos, 0, crownMidY + 0.028, -crownOffZ, L * 0.96 + 0.17, 0.052, crownRun * 1.04, -crownPitch, 0, 0);
+    addLocalBox(snowRoofGeos, 0, crownMidY + 0.028, crownOffZ, L * 0.96 + 0.17, 0.052, crownRun * 1.04, crownPitch, 0, 0);
+    addLocalBox(snowRoofGeos, 0, yMansTop + crownHalfRise * 2.0 + 0.03, 0, L * 0.96 + 0.17, 0.05, 0.10);
 
-    // 3 ground-floor windows + 3 upper mansard windows on both long walls (+Z/-Z)
-    const gWinY = H1 * 0.55 + 0.03;
-    const uWinY = yMansBot + (yMansTop - yMansBot) * 0.48;
-    for (const wx of [-L * 0.30, 0, L * 0.30]) {
-      addLocalBox(winTarget, wx, gWinY, W * 0.485, 0.16, 0.13, 0.02);
-      addLocalBox(winTarget, wx, gWinY, -W * 0.485, 0.16, 0.13, 0.02);
-      addLocalBox(winTarget, wx, uWinY, W * 0.425, 0.15, 0.13, 0.04);
-      addLocalBox(winTarget, wx, uWinY, -W * 0.425, 0.15, 0.13, 0.04);
+    // Non-stretching ground & upper mansard window bays
+    if (!noWindows) {
+      const gWinY = H1 * 0.55 + 0.03;
+      const uWinY = yMansBot + (yMansTop - yMansBot) * 0.48;
+      for (const wx of [-L * 0.30, 0, L * 0.30]) {
+        addLocalBox(winTarget, wx, gWinY, W * 0.485, 0.14, 0.12, 0.02);
+        addLocalBox(winTarget, wx, gWinY, -W * 0.485, 0.14, 0.12, 0.02);
+        addLocalBox(winTarget, wx, uWinY, W * 0.425, 0.14, 0.12, 0.04);
+        addLocalBox(winTarget, wx, uWinY, -W * 0.425, 0.14, 0.12, 0.04);
+      }
+      addLocalBox(winTarget, L * 0.485, gWinY, W * 0.28, 0.02, 0.13, 0.12);
+      addLocalBox(winTarget, L * 0.485, gWinY, -W * 0.28, 0.02, 0.13, 0.12);
+      for (const gz of [-W * 0.15, W * 0.15]) {
+        addLocalBox(winTarget, L * 0.485, uWinY, gz, 0.02, 0.12, 0.11);
+        addLocalBox(winTarget, -L * 0.485, uWinY, gz, 0.02, 0.12, 0.11);
+      }
     }
 
-    // Narrow (+X) gable end door + flanking windows + upper attic windows on +X/-X
-    const doorW = Math.min(0.16, W * 0.20);
-    addLocalBox(woodGeos, L * 0.485, H1 * 0.44 + 0.03, 0, 0.025, H1 * 0.72, doorW, 0, 0, 0, HUT_DOOR_COL);
-    addLocalBox(winTarget, L * 0.485, gWinY, W * 0.28, 0.02, 0.14, 0.13);
-    addLocalBox(winTarget, L * 0.485, gWinY, -W * 0.28, 0.02, 0.14, 0.13);
-    for (const gz of [-W * 0.15, W * 0.15]) {
-      addLocalBox(winTarget, L * 0.485, uWinY, gz, 0.02, 0.13, 0.12);
-      addLocalBox(winTarget, -L * 0.485, uWinY, gz, 0.02, 0.13, 0.12);
+    const dSide = resolveDoorSide(hut, '+x');
+    if (dSide !== 'none') {
+      const dH = clamp(H1 * 0.68, 0.18, 0.28);
+      const dW = clamp(dH * 0.56, 0.10, 0.15);
+      if (dSide === '+x' || dSide === '-x') {
+        const s = dSide === '+x' ? 1 : -1;
+        addLocalBox(woodGeos, s * L * 0.485, dH * 0.5 + 0.03, (hut.doorOffset || 0) * W * 0.25, 0.025, dH, dW, 0, 0, 0, _hutDoorCol);
+      } else {
+        const s = dSide === '+z' ? 1 : -1;
+        addLocalBox(woodGeos, (hut.doorOffset || 0) * L * 0.3, dH * 0.5 + 0.03, s * W * 0.485, dW, dH, 0.025, 0, 0, 0, _hutDoorCol);
+      }
     }
 
     // Low covered entry porch annex on -X gable end
@@ -503,22 +615,20 @@ export function appendHouseGeometry(hut, hutIdx, targets, { localOrigin = false,
     const axX = -L * 0.48 - axL * 0.5 + 0.02;
     const axPitch = 0.28;
     const axSlope = (axL + 0.10) / Math.cos(axPitch);
-    if (hasFoundation) {
-      addLocalBox(woodGeos, axX, -0.22, 0, axL * 1.05, 0.54, axW * 1.04, 0, 0, 0, HUT_STONE_COL);
-    }
+    addFoundation(ctx, { halfL: axL * 0.51, halfW: axW * 0.51, centerX: axX });
     addLocalBox(woodGeos, axX, axH * 0.5 + 0.03, 0, axL, axH, axW, 0, 0, 0, _hutWoodCol);
-    addLocalBox(woodGeos, axX - 0.02, axH + 0.04, 0, axSlope, 0.032, axW * 1.10, 0, 0, axPitch, HUT_SLATE_COL);
+    addLocalBox(woodGeos, axX - 0.02, axH + 0.04, 0, axSlope, 0.032, axW * 1.10, 0, 0, axPitch, mansSlateCol);
     addLocalBox(snowRoofGeos, axX - 0.02, axH + 0.072, 0, axSlope * 1.04, 0.045, axW * 1.12, 0, 0, axPitch);
-    addLocalBox(woodGeos, axX - axL * 0.505, axH * 0.44 + 0.03, 0, 0.025, axH * 0.72, Math.min(0.14, axW * 0.28), 0, 0, 0, HUT_DOOR_COL);
+    if (dSide !== 'none') {
+      addLocalBox(woodGeos, axX - axL * 0.505, axH * 0.42 + 0.03, 0, 0.025, clamp(axH * 0.68, 0.16, 0.24), Math.min(0.14, axW * 0.28), 0, 0, 0, _hutDoorCol);
+    }
 
-    const chX = L * 0.16;
-    const chY = yMansTop + crownHalfRise * 2.0 + 0.12;
-    const chZ = -W * 0.08;
-    addLocalBox(darkGeos, chX, chY, chZ, 0.075, 0.28, 0.075);
-    if (hasSmoke && chimneyOrigins) {
-      const origin = new THREE.Vector3(chX, chY + 0.16, chZ);
-      if (!localOrigin) origin.applyMatrix4(hutMat);
-      chimneyOrigins.push(origin);
+    if (!noChimney) {
+      const chX = L * 0.16;
+      const chY = yMansTop + crownHalfRise * 2.0 + 0.12;
+      const chZ = -W * 0.08;
+      addLocalBox(darkGeos, chX, chY, chZ, 0.075, 0.28, 0.075);
+      pushChimney(chX, chY + 0.16, chZ);
     }
     return;
   }
@@ -526,98 +636,57 @@ export function appendHouseGeometry(hut, hutIdx, targets, { localOrigin = false,
   if (hut.geometry === 'gable_front_hut' || hut.geometry === 'annex_hut' || hut.geometry === 'kiosk_cabin') {
     const isAnnex = hut.geometry === 'annex_hut';
     const isKiosk = hut.geometry === 'kiosk_cabin';
-    if (hasFoundation) {
-      addLocalBox(woodGeos, 0, -0.22, 0, L * 1.02, 0.56, W * 1.02, 0, 0, 0, HUT_STONE_COL);
-    }
+    const fascCol = hut.roofColor ? _hutFasciaCol : (isAnnex ? HUT_SLATE_COL : _hutFasciaCol);
+
+    addFoundation(ctx, { halfL: L * 0.49, halfW: W * 0.49 });
     addLocalBox(woodGeos, 0, H * 0.5 + 0.03, 0, L * 0.96, H, W * 0.96, 0, 0, 0, _hutWoodCol);
 
     const { halfRise } = addGableRoofAndChimney({
-      pitchRad: isKiosk ? 0.58 : 0.54,
-      slopeRun: W * 0.64,
-      fasciaCol: isAnnex ? HUT_SLATE_COL : _hutFasciaCol,
+      pitchRad: isKiosk ? 0.56 : 0.52,
+      fasciaCol: fascCol,
     });
 
-    // Narrower +X front gable wall: aged timber door + flanking windows
-    const frontX = L * 0.485;
-    const fWinH = Math.min(0.16, H * 0.34);
-    const fWinY = H * 0.56 + 0.03;
-    const doorW = Math.min(0.16, W * 0.26);
+    const defaultSide = '+x';
+    addParametricWalls(ctx, { defaultDoorSide: defaultSide });
 
-    if (isKiosk) {
-      addLocalBox(woodGeos, frontX, H * 0.38 + 0.03, -W * 0.15, 0.025, H * 0.68, doorW, 0, 0, 0, HUT_DOOR_COL);
-      addLocalBox(winTarget, frontX, fWinY, W * 0.19, 0.02, Math.min(0.13, H * 0.32), Math.min(0.13, W * 0.24));
-    } else {
-      addLocalBox(woodGeos, frontX, H * 0.38 + 0.03, 0, 0.025, H * 0.68, doorW, 0, 0, 0, HUT_DOOR_COL);
-      const fWinW = Math.min(0.16, W * 0.24);
-      addLocalBox(winTarget, frontX, fWinY, W * 0.30, 0.02, fWinH, fWinW);
-      addLocalBox(winTarget, frontX, fWinY, -W * 0.30, 0.02, fWinH, fWinW);
-      // Small gable attic window above awning
-      addLocalBox(winTarget, frontX, H + halfRise * 1.05, 0, 0.02, Math.min(0.11, halfRise * 0.65), Math.min(0.14, W * 0.20));
-
-      // Covered front porch awning over the +X entrance (Photo 1)
-      if (!isAnnex) {
-        const awD = Math.min(0.24, L * 0.24);
-        const awW = W * 0.94;
-        const awPitch = 0.26;
-        const awSlope = awD / Math.cos(awPitch);
-        const awX = L * 0.48 + awD * 0.44;
-        const awY = H * 0.78 + 0.03;
-        addLocalBox(woodGeos, awX, awY, 0, awSlope, 0.028, awW, 0, 0, -awPitch, _hutFasciaCol);
-        addLocalBox(snowRoofGeos, awX, awY + 0.032, 0, awSlope * 1.04, 0.045, awW * 1.02, 0, 0, -awPitch);
-        const postX = L * 0.48 + awD * 0.78;
-        const postH = awY - 0.04;
-        addLocalBox(woodGeos, postX, postH * 0.5 + 0.02, awW * 0.44, 0.032, postH, 0.032, 0, 0, 0, _hutFasciaCol);
-        addLocalBox(woodGeos, postX, postH * 0.5 + 0.02, -awW * 0.44, 0.032, postH, 0.032, 0, 0, 0, _hutFasciaCol);
-      }
+    if (!noWindows && !isKiosk) {
+      addLocalBox(winTarget, L * 0.485, H + halfRise * 1.05, 0, 0.02, Math.min(0.10, halfRise * 0.65), Math.min(0.13, W * 0.20));
     }
 
-    // Side windows along +Z and -Z (no side door)
-    const sWinW = Math.min(0.16, L * 0.20);
-    const sWinH = Math.min(0.15, H * 0.33);
-    const sWinY = H * 0.55 + 0.03;
-    const sXs = isKiosk ? [-L * 0.14, L * 0.14] : L > 1.25 ? [-L * 0.26, 0, L * 0.26] : [-L * 0.18, L * 0.18];
-    for (const wx of sXs) {
-      addLocalBox(winTarget, wx, sWinY, W * 0.485, sWinW, sWinH, 0.02);
-      addLocalBox(winTarget, wx, sWinY, -W * 0.485, sWinW, sWinH, 0.02);
+    if (!isAnnex && !isKiosk) {
+      const awD = Math.min(0.22, L * 0.22);
+      const awW = W * 0.92;
+      const awPitch = 0.26;
+      const awSlope = awD / Math.cos(awPitch);
+      const awX = L * 0.48 + awD * 0.44;
+      const awY = H * 0.78 + 0.03;
+      addLocalBox(woodGeos, awX, awY, 0, awSlope, 0.028, awW, 0, 0, -awPitch, fascCol);
+      addLocalBox(snowRoofGeos, awX, awY + 0.032, 0, awSlope * 1.04, 0.045, awW * 1.02, 0, 0, -awPitch);
+      const postX = L * 0.48 + awD * 0.78;
+      const postH = awY - 0.04;
+      addLocalBox(woodGeos, postX, postH * 0.5 + 0.02, awW * 0.44, 0.032, postH, 0.032, 0, 0, 0, fascCol);
+      addLocalBox(woodGeos, postX, postH * 0.5 + 0.02, -awW * 0.44, 0.032, postH, 0.032, 0, 0, 0, fascCol);
     }
 
-    // Attached low lean-to porch/shed annex on -X gable end (Photo 2 right-foreground huts)
     if (isAnnex) {
-      const axL = Math.min(0.38, L * 0.28);
+      const axL = Math.min(0.36, L * 0.28);
       const axW = W * 0.78;
       const axH = H * 0.64;
       const axX = -L * 0.48 - axL * 0.5 + 0.02;
       const axPitch = 0.26;
       const axSlope = (axL + 0.10) / Math.cos(axPitch);
-      if (hasFoundation) {
-        addLocalBox(woodGeos, axX, -0.22, 0, axL * 1.05, 0.54, axW * 1.04, 0, 0, 0, HUT_STONE_COL);
-      }
+      addFoundation(ctx, { halfL: axL * 0.51, halfW: axW * 0.51, centerX: axX });
       addLocalBox(woodGeos, axX, axH * 0.5 + 0.03, 0, axL, axH, axW, 0, 0, 0, _hutWoodCol);
-      addLocalBox(woodGeos, axX - 0.02, axH + 0.04, 0, axSlope, 0.032, axW * 1.08, 0, 0, axPitch, HUT_SLATE_COL);
+      addLocalBox(woodGeos, axX - 0.02, axH + 0.04, 0, axSlope, 0.032, axW * 1.08, 0, 0, axPitch, fascCol);
       addLocalBox(snowRoofGeos, axX - 0.02, axH + 0.072, 0, axSlope * 1.04, 0.045, axW * 1.10, 0, 0, axPitch);
-      addLocalBox(woodGeos, axX - axL * 0.505, axH * 0.42 + 0.03, 0, 0.025, axH * 0.70, Math.min(0.13, axW * 0.24), 0, 0, 0, HUT_DOOR_COL);
+      if (resolveDoorSide(hut, defaultSide) !== 'none') {
+        addLocalBox(woodGeos, axX - axL * 0.505, axH * 0.42 + 0.03, 0, 0.025, clamp(axH * 0.70, 0.15, 0.24), Math.min(0.13, axW * 0.24), 0, 0, 0, _hutDoorCol);
+      }
     }
     return;
   }
 
-  if (hasFoundation) {
-    addLocalBox(woodGeos, 0, -0.22, 0, L * 1.02, 0.56, W * 1.02, 0, 0, 0, HUT_STONE_COL);
-  }
-  addLocalBox(woodGeos, 0, H * 0.5 + 0.03, 0, L * 0.96, H, W * 0.96, 0, 0, 0, _hutWoodCol);
-
-  addGableRoofAndChimney();
-
-  const winW = Math.min(0.18, L * 0.22);
-  const winH = Math.min(0.16, H * 0.34);
-  const winY = H * 0.55 + 0.03;
-  const nWin = L > 1.1 ? 2 : 1;
-  for (let k = 0; k < nWin; k++) {
-    const wx = nWin === 1 ? L * 0.18 : (k === 0 ? -L * 0.24 : L * 0.24);
-    addLocalBox(winTarget, wx, winY, W * 0.485, winW, winH, 0.02);
-    addLocalBox(winTarget, wx, winY, -W * 0.485, winW, winH, 0.02);
-  }
-  const doorX = nWin === 2 ? 0 : -L * 0.18;
-  addLocalBox(woodGeos, doorX, H * 0.34 + 0.03, W * 0.485, Math.min(0.16, L * 0.18), H * 0.58, 0.025, 0, 0, 0, HUT_DOOR_COL);
+  buildGableHut(ctx);
 }
 
 export function createHouseMaterials() {
@@ -664,7 +733,7 @@ export function createHouseMaterials() {
   };
 }
 
-function populateHouseGroup(group, house, houseIdx, sharedMats, snowVisible = true) {
+function populateHouseGroup(group, house, houseIdx, sharedMats, snowVisible = true, sampleTerrainY = null) {
   const woodGeos = [];
   const darkGeos = [];
   const snowRoofGeos = [];
@@ -674,7 +743,7 @@ function populateHouseGroup(group, house, houseIdx, sharedMats, snowVisible = tr
     house,
     houseIdx,
     { woodGeos, darkGeos, snowRoofGeos, windowGeos },
-    { localOrigin: true }
+    { localOrigin: true, sampleTerrainY }
   );
 
   const tagMesh = (mesh, role) => {
@@ -713,13 +782,13 @@ function populateHouseGroup(group, house, houseIdx, sharedMats, snowVisible = tr
   for (const g of windowGeos) g.dispose();
 }
 
-export function buildSingleHouseGroup(house, houseIdx, sharedMats, snowVisible = true) {
+export function buildSingleHouseGroup(house, houseIdx, sharedMats, snowVisible = true, sampleTerrainY = null) {
   const group = new THREE.Group();
   group.name = `House_${house.id}`;
   group.userData.houseId = house.id;
   group.position.set(house.pos[0], house.pos[1], house.pos[2]);
   group.rotation.y = house.rotation || 0;
-  populateHouseGroup(group, house, houseIdx, sharedMats, snowVisible);
+  populateHouseGroup(group, house, houseIdx, sharedMats, snowVisible, sampleTerrainY);
   return group;
 }
 
@@ -810,7 +879,7 @@ export function createEditableHousesManager({ housesConfig, sampleTerrainY, shad
   rawList.forEach((raw, idx) => {
     const resolved = resolveSingle(raw);
     if (!resolved) return;
-    const houseGroup = buildSingleHouseGroup(resolved, idx, sharedMats, snowVisible);
+    const houseGroup = buildSingleHouseGroup(resolved, idx, sharedMats, snowVisible, sampleTerrainY);
     houseGroup.visible = !resolved.disabled;
     group.add(houseGroup);
     entriesById.set(resolved.id, { raw, resolved, group: houseGroup, idx });
@@ -871,7 +940,7 @@ export function createEditableHousesManager({ housesConfig, sampleTerrainY, shad
     entry.group.visible = !resolved.disabled;
 
     disposeGroupChildren(entry.group);
-    populateHouseGroup(entry.group, resolved, entry.idx, sharedMats, snowVisible);
+    populateHouseGroup(entry.group, resolved, entry.idx, sharedMats, snowVisible, sampleTerrainY);
 
     if (newId !== oldId) {
       entriesById.delete(oldId);
@@ -888,7 +957,7 @@ export function createEditableHousesManager({ housesConfig, sampleTerrainY, shad
     if (!resolved) return null;
     const idx = rawList.length;
     rawList.push(rawHouse);
-    const houseGroup = buildSingleHouseGroup(resolved, idx, sharedMats, snowVisible);
+    const houseGroup = buildSingleHouseGroup(resolved, idx, sharedMats, snowVisible, sampleTerrainY);
     houseGroup.visible = !resolved.disabled;
     group.add(houseGroup);
     const entry = { raw: rawHouse, resolved, group: houseGroup, idx };
@@ -959,6 +1028,28 @@ export function createEditableHousesManager({ housesConfig, sampleTerrainY, shad
       if (!defaults.color || raw.color.toLowerCase() !== defaults.color.toLowerCase()) {
         out.color = raw.color;
       }
+    }
+    if (typeof raw.doorColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.doorColor)) {
+      if (!defaults.doorColor || raw.doorColor.toLowerCase() !== defaults.doorColor.toLowerCase()) {
+        out.doorColor = raw.doorColor;
+      }
+    }
+    if (typeof raw.roofColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.roofColor)) {
+      if (!defaults.roofColor || raw.roofColor.toLowerCase() !== defaults.roofColor.toLowerCase()) {
+        out.roofColor = raw.roofColor;
+      }
+    }
+    const defDoorSide = defaults.doorSide ?? 'auto';
+    if (typeof raw.doorSide === 'string' && raw.doorSide !== defDoorSide) {
+      out.doorSide = raw.doorSide;
+    }
+    const defDoorOff = Number.isFinite(defaults.doorOffset) ? defaults.doorOffset : 0;
+    if (Number.isFinite(raw.doorOffset) && !approxEq(raw.doorOffset, defDoorOff, 0.01)) {
+      out.doorOffset = round2(raw.doorOffset);
+    }
+    const defFoundStyle = defaults.foundationStyle ?? ((defFlags & HOUSE_FLAGS.FOUNDATION) ? 'stone' : 'none');
+    if (typeof raw.foundationStyle === 'string' && raw.foundationStyle !== defFoundStyle) {
+      out.foundationStyle = raw.foundationStyle;
     }
 
     if (Number.isInteger(raw.flags) && raw.flags >= 0 && raw.flags !== defFlags) {

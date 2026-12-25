@@ -7,27 +7,33 @@
     "carpathian_hut": {
       "name": "Carpathian Hut",
       "geometry": "gable_hut",
-      "description": "Traditional pitched-roof wooden Carpathian hut with snow roof and chimney.",
+      "description": "Parametric pitched-roof Carpathian hut with non-stretching door/window bays, snow roof, and terrain-adaptive foundation.",
       "defaults": {
         "size": [
           0.9,
           0.6,
           0.42
         ],
-        "flags": 3
+        "flags": 3,
+        "doorSide": "+z",
+        "foundationStyle": "stone"
       }
     },
     "center_station_house": {
       "name": "Center Station House",
       "geometry": "inverted_station",
-      "description": "Two-story station house with 4-corner-pulled-up inverted roof and south lean-to annex.",
+      "description": "Two-story burgundy station house with 4-corner-pulled-up inverted roof, white-trimmed upper windows, and south lean-to annex.",
       "defaults": {
         "size": [
           1.9,
           0.96,
           0.64
         ],
-        "flags": 3
+        "flags": 3,
+        "color": "#5e2422",
+        "doorColor": "#2e1714",
+        "doorSide": "+z",
+        "foundationStyle": "stone"
       }
     },
     "gable_front_hut": {
@@ -40,20 +46,24 @@
           0.78,
           0.46
         ],
-        "flags": 3
+        "flags": 3,
+        "doorSide": "+x",
+        "foundationStyle": "stone"
       }
     },
     "annex_hut": {
       "name": "Kolyba with Porch",
       "geometry": "annex_hut",
-      "description": "Gable-front kolyba with slate-trimmed roof, front door with two windows, and low lean-to porch annex at the rear.",
+      "description": "Gable-front kolyba with slate-trimmed roof, non-stretching window bays, and low lean-to porch annex at the rear.",
       "defaults": {
         "size": [
           1.35,
           0.8,
           0.46
         ],
-        "flags": 3
+        "flags": 3,
+        "doorSide": "+x",
+        "foundationStyle": "stone"
       }
     },
     "mansard_lodge": {
@@ -67,13 +77,15 @@
           0.78
         ],
         "flags": 3,
-        "color": "#7a4229"
+        "color": "#7a4229",
+        "doorSide": "+x",
+        "foundationStyle": "stone"
       }
     },
     "kiosk_cabin": {
       "name": "Lift Operator Cabin",
       "geometry": "kiosk_cabin",
-      "description": "Compact dark timber mountain cabin with steep pitched snow roof, gable-end door, and twin side windows.",
+      "description": "Compact dark timber mountain cabin with steep pitched snow roof, gable-end door, and side windows.",
       "defaults": {
         "size": [
           0.68,
@@ -81,7 +93,9 @@
           0.36
         ],
         "flags": 3,
-        "color": "#3b2c23"
+        "color": "#3b2c23",
+        "doorSide": "+x",
+        "foundationStyle": "stone"
       }
     },
     "summit_station_house": {
@@ -94,50 +108,1245 @@
           1.08,
           0.46
         ],
-        "flags": 3
+        "flags": 3,
+        "doorSide": "-x",
+        "foundationStyle": "stone"
+      }
+    },
+    "shed_kiosk": {
+      "name": "Mono-Pitch Kiosk / Shed",
+      "geometry": "shed_kiosk",
+      "description": "Compact mono-pitch shed kiosk for ski rentals and utility buildings.",
+      "defaults": {
+        "size": [
+          0.95,
+          0.54,
+          0.34
+        ],
+        "flags": 11,
+        "doorSide": "+z",
+        "foundationStyle": "stone"
+      }
+    },
+    "porch_lodge": {
+      "name": "Gabled-Porch Lodge",
+      "geometry": "porch_lodge",
+      "description": "Timber alpine chalet or 2-story lodge with a projecting gabled front entry porch.",
+      "defaults": {
+        "size": [
+          1.45,
+          0.86,
+          0.58
+        ],
+        "flags": 3,
+        "doorSide": "+z",
+        "foundationStyle": "stone"
+      }
+    },
+    "multi_gable_lodge": {
+      "name": "Multi-Gable Guesthouse",
+      "geometry": "multi_gable_lodge",
+      "description": "Two-story cross-gable / L-shaped alpine guesthouse with intersecting snow roofs.",
+      "defaults": {
+        "size": [
+          1.85,
+          1.5,
+          0.7
+        ],
+        "flags": 3,
+        "doorSide": "-x",
+        "foundationStyle": "stone"
+      }
+    },
+    "center_hill_hotel": {
+      "name": "Center Hill Alpine Hotel",
+      "geometry": "center_hill_hotel",
+      "description": "Large off-white L-shaped two-story alpine hotel overlooking Center Base with dark slate roofs and retaining plinth.",
+      "defaults": {
+        "size": [
+          3.45,
+          2.85,
+          0.82
+        ],
+        "flags": 11,
+        "color": "#dcdad4",
+        "roofColor": "#43464b",
+        "doorSide": "+z",
+        "foundationStyle": "stone"
+      }
+    },
+    "north_operator_cabin": {
+      "name": "North Lift Operator Cabin",
+      "geometry": "north_operator_cabin",
+      "description": "Weathered timber summit operator booth with narrower base and cantilevered upper observation cabin.",
+      "defaults": {
+        "size": [
+          0.84,
+          0.62,
+          0.62
+        ],
+        "flags": 11,
+        "color": "#6d6b68",
+        "doorColor": "#3b4652",
+        "doorSide": "+z",
+        "foundationStyle": "stone"
+      }
+    },
+    "medical_container": {
+      "name": "Medical Container",
+      "geometry": "medical_container",
+      "description": "Dark-green flat-roof metal first-aid container with white emblem and red cross.",
+      "defaults": {
+        "size": [
+          0.68,
+          0.38,
+          0.36
+        ],
+        "flags": 14,
+        "color": "#283c2a",
+        "doorColor": "#1f2621",
+        "roofColor": "#3b403c",
+        "doorSide": "-x",
+        "foundationStyle": "stone"
       }
     }
   },
   "houses": [
-    {"id":"center_base_hut_1","pos":[29.18,38.91],"rot":-1.47,"size":[0.95,0.64,0.44],"osm_id":1461313572},
-    {"id":"center_base_hut_2","pos":[31.23,32.82],"rot":2.67,"size":[1.12,0.55,0.44],"osm_id":194251406},
-    {"id":"center_base_hut_3","pos":[29.23,31.97],"rot":-0.22,"size":[1.62,0.89,0.44],"osm_id":1461313574},
-    {"id":"center_base_hut_4","pos":[33.17,36],"rot":1.89,"size":[1.39,0.56,0.44],"osm_id":1461313573},
-    {"id":"center_base_hut_5","pos":[33.17,32.96],"rot":-0.49,"size":[1.75,1.25,0.44],"osm_id":194251475},
-    {"id":"center_base_hut_6","pos":[26.49,41.15],"rot":-2.13,"size":[1.32,0.7,0.44],"osm_id":194251394},
-    {"id":"center_station_house","model":"center_station_house","pos":[30.13,35.52],"rot":-1.35,"osm_id":194251368,"note":"Center station house"},
-    {"id":"far_west_hut_1","pos":[-149.48,-47.06],"rot":0.35,"size":[0.78,0.54]},
-    {"id":"high_west_hut_1","model":"gable_front_hut","pos":[-122.58,-50.45],"rot":-3.05,"size":[2.35,1.05,0.48],"osm_id":193280563},
-    {"id":"high_west_hut_2","model":"gable_front_hut","pos":[-122.86,-48.61],"rot":0.09,"size":[1.36,1.04,0.44],"osm_id":193280560},
-    {"id":"high_west_hut_3","model":"gable_front_hut","pos":[-127.45,-47.55],"rot":-0.52,"size":[1.2,0.88,0.48],"color":"#7a442b","osm_id":193280558,"note":"High West ridge kolyba (upper)"},
-    {"id":"high_west_hut_4","model":"annex_hut","pos":[-128.88,-48.38],"rot":-0.52,"size":[1.48,0.78,0.46],"color":"#7c4529","osm_id":193280556,"note":"High West ridge kolyba (middle)"},
-    {"id":"high_west_hut_5","model":"annex_hut","pos":[-130.25,-49.05],"rot":-0.58,"size":[1.08,0.82,0.44],"osm_id":193280553,"note":"High West ridge kolyba (lower)"},
-    {"id":"high_west_hut_6","model":"gable_front_hut","pos":[-136.68,-46.26],"rot":1.04,"size":[1.65,0.82,0.38],"osm_id":193280571,"note":"High West treeline long hut"},
-    {"id":"high_west_kiosk","model":"kiosk_cabin","pos":[-133.93,-48.86],"rot":0.52,"size":[0.68,0.5,0.36],"osm_id":193280551,"note":"High West clearing cabin"},
-    {"id":"high_west_lodge","model":"mansard_lodge","pos":[-132.65,-51.45],"rot":0.62,"size":[1.95,1.15,0.78],"color":"#7a4229","osm_id":193280575,"note":"High West mansard lodge"},
-    {"id":"low_west_hut_1","pos":[-130.9,-127.77],"rot":-1.55,"size":[0.53,0.35,0.38],"osm_id":1466215052},
-    {"id":"low_west_hut_2","pos":[-132.02,-127.52],"rot":-3.08,"size":[0.45,0.35,0.38],"osm_id":1466215053},
-    {"id":"low_west_hut_3","pos":[-133.03,-128.57],"rot":-2.66,"size":[0.91,0.65,0.44],"osm_id":1466215051},
-    {"id":"low_west_hut_4","pos":[-130.54,-129.4],"rot":-3.11,"size":[1.18,0.48,0.44],"osm_id":1466215050},
-    {"id":"low_west_hut_5","pos":[-133.51,-126.7],"rot":2.24,"size":[0.87,0.8,0.38],"osm_id":1466215056},
-    {"id":"low_west_hut_6","pos":[-127.92,-127.25],"rot":0.11,"size":[0.45,0.43,0.38],"osm_id":1466215040},
-    {"id":"low_west_hut_7","pos":[-134.63,-125.78],"rot":-2.42,"size":[0.87,0.64,0.38],"osm_id":1466215057},
-    {"id":"low_west_hut_8","pos":[-135.51,-127.18],"size":[0.85,0.44,0.38],"osm_id":1466215055},
-    {"id":"low_west_hut_9","pos":[-134,-124.18],"rot":0.5,"size":[1.09,0.57,0.44],"osm_id":1466215058},
-    {"id":"mid_station_cabin","pos":[54.91,98.48],"rot":1.31,"size":[0.44,0.34],"osm_id":564239353,"note":"12-та станція"},
-    {"id":"mid_west_hut_1","pos":[-148,-81.38],"rot":-0.45,"size":[0.78,0.54]},
-    {"id":"north_hut_1","pos":[-24.44,-46.67],"rot":2.65,"size":[0.92,0.64]},
-    {"id":"north_hut_2","pos":[-24.81,-45.95],"rot":2.69,"size":[0.92,0.64]},
-    {"id":"north_hut_3","pos":[-25.17,-45.24],"rot":2.66,"size":[0.92,0.64]},
-    {"id":"north_hut_4","pos":[-23.49,-48.54],"rot":2.7,"size":[0.92,0.64]},
-    {"id":"north_hut_5","pos":[-22.07,-47.03],"rot":2.64,"size":[0.92,0.64]},
-    {"id":"summit_hut_1","pos":[-78.61,55.49],"rot":2.58,"size":[1.19,0.65,0.44],"osm_id":190913376,"note":"Summit hut"},
-    {"id":"summit_hut_2","pos":[-75.79,56.83],"rot":-2.03,"size":[1.21,0.49],"osm_id":190913691,"note":"Summit hut"},
-    {"id":"summit_hut_3","pos":[-74.48,57.27],"rot":2.71,"size":[0.66,0.48,0.38],"osm_id":190913722,"note":"Summit hut"},
-    {"id":"summit_hut_4","pos":[-79.67,58.03],"rot":2.65,"size":[0.76,0.52,0.4],"note":"Summit satellite POI hut"},
-    {"id":"summit_hut_5","pos":[-78.6,60.02],"rot":2.62,"size":[0.82,0.54],"note":"Summit satellite POI hut"},
-    {"id":"summit_hut_6","pos":[-81.67,56.93],"rot":2.72,"size":[0.68,0.48,0.38],"note":"Summit ridge kalyba"},
-    {"id":"summit_lodge","pos":[-83.21,54.18],"rot":2.7,"size":[1.8,1.58,0.68],"osm_id":190913468,"note":"Summit lodge"},
-    {"id":"summit_station","model":"summit_station_house","pos":[-69.79,60.45],"rot":1.34,"osm_id":564239355,"note":"Summit chairlift station hut"}
+    {
+      "id": "center_base_hut_1",
+      "pos": [
+        29.74,
+        38.91
+      ],
+      "rot": -1.47,
+      "size": [
+        0.8,
+        0.64,
+        0.44
+      ],
+      "color": "#4a3527",
+      "flags": 15,
+      "osm_id": 1461313572,
+      "note": "Dark hut right of Center lift corral"
+    },
+    {
+      "id": "center_base_hut_2",
+      "model": "shed_kiosk",
+      "pos": [
+        31.23,
+        32.82
+      ],
+      "rot": 2.67,
+      "size": [
+        0.52,
+        0.61,
+        0.15
+      ],
+      "color": "#d6d0c4",
+      "doorColor": "#3b2d23",
+      "doorSide": "-z",
+      "flags": 15,
+      "osm_id": 194251406,
+      "note": "White/cream rental kiosk in front of peach guesthouse"
+    },
+    {
+      "id": "center_base_hut_3",
+      "model": "kiosk_cabin",
+      "pos": [
+        29.23,
+        31.74
+      ],
+      "rot": 1.24,
+      "size": [
+        1,
+        2
+      ],
+      "color": "#423c1c",
+      "doorSide": "-x",
+      "doorOffset": 0.2,
+      "osm_id": 1461313574,
+      "note": "Center Base Prokat lyzh chalet"
+    },
+    {
+      "id": "center_base_hut_4",
+      "pos": [
+        33.29,
+        36,
+        -0.07
+      ],
+      "rot": 1.88,
+      "size": [
+        1.38,
+        0.95,
+        0.68
+      ],
+      "color": "#5e5c64",
+      "doorColor": "#3d3630",
+      "osm_id": 1461313573,
+      "note": "Grey 2-story house behind Center station"
+    },
+    {
+      "id": "center_base_hut_5",
+      "model": "multi_gable_lodge",
+      "pos": [
+        33.17,
+        32.96
+      ],
+      "rot": -1.94,
+      "size": [
+        1.9,
+        1.55,
+        0.35
+      ],
+      "color": "#d8b28a",
+      "doorColor": "#3a2920",
+      "osm_id": 194251475,
+      "note": "Peach/beige multi-gable 2-story guesthouse"
+    },
+    {
+      "id": "center_base_hut_6",
+      "pos": [
+        25.84,
+        42.1,
+        -0.1
+      ],
+      "rot": -2.3,
+      "size": [
+        1.2,
+        0.9,
+        0.55
+      ],
+      "color": "#483325",
+      "osm_id": 194251394
+    },
+    {
+      "id": "center_base_small_hut",
+      "pos": [
+        27.55,
+        36.85
+      ],
+      "rot": -1.35,
+      "size": [
+        0.34,
+        0.34,
+        0.3
+      ],
+      "color": "#c9c4ba",
+      "doorColor": "#4a3326",
+      "flags": 14,
+      "note": "Tiny grey-white windowless hut near Center blue T-bar portal"
+    },
+    {
+      "id": "center_hill_hotel",
+      "model": "center_hill_hotel",
+      "pos": [
+        39.72,
+        41.1,
+        -0.11
+      ],
+      "rot": -2.65,
+      "size": [
+        2,
+        3,
+        0.7
+      ],
+      "osm_id": 194251542,
+      "note": "Large white L-shaped alpine hotel overlooking Center Base"
+    },
+    {
+      "id": "center_slope_chalet_1",
+      "pos": [
+        25.78,
+        28.81
+      ],
+      "rot": 0.59,
+      "size": [
+        1.78,
+        1.15,
+        0.48
+      ],
+      "color": "#3c2b21",
+      "foundationStyle": "stilts",
+      "osm_id": 194251414,
+      "note": "Upper-left Center slope dark chalet"
+    },
+    {
+      "id": "center_slope_chalet_2",
+      "pos": [
+        23.49,
+        27.7,
+        0.05
+      ],
+      "rot": -2.64,
+      "size": [
+        1.56,
+        0.95,
+        0.46
+      ],
+      "color": "#38281f",
+      "doorSide": "-z",
+      "foundationStyle": "stilts",
+      "osm_id": 194251478
+    },
+    {
+      "id": "center_station_house",
+      "model": "center_station_house",
+      "pos": [
+        30.13,
+        35.52,
+        -0.05
+      ],
+      "rot": -1.24,
+      "size": [
+        1.9,
+        1,
+        0.75
+      ],
+      "flags": 11,
+      "osm_id": 194251368,
+      "note": "Center station house (burgundy)"
+    },
+    {
+      "id": "far_west_hut_1",
+      "pos": [
+        -149.48,
+        -47.06
+      ],
+      "rot": 0.35,
+      "size": [
+        0.78,
+        0.54
+      ]
+    },
+    {
+      "id": "below_high_west_hut_1",
+      "pos": [
+        -122.07,
+        -50.66,
+        0.07
+      ],
+      "rot": 0.05,
+      "size": [
+        0.7,
+        0.78,
+        0.5
+      ],
+      "color": "#46352a",
+      "doorColor": "#2b2019",
+      "foundationStyle": "stilts",
+      "note": "High West below route #1 (U Oksany, closest to bugel)"
+    },
+    {
+      "id": "below_high_west_hut_2",
+      "pos": [
+        -122.63,
+        -50.64
+      ],
+      "rot": 0.05,
+      "size": [
+        0.5,
+        0.75,
+        0.55
+      ],
+      "color": "#8e4d2b",
+      "doorColor": "#4c2e1c",
+      "foundationStyle": "stilts",
+      "flags": 11,
+      "note": "High West below route #2 (U Pani Svitlany)"
+    },
+    {
+      "id": "below_high_west_hut_3",
+      "pos": [
+        -123.05,
+        -50.67
+      ],
+      "rot": 0.05,
+      "size": [
+        0.35,
+        0.76,
+        0.5
+      ],
+      "color": "#4f3a2c",
+      "doorColor": "#2d2118",
+      "foundationStyle": "stilts",
+      "note": "High West below route #3"
+    },
+    {
+      "id": "below_high_west_hut_4",
+      "pos": [
+        -123.44,
+        -50.7
+      ],
+      "rot": 0.05,
+      "size": [
+        0.4,
+        0.78,
+        0.45
+      ],
+      "color": "#5d402c",
+      "doorColor": "#332318",
+      "foundationStyle": "stilts",
+      "flags": 11,
+      "note": "High West below route #4"
+    },
+    {
+      "id": "below_high_west_hut_5",
+      "pos": [
+        -123.98,
+        -50.72
+      ],
+      "rot": 0.05,
+      "size": [
+        0.62,
+        0.78,
+        0.3
+      ],
+      "color": "#4b3b2a",
+      "doorColor": "#2a2118",
+      "foundationStyle": "stilts",
+      "note": "High West below route #5 (furthest from bugel)"
+    },
+    {
+      "id": "above_high_west_hut_1",
+      "pos": [
+        -122.34,
+        -48.26,
+        -0.15
+      ],
+      "rot": 0.05,
+      "size": [
+        0.8,
+        0.68,
+        0.36
+      ],
+      "color": "#7b382a",
+      "doorColor": "#3a251c",
+      "doorSide": "-z",
+      "note": "High West above route #1 (U pani Olesi, closest to bugel)"
+    },
+    {
+      "id": "above_high_west_hut_2",
+      "pos": [
+        -122.99,
+        -48.22,
+        -0.15
+      ],
+      "rot": 0.05,
+      "size": [
+        0.45,
+        0.7,
+        0.37
+      ],
+      "color": "#523928",
+      "doorColor": "#3a281d",
+      "doorSide": "-z",
+      "note": "High West above route #2 (U pani Yevy)"
+    },
+    {
+      "id": "above_high_west_hut_3",
+      "pos": [
+        -123.61,
+        -47.98,
+        -0.26
+      ],
+      "rot": 0.05,
+      "size": [
+        0.75,
+        1.05,
+        0.38
+      ],
+      "color": "#6b655d",
+      "doorColor": "#3f3a34",
+      "doorSide": "-z",
+      "note": "High West above route #3 (furthest from bugel, weathered grey)"
+    },
+    {
+      "id": "high_west_hut_3",
+      "model": "gable_front_hut",
+      "pos": [
+        -127.45,
+        -47.55
+      ],
+      "rot": 0.45,
+      "size": [
+        1.2,
+        0.88,
+        0.3
+      ],
+      "color": "#7a442b",
+      "osm_id": 193280558,
+      "note": "High West ridge kolyba (upper)"
+    },
+    {
+      "id": "high_west_hut_4",
+      "model": "annex_hut",
+      "pos": [
+        -128.73,
+        -47.33
+      ],
+      "rot": 0.4,
+      "size": [
+        1.05,
+        0.7
+      ],
+      "color": "#7c4529",
+      "osm_id": 193280556,
+      "note": "High West ridge kolyba (middle)"
+    },
+    {
+      "id": "high_west_hut_5",
+      "model": "annex_hut",
+      "pos": [
+        -129.82,
+        -48.07
+      ],
+      "rot": 0.54,
+      "size": [
+        1.08,
+        0.7,
+        0.3
+      ],
+      "osm_id": 193280553,
+      "note": "High West ridge kolyba (lower)"
+    },
+    {
+      "id": "high_west_hut_6",
+      "model": "gable_front_hut",
+      "pos": [
+        -137.69,
+        -45.54
+      ],
+      "rot": 0.51,
+      "size": [
+        1.6,
+        0.82,
+        0.38
+      ],
+      "flags": 15,
+      "osm_id": 193280571,
+      "note": "High West treeline long hut"
+    },
+    {
+      "id": "high_west_kiosk",
+      "model": "kiosk_cabin",
+      "pos": [
+        -133.93,
+        -48.56
+      ],
+      "rot": 0.94,
+      "size": [
+        0.45,
+        0.45,
+        0.15
+      ],
+      "flags": 10,
+      "osm_id": 193280551,
+      "note": "High West clearing cabin"
+    },
+    {
+      "id": "high_west_lodge",
+      "model": "mansard_lodge",
+      "pos": [
+        -133.09,
+        -51.45
+      ],
+      "rot": 1.15,
+      "osm_id": 193280575,
+      "note": "High West mansard lodge"
+    },
+    {
+      "id": "low_west_hut_1",
+      "pos": [
+        -130.9,
+        -127.77
+      ],
+      "rot": -1.55,
+      "size": [
+        0.53,
+        0.35,
+        0.38
+      ],
+      "color": "#4c3728",
+      "osm_id": 1466215052
+    },
+    {
+      "id": "low_west_hut_2",
+      "model": "shed_kiosk",
+      "pos": [
+        -132.02,
+        -127.52
+      ],
+      "rot": -3.08,
+      "size": [
+        0.55,
+        0.38,
+        0.32
+      ],
+      "color": "#3f8a4b",
+      "doorColor": "#264a2b",
+      "osm_id": 1466215053,
+      "note": "Green shed behind Low West lift corral"
+    },
+    {
+      "id": "low_west_hut_3",
+      "pos": [
+        -133.03,
+        -128.57
+      ],
+      "rot": -2.66,
+      "size": [
+        0.91,
+        0.65
+      ],
+      "color": "#422b1e",
+      "doorColor": "#2b1c14",
+      "osm_id": 1466215051,
+      "note": "Low West foreground dark log cabin"
+    },
+    {
+      "id": "low_west_hut_4",
+      "pos": [
+        -130.54,
+        -129.4
+      ],
+      "rot": -3.11,
+      "size": [
+        1.18,
+        0.48,
+        0.44
+      ],
+      "color": "#463326",
+      "osm_id": 1466215050
+    },
+    {
+      "id": "low_west_hut_5",
+      "model": "mansard_lodge",
+      "pos": [
+        -133.51,
+        -126.7
+      ],
+      "rot": 2.24,
+      "size": [
+        1.05,
+        0.82,
+        0.64
+      ],
+      "color": "#9a5e2c",
+      "doorColor": "#442c1a",
+      "doorSide": "+z",
+      "osm_id": 1466215056,
+      "note": "Low West warm honey-brown mansard house"
+    },
+    {
+      "id": "low_west_hut_6",
+      "pos": [
+        -127.92,
+        -127.25
+      ],
+      "rot": 0.11,
+      "size": [
+        0.45,
+        0.43,
+        0.38
+      ],
+      "color": "#4a3629",
+      "osm_id": 1466215040
+    },
+    {
+      "id": "low_west_hut_7",
+      "model": "porch_lodge",
+      "pos": [
+        -134.63,
+        -125.78
+      ],
+      "rot": -2.42,
+      "size": [
+        1.12,
+        0.72
+      ],
+      "color": "#4d2d1e",
+      "doorColor": "#2e1c14",
+      "osm_id": 1466215057,
+      "note": "Low West dark 2-story porch lodge"
+    },
+    {
+      "id": "low_west_hut_8",
+      "pos": [
+        -135.51,
+        -127.18
+      ],
+      "size": [
+        0.85,
+        0.44,
+        0.38
+      ],
+      "color": "#4f3a2c",
+      "osm_id": 1466215055
+    },
+    {
+      "id": "low_west_hut_9",
+      "pos": [
+        -134,
+        -124.18
+      ],
+      "rot": 0.5,
+      "size": [
+        1.09,
+        0.57,
+        0.44
+      ],
+      "color": "#553e2e",
+      "osm_id": 1466215058
+    },
+    {
+      "id": "mid_station_cabin",
+      "pos": [
+        54.91,
+        98.48
+      ],
+      "rot": 1.31,
+      "size": [
+        0.44,
+        0.34
+      ],
+      "osm_id": 564239353,
+      "note": "12-та станція"
+    },
+    {
+      "id": "mid_west_hut_1",
+      "pos": [
+        -144.29,
+        -84.66,
+        0.05
+      ],
+      "rot": 0.75,
+      "size": [
+        0.78,
+        0.54
+      ],
+      "color": "#e5a50a"
+    },
+    {
+      "id": "north_hut_1",
+      "pos": [
+        -24.44,
+        -46.67
+      ],
+      "rot": 1.12,
+      "size": [
+        0.8,
+        0.64
+      ],
+      "doorOffset": 0.45
+    },
+    {
+      "id": "north_hut_2",
+      "model": "shed_kiosk",
+      "pos": [
+        -24.72,
+        -45.78,
+        -0.05
+      ],
+      "rot": -2.04,
+      "size": [
+        0.95,
+        0.54,
+        0.4
+      ],
+      "doorSide": "-z",
+      "doorOffset": 0.1,
+      "flags": 3
+    },
+    {
+      "id": "north_hut_3",
+      "pos": [
+        -25.21,
+        -44.91
+      ],
+      "rot": 1.19,
+      "size": [
+        0.95,
+        0.7,
+        0.35
+      ],
+      "color": "#5e5c64"
+    },
+    {
+      "id": "north_hut_4",
+      "pos": [
+        -23.49,
+        -48.54
+      ],
+      "rot": 2.7,
+      "size": [
+        0.92,
+        0.64
+      ]
+    },
+    {
+      "id": "north_hut_5",
+      "model": "shed_kiosk",
+      "pos": [
+        -21.7,
+        -46.62
+      ],
+      "rot": 2.37,
+      "doorSide": "-z",
+      "flags": 3
+    },
+    {
+      "id": "summit_hut_1",
+      "pos": [
+        -78.61,
+        55.07
+      ],
+      "rot": 2.67,
+      "size": [
+        1.19,
+        0.65,
+        0.44
+      ],
+      "color": "#865e3c",
+      "doorColor": "#761c1c",
+      "roofColor": "#d0dde2",
+      "doorSide": "-z",
+      "osm_id": 190913376,
+      "note": "Summit weathered dark hut"
+    },
+    {
+      "id": "summit_hut_2",
+      "pos": [
+        -75.68,
+        56.62
+      ],
+      "rot": -2.02,
+      "size": [
+        0.9,
+        0.8
+      ],
+      "color": "#483325",
+      "doorSide": "+x",
+      "flags": 11,
+      "osm_id": 190913691,
+      "note": "Summit weathered grey hut"
+    },
+    {
+      "id": "summit_hut_3",
+      "pos": [
+        -74.63,
+        56.71,
+        -0.1
+      ],
+      "rot": 1.13,
+      "size": [
+        0.66,
+        0.48,
+        0.38
+      ],
+      "color": "#77767b",
+      "doorColor": "#3d3846",
+      "roofColor": "#c0bfbc",
+      "doorSide": "-x",
+      "flags": 14,
+      "osm_id": 190913722,
+      "note": "Summit hut"
+    },
+    {
+      "id": "summit_hut_4",
+      "pos": [
+        -79.99,
+        58.17,
+        -0.05
+      ],
+      "rot": 1.19,
+      "size": [
+        0.75,
+        0.65,
+        0.65
+      ],
+      "color": "#9a9996",
+      "doorColor": "#26a269",
+      "doorSide": "+x",
+      "note": "Summit weathered hut near North top"
+    },
+    {
+      "id": "summit_hut_5",
+      "model": "north_operator_cabin",
+      "pos": [
+        -76.66,
+        59.36,
+        0.01
+      ],
+      "rot": 1.12,
+      "size": [
+        0.84,
+        0.62,
+        0.7
+      ],
+      "color": "#9a9996",
+      "roofColor": "#deddda",
+      "doorSide": "-x",
+      "doorOffset": -0.05,
+      "note": "North lift operator cabin (overhanging booth)"
+    },
+    {
+      "id": "summit_hut_6",
+      "pos": [
+        -80.89,
+        57.86,
+        -0.03
+      ],
+      "rot": 1.19,
+      "size": [
+        0.9,
+        0.75,
+        0.6
+      ],
+      "color": "#9a9996",
+      "doorColor": "#865e3c",
+      "doorSide": "+x",
+      "note": "Summit kolyba U Svitlany (dark logs, burgundy door)"
+    },
+    {
+      "id": "summit_hut_7",
+      "model": "shed_kiosk",
+      "pos": [
+        -81.85,
+        57.29,
+        -0.05
+      ],
+      "rot": -0.35,
+      "color": "#77767b",
+      "doorSide": "-z",
+      "flags": 15,
+      "note": "Dark timber hut right of North lift top"
+    },
+    {
+      "id": "summit_hut_8",
+      "model": "gable_front_hut",
+      "pos": [
+        -73.84,
+        57.34,
+        0.05
+      ],
+      "rot": -2.06,
+      "size": [
+        0.8,
+        0.65,
+        0.5
+      ],
+      "color": "#5a5550",
+      "note": "Weathered clearing hut behind North lift"
+    },
+    {
+      "id": "summit_medical_container",
+      "model": "medical_container",
+      "pos": [
+        -77.18,
+        59.15
+      ],
+      "rot": 1.19,
+      "note": "Dark-green medical container beside North operator cabin"
+    },
+    {
+      "id": "summit_prokat_kiosk",
+      "model": "shed_kiosk",
+      "pos": [
+        -83.85,
+        53.33
+      ],
+      "rot": -1.88,
+      "size": [
+        0.95,
+        0.52
+      ],
+      "color": "#b88c3a",
+      "doorColor": "#4a3518",
+      "doorSide": "-z",
+      "note": "Yellow-ochre Prokat lyzh kiosk at summit clearing"
+    },
+    {
+      "id": "hotel_pid_khmarami",
+      "model": "multi_gable_lodge",
+      "pos": [
+        -85.66,
+        52.28,
+        0.02
+      ],
+      "rot": 2.93,
+      "size": [
+        1.45,
+        1.5,
+        0.6
+      ],
+      "color": "#3c3129",
+      "doorColor": "#2f231b",
+      "roofColor": "#761c1c",
+      "doorSide": "-z",
+      "osm_id": 190913468,
+      "note": "Summit lodge"
+    },
+    {
+      "id": "summit_station",
+      "model": "summit_station_house",
+      "pos": [
+        -69.79,
+        60.45
+      ],
+      "rot": 1.34,
+      "osm_id": 564239355,
+      "note": "Summit chairlift station hut"
+    },
+    {
+      "id": "center_base_hut_6_copy",
+      "pos": [
+        26.01,
+        43.75,
+        -0.15
+      ],
+      "rot": -2.3,
+      "size": [
+        1.2,
+        0.9,
+        0.55
+      ],
+      "color": "#9a9996",
+      "doorSide": "-x"
+    },
+    {
+      "id": "mid_west_hut_1_copy",
+      "pos": [
+        -144.95,
+        -84.14
+      ],
+      "rot": 0.75,
+      "size": [
+        0.75,
+        0.45,
+        0.35
+      ],
+      "color": "#761c1c"
+    },
+    {
+      "id": "mid_west_hut_1_copy_copy",
+      "model": "shed_kiosk",
+      "pos": [
+        -147.05,
+        -81.89,
+        0.1
+      ],
+      "rot": -2.41,
+      "size": [
+        0.8,
+        0.55,
+        0.25
+      ],
+      "color": "#761c1c",
+      "doorSide": "-z",
+      "flags": 3
+    },
+    {
+      "id": "mid_west_hut_1_copy_copy_copy",
+      "model": "shed_kiosk",
+      "pos": [
+        -147.7,
+        -81.36,
+        0.05
+      ],
+      "rot": -2.41,
+      "size": [
+        0.65,
+        0.54,
+        0.2
+      ],
+      "color": "#77767b",
+      "doorSide": "-z",
+      "flags": 7
+    },
+    {
+      "id": "low_west_sarai_1",
+      "model": "shed_kiosk",
+      "pos": [
+        -146.41,
+        -82.37
+      ],
+      "rot": -2.41,
+      "size": [
+        0.65,
+        0.4,
+        0.2
+      ],
+      "color": "#362626",
+      "doorColor": "#362626",
+      "doorSide": "-z",
+      "flags": 15
+    },
+    {
+      "id": "mid_west_hut_1_copy_copy_1",
+      "pos": [
+        -145.55,
+        -83.49
+      ],
+      "rot": 0.75,
+      "size": [
+        0.75,
+        0.45,
+        0.35
+      ],
+      "color": "#2e2118"
+    },
+    {
+      "id": "low_west_sarai_2",
+      "model": "shed_kiosk",
+      "pos": [
+        -145.93,
+        -83.04
+      ],
+      "rot": -2.41,
+      "size": [
+        0.3,
+        0.4,
+        0.15
+      ],
+      "color": "#362626",
+      "doorColor": "#362626",
+      "doorSide": "-z",
+      "flags": 15
+    },
+    {
+      "id": "north_hut_3_copy",
+      "model": "mansard_lodge",
+      "pos": [
+        -25.45,
+        -42.51,
+        -0.02
+      ],
+      "rot": -0.26,
+      "size": [
+        1.05,
+        0.7,
+        0.7
+      ],
+      "color": "#2e2118"
+    },
+    {
+      "id": "minihotel",
+      "pos": [
+        -30.84,
+        -24.1
+      ],
+      "rot": 0.93,
+      "size": [
+        1.15,
+        0.8,
+        0.4
+      ],
+      "color": "#865e3c"
+    },
+    {
+      "id": "minihotel_copy",
+      "model": "summit_station_house",
+      "pos": [
+        -30.3,
+        -25.74
+      ],
+      "rot": 0.93,
+      "size": [
+        1.18,
+        1.08,
+        0.35
+      ],
+      "color": "#2e2118",
+      "roofColor": "#5e5c64"
+    },
+    {
+      "id": "three_little_pigs_house_2",
+      "pos": [
+        11.48,
+        21.23,
+        0.11
+      ],
+      "rot": -1.73,
+      "size": [
+        1.2,
+        0.75,
+        0.35
+      ],
+      "color": "#865e3c",
+      "doorColor": "#ffffff",
+      "roofColor": "#761c1c",
+      "doorSide": "+x"
+    },
+    {
+      "id": "three_little_pigs_house_1",
+      "pos": [
+        13.08,
+        22.98,
+        0.07
+      ],
+      "rot": -1.73,
+      "size": [
+        1.4,
+        0.8,
+        0.4
+      ],
+      "color": "#865e3c",
+      "doorColor": "#ffffff",
+      "roofColor": "#761c1c",
+      "doorSide": "+x"
+    },
+    {
+      "id": "three_little_pigs_house_3",
+      "pos": [
+        10.3,
+        21.83
+      ],
+      "rot": -1.73,
+      "size": [
+        0.75,
+        0.65,
+        0.4
+      ],
+      "color": "#865e3c",
+      "doorColor": "#ffffff",
+      "roofColor": "#761c1c",
+      "doorSide": "-z"
+    },
+    {
+      "id": "three_little_pigs_house_1_copy",
+      "pos": [
+        14.28,
+        20.96,
+        0.16
+      ],
+      "rot": 0.12,
+      "size": [
+        1.4,
+        0.8,
+        0.6
+      ],
+      "color": "#865e3c",
+      "doorColor": "#ffffff",
+      "roofColor": "#761c1c",
+      "doorSide": "-x"
+    },
+    {
+      "id": "garage_near_center",
+      "model": "shed_kiosk",
+      "pos": [
+        27.3,
+        38.27,
+        -0.15
+      ],
+      "rot": 1.8,
+      "size": [
+        1.2,
+        1.35,
+        0.5
+      ],
+      "color": "#9a9996",
+      "doorColor": "#deddda",
+      "flags": 14
+    }
   ]
 }

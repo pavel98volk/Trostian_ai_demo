@@ -23,8 +23,23 @@ const ALT_UP = new THREE.Vector3(0, 0, 1);
  * 2. Texel-snapped, zoom-adaptive dynamic shadow map for skiers, lifts, dog, and buildings.
  */
 export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
-  const staticRes = isMobile ? 1536 : 2048;
-  const dynamicRes = isMobile ? 512 : 1024;
+  const maxTexSize = renderer.capabilities?.maxTextureSize || 4096;
+  const resolveTierMetrics = (tier) => {
+    const isHigh = tier === 'high';
+    const rawDynamic = isHigh ? (isMobile ? 1024 : 2048) : (isMobile ? 512 : 1024);
+    const rawStatic = isHigh ? (isMobile ? 2048 : 3072) : (isMobile ? 1536 : 2048);
+    return {
+      dynamic: Math.min(maxTexSize, rawDynamic),
+      staticSize: Math.min(maxTexSize, rawStatic),
+      blurSamples: isHigh ? (isMobile ? 8 : 12) : (isMobile ? 6 : 8),
+    };
+  };
+
+  let qualityTier = 'normal';
+  let staticNeedsBake = false;
+  const initMetrics = resolveTierMetrics(qualityTier);
+  let staticRes = initMetrics.staticSize;
+  let dynamicRes = initMetrics.dynamic;
 
   const currentSunDir = sunDir.clone().normalize();
   const shadowSunDir = new THREE.Vector3();
@@ -320,6 +335,7 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
 
     stats.bakeCount += 1;
     stats.lastBakeMs = Number((performance.now() - t0).toFixed(2));
+    staticNeedsBake = false;
   }
 
   let stableHalfSize = -1;
@@ -389,11 +405,38 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
     }
     if (forestCtrl) {
       const dirChanged =
-        stats.bakeCount === 0 || prevBakedSunDir.angleTo(shadowSunDir) >= 0.003;
+        stats.bakeCount === 0 || staticNeedsBake || prevBakedSunDir.angleTo(shadowSunDir) >= 0.003;
       if (dirChanged) {
         bakeForestShadows(forestCtrl);
         prevBakedSunDir.copy(shadowSunDir);
       }
+    }
+  }
+
+  function setQuality(nextQuality, { forestCtrl = null, rebake = false } = {}) {
+    const nextTier = nextQuality === 'high' ? 'high' : 'normal';
+    if (nextTier !== qualityTier) {
+      qualityTier = nextTier;
+      const m = resolveTierMetrics(qualityTier);
+      dynamicRes = m.dynamic;
+      staticRes = m.staticSize;
+      stats.dynamicRes = dynamicRes;
+      stats.staticRes = staticRes;
+
+      sun.shadow.dispose();
+      sun.shadow.map = null;
+      sun.shadow.mapPass = null;
+      sun.shadow.mapSize.set(dynamicRes, dynamicRes);
+      sun.shadow.blurSamples = m.blurSamples;
+
+      staticShadowRT.setSize(staticRes, staticRes);
+      sharedUniforms.uStaticTreeShadowMapSize.value.set(staticRes, staticRes);
+      staticNeedsBake = true;
+    }
+
+    if (rebake && staticNeedsBake && forestCtrl) {
+      bakeForestShadows(forestCtrl);
+      prevBakedSunDir.copy(shadowSunDir);
     }
   }
 
@@ -404,6 +447,7 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
   function getStats() {
     return {
       ...stats,
+      qualityTier,
       staticTreeShadowStrength: sharedUniforms.uStaticTreeShadowStrength.value,
     };
   }
@@ -414,6 +458,7 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
     bakeForestShadows,
     updateDynamicShadow,
     setSunDirection,
+    setQuality,
     setStaticShadowStrength,
     getStats,
   };

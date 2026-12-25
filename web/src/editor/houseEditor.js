@@ -13,6 +13,7 @@ import {
   replaceApertureWithInfoButton,
   slugifyId,
 } from './editorCommon.js';
+import { createLiftPylonEditor } from './liftPylonEditor.js';
 
 function round2(n) {
   return Math.round((Number(n) || 0) * 100) / 100;
@@ -31,6 +32,9 @@ export function initHouseEditor({
   renderer,
   terrainCtrl,
   editableHouses,
+  liftsData,
+  getLiftsCtrl,
+  rebuildLifts,
   sampleTerrainY,
   hud,
   focusOnWorldPos,
@@ -44,15 +48,15 @@ export function initHouseEditor({
 
   const ctxMenu = createEditorContextMenu();
   const helpModal = createInstructionsModal({
-    title: 'Houses Editor — Instructions',
-    intro: 'Place, transform, and configure 3D Carpathian houses on Mount Trostian.',
+    title: 'Houses & Lifts Editor — Instructions',
+    intro: 'Place, transform, and configure 3D Carpathian houses and ski lift pylons on Mount Trostian.',
     items: [
       '<strong>Right-click on land</strong> to open <span class="editor-help-kbd">Add house</span> and pick a 3D model from the preview list.',
       '<strong>Right-click a house</strong> to <span class="editor-help-kbd">Edit</span> (select & attach 3D gizmo) or <span class="editor-help-kbd">Delete</span> it.',
-      'Switch transform gizmo modes with <span class="editor-help-kbd">G</span> Move, <span class="editor-help-kbd">R</span> Rotate, and <span class="editor-help-kbd">S</span> Scale.',
-      'Horizontal dragging automatically follows terrain elevation; drag the green Y arrow to adjust ground offset.',
-      'Use the right-hand inspector to edit exact coordinates, dimensions, model type, wall color, lights/smoke, and stone foundation.',
-      'Click <strong>Export houses.json</strong> in the bottom-left toolbar to download the updated config.',
+      '<strong>Click or right-click a lift pylon</strong> to inspect and drag it on the terrain: change the whole <strong>Lift Type</strong>, move/rotate/resize/roof first &amp; last stations, drag intermediate pylons and adjust their track <span class="editor-help-kbd">%</span>, <strong>Left–Right Offset</strong>, and <strong>Height</strong>, configure <strong>Top Exit</strong> (<em>End Pillar</em> vs. <em>Throw Ramp</em>, track <span class="editor-help-kbd">%</span>, width, and left–right offset), or use <strong>+ Add Pylon</strong> / <strong>Delete</strong> (<span class="editor-help-kbd">[</span> / <span class="editor-help-kbd">]</span> steps between pylons).',
+      'Switch transform gizmo modes with <span class="editor-help-kbd">G</span> Move, <span class="editor-help-kbd">R</span> Rotate, and <span class="editor-help-kbd">S</span> Scale (houses only).',
+      'Horizontal house dragging follows terrain elevation; drag the green Y arrow to adjust ground offset.',
+      'Use <strong>Export houses.json</strong> and <strong>Export lifts_sim.json</strong> in the bottom-left toolbar to download updated configs.',
     ],
   });
 
@@ -93,9 +97,16 @@ export function initHouseEditor({
     }
   }
 
+  let liftPylonEditor = null;
+
   transformControls.addEventListener('dragging-changed', (e) => {
     const dragging = Boolean(e.value);
     setGizmoDragging?.(dragging);
+
+    if (!selectedId && liftPylonEditor?.hasSelection()) {
+      liftPylonEditor.onGizmoDraggingChanged(dragging);
+      return;
+    }
 
     if (!dragging && gizmoMode === 'scale' && selectedId) {
       const entry = editableHouses.getHouseById(selectedId);
@@ -123,7 +134,12 @@ export function initHouseEditor({
   });
 
   transformControls.addEventListener('objectChange', () => {
-    if (!selectedId) return;
+    if (!selectedId) {
+      if (liftPylonEditor?.hasSelection()) {
+        liftPylonEditor.onGizmoObjectChange();
+      }
+      return;
+    }
     const entry = editableHouses.getHouseById(selectedId);
     if (!entry) return;
 
@@ -225,9 +241,47 @@ export function initHouseEditor({
           <button type="button" class="editor-btn" id="hi-color-reset" title="Use palette default">Auto</button>
         </div>
       </div>
+      <div class="house-field">
+        <label for="hi-door-color">Door Color</label>
+        <div class="house-color-row">
+          <input id="hi-door-color" type="color" value="#2e2118" />
+          <button type="button" class="editor-btn" id="hi-door-color-reset" title="Use model default">Auto</button>
+        </div>
+      </div>
+      <div class="house-field">
+        <label for="hi-roof-color">Roof Color</label>
+        <div class="house-color-row">
+          <input id="hi-roof-color" type="color" value="#4a3525" />
+          <button type="button" class="editor-btn" id="hi-roof-color-reset" title="Use derived default">Auto</button>
+        </div>
+      </div>
+      <div class="house-field">
+        <label for="hi-door-side">Door Side</label>
+        <select id="hi-door-side">
+          <option value="auto">Auto</option>
+          <option value="+z">+Z (Front)</option>
+          <option value="-z">-Z (Back)</option>
+          <option value="+x">+X (Right)</option>
+          <option value="-x">-X (Left)</option>
+          <option value="none">None</option>
+        </select>
+      </div>
+      <div class="house-field">
+        <label for="hi-found-style">Foundation</label>
+        <select id="hi-found-style">
+          <option value="stone">Stone plinth</option>
+          <option value="stilts">Slope stilts</option>
+          <option value="none">None</option>
+        </select>
+      </div>
+      <div class="house-field is-full">
+        <label for="hi-door-offset">Door Offset <span class="house-range-val" id="hi-door-offset-val">0.00</span></label>
+        <input id="hi-door-offset" type="range" min="-0.85" max="0.85" step="0.05" value="0" />
+      </div>
       <div class="house-field is-full house-checks">
         <label class="house-check"><input id="hi-lights" type="checkbox" /> Window lights & chimney smoke</label>
-        <label class="house-check"><input id="hi-found" type="checkbox" /> Stone foundation plinth</label>
+        <label class="house-check"><input id="hi-no-windows" type="checkbox" /> Hide windows</label>
+        <label class="house-check"><input id="hi-no-chimney" type="checkbox" /> Hide chimney</label>
       </div>
       <div class="house-field is-full">
         <label for="hi-note">Note</label>
@@ -258,8 +312,17 @@ export function initHouseEditor({
   const hgtInput = inspector.querySelector('#hi-hgt');
   const colorInput = inspector.querySelector('#hi-color');
   const colorResetBtn = inspector.querySelector('#hi-color-reset');
+  const doorColorInput = inspector.querySelector('#hi-door-color');
+  const doorColorResetBtn = inspector.querySelector('#hi-door-color-reset');
+  const roofColorInput = inspector.querySelector('#hi-roof-color');
+  const roofColorResetBtn = inspector.querySelector('#hi-roof-color-reset');
+  const doorSideSelect = inspector.querySelector('#hi-door-side');
+  const foundStyleSelect = inspector.querySelector('#hi-found-style');
+  const doorOffsetInput = inspector.querySelector('#hi-door-offset');
+  const doorOffsetValEl = inspector.querySelector('#hi-door-offset-val');
   const lightsCheck = inspector.querySelector('#hi-lights');
-  const foundCheck = inspector.querySelector('#hi-found');
+  const noWindowsCheck = inspector.querySelector('#hi-no-windows');
+  const noChimneyCheck = inspector.querySelector('#hi-no-chimney');
   const noteInput = inspector.querySelector('#hi-note');
 
   const models = editableHouses.getModels();
@@ -291,8 +354,16 @@ export function initHouseEditor({
     widInput.value = round2(r.width * entry.group.scale.z);
     hgtInput.value = round2(r.height * entry.group.scale.y);
     colorInput.value = r.wallColor || '#563d2b';
+    doorColorInput.value = r.doorColor || '#2e2118';
+    roofColorInput.value = r.roofColor || '#4a3525';
+    doorSideSelect.value = r.doorSide || 'auto';
+    foundStyleSelect.value = r.foundationStyle || (r.foundation ? 'stone' : 'none');
+    const dOff = Number.isFinite(r.doorOffset) ? r.doorOffset : 0;
+    doorOffsetInput.value = dOff;
+    doorOffsetValEl.textContent = dOff.toFixed(2);
     lightsCheck.checked = Boolean(r.lights);
-    foundCheck.checked = Boolean(r.foundation);
+    noWindowsCheck.checked = Boolean(r.noWindows);
+    noChimneyCheck.checked = Boolean(r.noChimney);
     noteInput.value = raw.note || '';
   }
 
@@ -328,9 +399,18 @@ export function initHouseEditor({
     const nextW = resetSizeToModel ? defSize[1] : Math.max(0.15, parseFloat(widInput.value) || defSize[1]);
     const nextH = resetSizeToModel ? defSize[2] : Math.max(0.15, parseFloat(hgtInput.value) || defSize[2]);
 
+    const nextFoundStyle = foundStyleSelect.value || 'stone';
+    const nextDoorSide = doorSideSelect.value || 'auto';
+    const nextDoorOffset = Number.isFinite(parseFloat(doorOffsetInput.value))
+      ? round2(Math.max(-0.85, Math.min(0.85, parseFloat(doorOffsetInput.value))))
+      : 0;
+    doorOffsetValEl.textContent = nextDoorOffset.toFixed(2);
+
     let flags = 0;
     if (lightsCheck.checked) flags |= HOUSE_FLAGS.LIGHTS_AND_SMOKE;
-    if (foundCheck.checked) flags |= HOUSE_FLAGS.FOUNDATION;
+    if (nextFoundStyle !== 'none') flags |= HOUSE_FLAGS.FOUNDATION;
+    if (noWindowsCheck.checked) flags |= HOUSE_FLAGS.NO_WINDOWS;
+    if (noChimneyCheck.checked) flags |= HOUSE_FLAGS.NO_CHIMNEY;
 
     const nextRaw = {
       ...entry.raw,
@@ -339,9 +419,19 @@ export function initHouseEditor({
       pos: Math.abs(goff) > 0.004 ? [round2(x), round2(z), round2(goff)] : [round2(x), round2(z)],
       rot: round2(rot),
       size: [round2(nextL), round2(nextW), round2(nextH)],
+      doorSide: nextDoorSide,
+      doorOffset: nextDoorOffset,
+      foundationStyle: nextFoundStyle,
       flags,
       note: noteInput.value.trim(),
     };
+    if (resetSizeToModel) {
+      delete nextRaw.doorSide;
+      delete nextRaw.doorOffset;
+      delete nextRaw.foundationStyle;
+      delete nextRaw.doorColor;
+      delete nextRaw.roofColor;
+    }
     if (!nextRaw.note) delete nextRaw.note;
 
     const updated = editableHouses.rebuildHouse(selectedId, nextRaw);
@@ -369,34 +459,46 @@ export function initHouseEditor({
   lenInput.addEventListener('change', () => applyInspectorChanges());
   widInput.addEventListener('change', () => applyInspectorChanges());
   hgtInput.addEventListener('change', () => applyInspectorChanges());
+  doorSideSelect.addEventListener('change', () => applyInspectorChanges());
+  foundStyleSelect.addEventListener('change', () => applyInspectorChanges());
+  doorOffsetInput.addEventListener('input', () => {
+    doorOffsetValEl.textContent = (parseFloat(doorOffsetInput.value) || 0).toFixed(2);
+    applyInspectorChanges();
+  });
   lightsCheck.addEventListener('change', () => applyInspectorChanges());
-  foundCheck.addEventListener('change', () => applyInspectorChanges());
+  noWindowsCheck.addEventListener('change', () => applyInspectorChanges());
+  noChimneyCheck.addEventListener('change', () => applyInspectorChanges());
   noteInput.addEventListener('change', () => applyInspectorChanges());
 
-  colorInput.addEventListener('input', () => {
-    if (!selectedId) return;
-    const entry = editableHouses.getHouseById(selectedId);
-    if (!entry) return;
-    const nextRaw = { ...entry.raw, color: colorInput.value };
-    const updated = editableHouses.rebuildHouse(selectedId, nextRaw);
-    if (updated) {
-      transformControls.attach(updated.group);
-      markDirty();
-    }
-  });
-  colorResetBtn.addEventListener('click', () => {
-    if (!selectedId) return;
-    const entry = editableHouses.getHouseById(selectedId);
-    if (!entry) return;
-    const nextRaw = { ...entry.raw };
-    delete nextRaw.color;
-    const updated = editableHouses.rebuildHouse(selectedId, nextRaw);
-    if (updated) {
-      transformControls.attach(updated.group);
-      syncInspectorFromEntry(updated);
-      markDirty();
-    }
-  });
+  const bindOptionalColor = (inputEl, resetEl, fieldKey) => {
+    inputEl.addEventListener('input', () => {
+      if (!selectedId) return;
+      const entry = editableHouses.getHouseById(selectedId);
+      if (!entry) return;
+      const nextRaw = { ...entry.raw, [fieldKey]: inputEl.value };
+      const updated = editableHouses.rebuildHouse(selectedId, nextRaw);
+      if (updated) {
+        transformControls.attach(updated.group);
+        markDirty();
+      }
+    });
+    resetEl.addEventListener('click', () => {
+      if (!selectedId) return;
+      const entry = editableHouses.getHouseById(selectedId);
+      if (!entry) return;
+      const nextRaw = { ...entry.raw };
+      delete nextRaw[fieldKey];
+      const updated = editableHouses.rebuildHouse(selectedId, nextRaw);
+      if (updated) {
+        transformControls.attach(updated.group);
+        syncInspectorFromEntry(updated);
+        markDirty();
+      }
+    });
+  };
+  bindOptionalColor(colorInput, colorResetBtn, 'color');
+  bindOptionalColor(doorColorInput, doorColorResetBtn, 'doorColor');
+  bindOptionalColor(roofColorInput, roofColorResetBtn, 'roofColor');
 
   inspector.querySelector('#hi-focus-btn').addEventListener('click', () => {
     const entry = selectedId ? editableHouses.getHouseById(selectedId) : null;
@@ -436,6 +538,7 @@ export function initHouseEditor({
   function selectHouse(id, { focus = false } = {}) {
     const entry = editableHouses.getHouseById(id);
     if (!entry) return;
+    liftPylonEditor?.deselect();
     selectedId = id;
     editableHouses.setSelectedHouse(id);
     transformControls.attach(entry.group);
@@ -449,11 +552,28 @@ export function initHouseEditor({
   }
 
   function deselectHouse() {
+    if (!selectedId) return;
     selectedId = null;
     transformControls.detach();
     editableHouses.setSelectedHouse(null);
     inspector.classList.remove('is-open');
   }
+
+  liftPylonEditor =
+    liftsData && getLiftsCtrl
+      ? createLiftPylonEditor({
+          scene,
+          camera,
+          transformControls,
+          getLiftsCtrl,
+          liftsData,
+          sampleTerrainY,
+          hud,
+          focusOnWorldPos,
+          onLiftsChanged: () => rebuildLifts?.(),
+          onSelectPylon: () => deselectHouse(),
+        })
+      : null;
 
   function deleteHouseById(id) {
     if (!id) return;
@@ -567,6 +687,8 @@ export function initHouseEditor({
       card.appendChild(dims);
       modelGrid.appendChild(card);
 
+      const pFlags = spec.defaults?.flags ?? 3;
+      const pFoundStyle = spec.defaults?.foundationStyle ?? ((pFlags & HOUSE_FLAGS.FOUNDATION) ? 'stone' : 'none');
       const previewHouse = {
         id: `preview_${modelKey}`,
         model_id: modelKey,
@@ -578,10 +700,17 @@ export function initHouseEditor({
         width: defSize[1],
         height: defSize[2],
         wallColor: spec.defaults?.color || null,
-        flags: spec.defaults?.flags ?? 3,
-        lights: true,
+        doorColor: spec.defaults?.doorColor || null,
+        roofColor: spec.defaults?.roofColor || null,
+        doorSide: spec.defaults?.doorSide || 'auto',
+        doorOffset: Number.isFinite(spec.defaults?.doorOffset) ? spec.defaults.doorOffset : 0,
+        foundationStyle: pFoundStyle,
+        flags: pFlags,
+        lights: Boolean(pFlags & HOUSE_FLAGS.LIGHTS_AND_SMOKE),
+        noWindows: Boolean(pFlags & HOUSE_FLAGS.NO_WINDOWS),
+        noChimney: Boolean(pFlags & HOUSE_FLAGS.NO_CHIMNEY),
         smoke: false,
-        foundation: true,
+        foundation: Boolean(pFlags & HOUSE_FLAGS.FOUNDATION) && pFoundStyle !== 'none',
         disabled: false,
       };
       const meshGroup = buildSingleHouseGroup(previewHouse, idx, previewMats, true);
@@ -708,8 +837,15 @@ export function initHouseEditor({
     );
     raycaster.setFromCamera(pointerNdc, camera);
     const houseHits = raycaster.intersectObjects(editableHouses.getRaycastMeshes(), false);
-    if (houseHits.length > 0) {
-      const hitId = houseHits[0].object.userData.houseId;
+    const houseHit = houseHits.length > 0 ? houseHits[0] : null;
+    const pylonHit = liftPylonEditor ? liftPylonEditor.pickPylonAtRay(raycaster.ray) : null;
+
+    if (pylonHit && (!houseHit || pylonHit.distance < houseHit.distance)) {
+      liftPylonEditor.selectPylon(pylonHit.liftId, pylonHit.pylonIdx);
+      return;
+    }
+    if (houseHit) {
+      const hitId = houseHit.object.userData.houseId;
       if (hitId) selectHouse(hitId);
     }
   };
@@ -731,8 +867,38 @@ export function initHouseEditor({
     raycaster.setFromCamera(pointerNdc, camera);
 
     const houseHits = raycaster.intersectObjects(editableHouses.getRaycastMeshes(), false);
-    if (houseHits.length > 0) {
-      const hitId = houseHits[0].object.userData.houseId;
+    const houseHit = houseHits.length > 0 ? houseHits[0] : null;
+    const pylonHit = liftPylonEditor ? liftPylonEditor.pickPylonAtRay(raycaster.ray) : null;
+
+    if (pylonHit && (!houseHit || pylonHit.distance < houseHit.distance)) {
+      const items = [
+        {
+          label: 'Edit Pylon',
+          onClick: () => liftPylonEditor.selectPylon(pylonHit.liftId, pylonHit.pylonIdx, { focus: true }),
+        },
+        {
+          label: 'Add Pylon',
+          onClick: () => liftPylonEditor.addPylonAt(pylonHit.liftId, pylonHit.pylonIdx),
+        },
+      ];
+      if (liftPylonEditor.canDelete(pylonHit.liftId, pylonHit.pylonIdx)) {
+        items.push({
+          label: 'Delete Pylon',
+          danger: true,
+          onClick: () => liftPylonEditor.deletePylonAt(pylonHit.liftId, pylonHit.pylonIdx),
+        });
+      }
+      ctxMenu.open(
+        e.clientX,
+        e.clientY,
+        items,
+        liftPylonEditor.getPylonLabel(pylonHit.liftId, pylonHit.pylonIdx)
+      );
+      return;
+    }
+
+    if (houseHit) {
+      const hitId = houseHit.object.userData.houseId;
       if (hitId) {
         ctxMenu.open(
           e.clientX,
@@ -784,10 +950,30 @@ export function initHouseEditor({
         deselectHouse();
         return;
       }
+      if (liftPylonEditor?.hasSelection() && !isAnyModalOpen()) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        liftPylonEditor.deselect();
+        return;
+      }
     }
 
     if (isAnyModalOpen() || isTypingInEditable()) return;
-    if (!selectedId) return;
+    if (!selectedId) {
+      if (liftPylonEditor?.hasSelection()) {
+        const k = e.key.toLowerCase();
+        if (k === 'g' || k === 'w') {
+          liftPylonEditor.setGizmoMode('translate');
+        } else if (k === 'r' || k === 'e') {
+          if (liftPylonEditor.isEndpointSelected()) liftPylonEditor.setGizmoMode('rotate');
+        } else if (e.key === '[') {
+          liftPylonEditor.stepPylon(-1);
+        } else if (e.key === ']') {
+          liftPylonEditor.stepPylon(1);
+        }
+      }
+      return;
+    }
 
     const k = e.key.toLowerCase();
     if (k === 'g' || k === 'w') {
@@ -809,7 +995,7 @@ export function initHouseEditor({
 
   // ── Toolbar ───────────────────────────────────────────────────────────────
   const toolbar = createEditorToolbar({
-    modeName: 'Houses Editor',
+    modeName: 'Houses & Lifts Editor',
     kind: 'houses',
     exportLabel: 'Export houses.json',
     onExport: () => {
@@ -819,22 +1005,39 @@ export function initHouseEditor({
       hud.showToast(`Exported ${config.houses.length} houses to houses.json`, 2400);
     },
     onSwitchEditor: () => {
-      if (!dirty || window.confirm('Switch editor? Any unexported house changes will be lost.')) {
+      const anyDirty = dirty || Boolean(liftPylonEditor?.isDirty());
+      if (!anyDirty || window.confirm('Switch editor? Any unexported changes will be lost.')) {
         onSwitchEditor?.();
       }
     },
   });
+
+  if (liftPylonEditor) {
+    const exportLiftsBtn = document.createElement('button');
+    exportLiftsBtn.type = 'button';
+    exportLiftsBtn.className = 'editor-btn is-primary';
+    exportLiftsBtn.textContent = 'Export lifts_sim.json';
+    exportLiftsBtn.addEventListener('click', () => {
+      const out = liftPylonEditor.exportConfig();
+      downloadJsonFile('lifts_sim.json', out);
+      liftPylonEditor.clearDirty();
+      hud.showToast(`Exported ${out.length} lifts to lifts_sim.json`, 2400);
+    });
+    toolbar.el.insertBefore(exportLiftsBtn, toolbar.el.lastElementChild);
+  }
 
   return {
     isModalOpen: () => modelModalOpen || helpModal.isOpen(),
     toggleInstructions: () => helpModal.toggle(),
     onMapModeChange(mapActive) {
       gizmoHelper.visible = !mapActive;
+      liftPylonEditor?.setOverlayVisible(!mapActive);
       if (mapActive) ctxMenu.close();
     },
     dispose() {
       closeModelSelector();
       deselectHouse();
+      liftPylonEditor?.dispose();
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       renderer.domElement.removeEventListener('contextmenu', onContextMenu);

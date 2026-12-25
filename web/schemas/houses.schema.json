@@ -73,11 +73,32 @@
             "flags": {
               "type": "integer",
               "minimum": 0,
-              "description": "Bitmask: bit 0 (1) = window lights & chimney smoke, bit 1 (2) = stone foundation plinth. Default: 3."
+              "description": "Bitmask: bit 0 (1) = window lights & chimney smoke, bit 1 (2) = foundation plinth/stilts, bit 2 (4) = hide windows, bit 3 (8) = hide chimney. Default: 3."
             },
             "color": {
               "type": "string",
               "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "doorColor": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "roofColor": {
+              "type": "string",
+              "pattern": "^#[0-9a-fA-F]{6}$"
+            },
+            "doorSide": {
+              "type": "string",
+              "enum": ["auto", "+x", "-x", "+z", "-z", "none"]
+            },
+            "doorOffset": {
+              "type": "number",
+              "minimum": -0.85,
+              "maximum": 0.85
+            },
+            "foundationStyle": {
+              "type": "string",
+              "enum": ["stone", "stilts", "none"]
             }
           }
         }
@@ -124,10 +145,31 @@
           "type": "string",
           "pattern": "^#[0-9a-fA-F]{6}$"
         },
+        "doorColor": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "roofColor": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "doorSide": {
+          "type": "string",
+          "enum": ["auto", "+x", "-x", "+z", "-z", "none"]
+        },
+        "doorOffset": {
+          "type": "number",
+          "minimum": -0.85,
+          "maximum": 0.85
+        },
+        "foundationStyle": {
+          "type": "string",
+          "enum": ["stone", "stilts", "none"]
+        },
         "flags": {
           "type": "integer",
           "minimum": 0,
-          "description": "Bitmask: bit 0 (1) = window lights & chimney smoke, bit 1 (2) = stone foundation plinth. Default: 3."
+          "description": "Bitmask: bit 0 (1) = window lights & chimney smoke, bit 1 (2) = foundation plinth/stilts, bit 2 (4) = hide windows, bit 3 (8) = hide chimney. Default: 3."
         },
         "disabled": {
           "type": "boolean",

@@ -1057,7 +1057,7 @@ export function buildSkiersSimulation(
   const CENTER2_BOARD_OFFSET_U = 0.85; // Center-2 green бугель: clear uphill of bottom bullwheel post
   const NORTH_BOARD_OFFSET_U = 1.05; // North бугель: catch ~5 m past rotating 4-leg station
   const TBAR_DISEMBARK_OFFSET_U = 1.10; // All non-ramp T-bars: stop before top bullwheel for guide-around exit
-  const LOW_WEST_RAMP_CLEAR_U = 0.55; // Low West & Center-2: release cleanly before wooden exit ramp
+  const EXIT_RAMP_CLEAR_U = 0.55; // Ramp T-bars: release cleanly before wooden exit ramp
   const CHAIR_DISEMBARK_OFFSET_U = 1.28; // Chairlift: unload right after passing the top station house
   const TBAR_BASE_LAG_U = 0.88;
   const TBAR_MAX_LAG_U = 1.55;
@@ -1088,10 +1088,13 @@ export function buildSkiersSimulation(
       ? CHAIR_DISEMBARK_OFFSET_U
       : ls.isBabyLift
       ? BABY_DISEMBARK_OFFSET_U
-      : ls.rampStartOffsetU > 0
-      ? ls.rampStartOffsetU + LOW_WEST_RAMP_CLEAR_U
+      : ls.exitRamp
+      ? ls.rampStartOffsetU + EXIT_RAMP_CLEAR_U
       : TBAR_DISEMBARK_OFFSET_U;
-    ls.disembarkU = 1.0 - ls.disembarkOffsetU / Math.max(1, ls.upCable.totalLen);
+    ls.disembarkU = Math.max(
+      ls.boardU + 0.02,
+      1.0 - ls.disembarkOffsetU / Math.max(1, ls.upCable.totalLen)
+    );
     ls.tbarBatch = { riders: [], slots: [], soloLocked: false };
   }
 
@@ -1146,16 +1149,6 @@ export function buildSkiersSimulation(
     ? new THREE.Vector3().subVectors(lowWestLift.upCable.samples[1], lowWestBotPt).normalize()
     : null;
   const lowWestBotRight = lowWestBotUp ? new THREE.Vector3(-lowWestBotUp.z, 0, lowWestBotUp.x).normalize() : null;
-  const lowWestTopSamples = lowWestLift ? lowWestLift.upCable.samples : null;
-  const lowWestTopLast = lowWestTopSamples ? lowWestTopSamples[lowWestTopSamples.length - 1] : null;
-  const lowWestTopPrev = lowWestTopSamples ? lowWestTopSamples[lowWestTopSamples.length - 2] : null;
-  const lowWestTopUp =
-    lowWestTopLast && lowWestTopPrev
-      ? new THREE.Vector3(lowWestTopLast.x - lowWestTopPrev.x, 0, lowWestTopLast.z - lowWestTopPrev.z).normalize()
-      : null;
-  const lowWestTopRight = lowWestTopUp ? new THREE.Vector3(-lowWestTopUp.z, 0, lowWestTopUp.x).normalize() : null;
-  const lowWestTopX = lowWestTopLast && lowWestTopRight ? lowWestTopLast.x - lowWestTopRight.x * lowWestLift.crossHalf : 0;
-  const lowWestTopZ = lowWestTopLast && lowWestTopRight ? lowWestTopLast.z - lowWestTopRight.z * lowWestLift.crossHalf : 0;
 
   const finalizeRoute = (baseRoute, pts, leftWidths, rightWidths) => {
     const cumLens = [0];
@@ -1392,7 +1385,7 @@ export function buildSkiersSimulation(
           rightWidths = [0.22, 0.22, 0.22, ...rightWidths.slice(3)];
         }
       } else if (srcLift && !srcLift.isChair && srcLift.type === 't-bar' && pts.length >= 4) {
-        if (fromLift === 8) {
+        if (fromLift === 8 && srcLift.exitRamp && srcLift.rampStartOffsetU < 2.5) {
           const exited = applyCenter2TopExit(pts, leftWidths, rightWidths);
           pts = exited.pts;
           leftWidths = exited.leftWidths;
@@ -1413,49 +1406,47 @@ export function buildSkiersSimulation(
           const along2 = dx2 * upH.x + dz2 * upH.z;
           const right2 = dx2 * rightH.x + dz2 * rightH.z;
 
-          if (baseRoute.from_lift === 3) {
-            const disAlong = (disPt.x - pylonTopX) * upH.x + (disPt.z - pylonTopZ) * upH.z;
+          if (srcLift.exitRamp) {
+            const ramp = srcLift.exitRamp;
+            const rOriginX = ramp.startPos.x;
+            const rOriginZ = ramp.startPos.z;
+            const rtx = ramp.tVec.x;
+            const rtz = ramp.tVec.z;
+            const rrx = ramp.rightVec.x;
+            const rrz = ramp.rightVec.z;
+            const disAlong = (disPt.x - rOriginX) * rtx + (disPt.z - rOriginZ) * rtz;
             let spliceIdx = 2;
             while (spliceIdx < pts.length - 2) {
-              const dxs = pts[spliceIdx].x - pylonTopX;
-              const dzs = pts[spliceIdx].z - pylonTopZ;
-              const alongS = dxs * upH.x + dzs * upH.z;
+              const dxs = pts[spliceIdx].x - rOriginX;
+              const dzs = pts[spliceIdx].z - rOriginZ;
+              const alongS = dxs * rtx + dzs * rtz;
               const distFromDis = Math.hypot(pts[spliceIdx].x - disPt.x, pts[spliceIdx].z - disPt.z);
               if (alongS < disAlong - 0.75 && distFromDis > 1.35) break;
               spliceIdx++;
             }
-            const rSplice = (pts[spliceIdx].x - pylonTopX) * rightH.x + (pts[spliceIdx].z - pylonTopZ) * rightH.z;
-            if (Math.abs(rSplice) < 0.65) {
-              const wp = new THREE.Vector3(
-                pylonTopX + upH.x * (disAlong - 0.55) + rightH.x * 0.68,
-                0,
-                pylonTopZ + upH.z * (disAlong - 0.55) + rightH.z * 0.68
-              );
-              wp.y = sampleTerrainY(wp.x, wp.z);
-              pts = [disPt, wp, ...pts.slice(spliceIdx)];
-              leftWidths = [0.24, 0.24, ...leftWidths.slice(spliceIdx)];
-              rightWidths = [0.24, 0.24, ...rightWidths.slice(spliceIdx)];
-            } else if (rSplice > 0.65) {
-              const wp = new THREE.Vector3(
-                pylonTopX + upH.x * (disAlong - 0.25) + rightH.x * 1.30,
-                0,
-                pylonTopZ + upH.z * (disAlong - 0.25) + rightH.z * 1.30
-              );
-              wp.y = sampleTerrainY(wp.x, wp.z);
-              pts = [disPt, wp, ...pts.slice(spliceIdx)];
-              leftWidths = [0.24, 0.24, ...leftWidths.slice(spliceIdx)];
-              rightWidths = [0.24, 0.24, ...rightWidths.slice(spliceIdx)];
+            const rSplice = (pts[spliceIdx].x - rOriginX) * rrx + (pts[spliceIdx].z - rOriginZ) * rrz;
+            const sideThresh = ramp.halfW + 0.25;
+            let wpAlong;
+            let wpRight;
+            if (Math.abs(rSplice) < sideThresh) {
+              wpAlong = disAlong - 0.55;
+              wpRight = ramp.halfW + 0.28;
+            } else if (rSplice > sideThresh) {
+              wpAlong = disAlong - 0.25;
+              wpRight = ramp.halfW + 0.90;
             } else {
-              const wp = new THREE.Vector3(
-                pylonTopX + upH.x * (disAlong - 0.35) + rightH.x * -0.72,
-                0,
-                pylonTopZ + upH.z * (disAlong - 0.35) + rightH.z * -0.72
-              );
-              wp.y = sampleTerrainY(wp.x, wp.z);
-              pts = [disPt, wp, ...pts.slice(spliceIdx)];
-              leftWidths = [0.24, 0.24, ...leftWidths.slice(spliceIdx)];
-              rightWidths = [0.24, 0.24, ...rightWidths.slice(spliceIdx)];
+              wpAlong = disAlong - 0.35;
+              wpRight = -(ramp.halfW + 0.32);
             }
+            const wp = new THREE.Vector3(
+              rOriginX + rtx * wpAlong + rrx * wpRight,
+              0,
+              rOriginZ + rtz * wpAlong + rrz * wpRight
+            );
+            wp.y = sampleTerrainY(wp.x, wp.z);
+            pts = [disPt, wp, ...pts.slice(spliceIdx)];
+            leftWidths = [0.24, 0.24, ...leftWidths.slice(spliceIdx)];
+            rightWidths = [0.24, 0.24, ...rightWidths.slice(spliceIdx)];
           } else if (baseRoute.from_lift === 6 && along2 > 0.0 && right2 < -0.5) {
             const wp = new THREE.Vector3(
               pylonTopX + upH.x * -1.05 + rightH.x * -0.78,
@@ -1599,19 +1590,34 @@ export function buildSkiersSimulation(
         }
       }
 
-      if (lowWestLift && lowWestTopUp && baseRoute.from_lift !== 3) {
-        // Keep passing downhill routes clear of the moved Low West upper wooden ramp
+      // Keep passing downhill routes clear of any lift's wooden exit ramp
+      for (const ls of liftSimData) {
+        const ramp = ls.exitRamp;
+        if (!ramp || baseRoute.from_lift === ls.id) continue;
+        const rOx = ramp.startPos.x;
+        const rOz = ramp.startPos.z;
+        const rtx = ramp.tVec.x;
+        const rtz = ramp.tVec.z;
+        const rrx = ramp.rightVec.x;
+        const rrz = ramp.rightVec.z;
+        const clearLat = ramp.halfW + 0.52;
+        const leftBound = -(ramp.halfW + 0.25);
         for (let k = 0; k < pts.length; k++) {
-          const dxR = pts[k].x - lowWestTopX;
-          const dzR = pts[k].z - lowWestTopZ;
-          const alongR = dxR * lowWestTopUp.x + dzR * lowWestTopUp.z;
-          if (alongR < -4.80 || alongR > -3.45) continue;
-          const rightR = dxR * lowWestTopRight.x + dzR * lowWestTopRight.z;
-          if (rightR >= -0.15 && rightR <= 0.90) {
-            const nx = lowWestTopX + lowWestTopUp.x * alongR + lowWestTopRight.x * 0.92;
-            const nz = lowWestTopZ + lowWestTopUp.z * alongR + lowWestTopRight.z * 0.92;
+          const dxR = pts[k].x - rOx;
+          const dzR = pts[k].z - rOz;
+          const alongR = dxR * rtx + dzR * rtz;
+          if (alongR < -0.25 || alongR > ramp.lengthU + 0.20) continue;
+          const rightR = dxR * rrx + dzR * rrz;
+          if (rightR >= leftBound && rightR <= clearLat - 0.02) {
+            const targetLat = rightR < -0.15 ? -clearLat : clearLat;
+            const nx = rOx + rtx * alongR + rrx * targetLat;
+            const nz = rOz + rtz * alongR + rrz * targetLat;
             pts[k] = new THREE.Vector3(nx, sampleTerrainY(nx, nz), nz);
-            rightWidths[k] = Math.min(rightWidths[k], 0.18);
+            if (targetLat < 0) {
+              leftWidths[k] = Math.min(leftWidths[k], 0.18);
+            } else {
+              rightWidths[k] = Math.min(rightWidths[k], 0.18);
+            }
           }
         }
       }
@@ -4864,7 +4870,7 @@ export function buildSkiersSimulation(
           const barGroundY = sampleTerrainY(barX, barZ);
           sWaitPos.set(barX, barGroundY + 0.19, barZ);
 
-          if (ls.rampStartOffsetU > 0) {
+          if (ls.exitRamp) {
             for (let ri = 0; ri < car.riders.length; ri++) {
               releaseTbarSkierToSkiing(car.riders[ri], ls);
             }
