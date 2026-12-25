@@ -175,7 +175,8 @@ body.is-editor-mode.is-map-mode #dof-toggle-btn {
 body.is-editor-mode #speed-toggle-btn,
 body.is-editor-mode #mode-slider .mode-btn[data-mode="follow"],
 body.is-editor-mode #menu-dropdown [data-action="follow-dog"],
-body.is-editor-mode #menu-dropdown [data-action="follow-medic"] {
+body.is-editor-mode #menu-dropdown [data-action="follow-medic"],
+body.is-editor-mode #menu-dropdown [data-action="open-editor"] {
   display: none !important;
 }
 #speed-toggle-btn {
@@ -350,6 +351,7 @@ body.is-editor-mode #menu-dropdown [data-action="follow-medic"] {
   border: none;
   background: transparent;
   color: rgba(244, 248, 255, 0.92);
+  text-decoration: none;
   font-family: inherit;
   font-size: 13px;
   font-weight: 600;

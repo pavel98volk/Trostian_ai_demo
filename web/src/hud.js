@@ -256,6 +256,7 @@ export function createHud({
   const menuFollowDogBtn = document.querySelector('#menu-dropdown [data-action="follow-dog"]');
   const menuFollowMedicBtn = document.querySelector('#menu-dropdown [data-action="follow-medic"]');
   const menuSwitchSeasonBtn = document.querySelector('#menu-dropdown [data-action="switch-season"]');
+  const menuOpenEditorLink = document.querySelector('#menu-dropdown [data-action="open-editor"]');
   const graphicsSlider = document.getElementById('graphics-slider');
   const graphicsOptions = Array.from(document.querySelectorAll('#graphics-slider .graphics-opt'));
   const graphicsMapBadge = document.getElementById('graphics-map-badge');
@@ -675,6 +676,12 @@ export function createHud({
       e.stopPropagation();
       setMenuOpen(false);
       onSwitchSeason();
+    });
+  }
+  if (menuOpenEditorLink) {
+    menuOpenEditorLink.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setMenuOpen(false);
     });
   }
   if (graphicsSlider) {
