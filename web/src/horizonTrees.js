@@ -35,7 +35,7 @@ uniform vec3 uHemiLight;
 varying vec3 vTreeColor;
 varying vec3 vSnowLit;
 varying vec2 vTreeUv;
-varying vec3 vTreeFx;
+varying vec4 vTreeFx;
 
 vec2 hash22(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
@@ -186,12 +186,13 @@ void main() {
   vSnowLit = vec3(0.88, 0.94, 0.99) * lightCol;
 
   float sunSide = clamp(dot(camRight, uSunDir), -1.0, 1.0);
-  float elevT = smoothstep(8.0, 56.0, groundY);
-  float winterSnowAmt = (1.0 - uSummerT) * clamp(0.54 + 0.30 * elevT, 0.0, 1.0);
+  float elevT = smoothstep(4.0, 58.0, groundY);
+  float snowElev = elevT * elevT;
+  float winterSnowAmt = 1.0 - uSummerT;
   float treeSeed = floor(rnd.x * 64.0) * 1.37 + floor(rnd2.y * 64.0) * 0.73;
 
   vTreeUv = position.xy;
-  vTreeFx = vec3(sunSide * 0.20, winterSnowAmt, treeSeed);
+  vTreeFx = vec4(sunSide * 0.20, winterSnowAmt, treeSeed, snowElev);
 }
 `;
 
@@ -201,7 +202,7 @@ const HORIZON_TREES_FRAG = /* glsl */ `
 varying vec3 vTreeColor;
 varying vec3 vSnowLit;
 varying vec2 vTreeUv;
-varying vec3 vTreeFx;
+varying vec4 vTreeFx;
 
 float fragHash21(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -217,11 +218,13 @@ void main() {
   if (vTreeFx.y > 0.001) {
     vec2 sqCell = floor(vec2(vTreeUv.x * 8.5, vTreeUv.y * 12.5) + vec2(vTreeFx.z, vTreeFx.z * 0.63));
     float h = fragHash21(sqCell);
-    float thresh = (vTreeUv.y > 0.88 ? 0.46 : mix(0.90, 0.58, smoothstep(0.08, 0.88, vTreeUv.y)))
-                 - vTreeFx.y * 0.08;
+    float crown = smoothstep(0.08, 0.88, vTreeUv.y);
+    float baseThresh = vTreeUv.y > 0.88 ? 0.955 : mix(0.994, 0.97, crown);
+    float summitThresh = vTreeUv.y > 0.88 ? 0.16 : mix(0.58, 0.28, crown);
+    float thresh = mix(baseThresh, summitThresh, vTreeFx.w);
     float isSnow = step(thresh, h);
-    float sqAlpha = mix(0.45, 0.90, fract(h * 13.7));
-    float avgSnow = clamp((1.0 - thresh) * 0.55, 0.0, 1.0);
+    float sqAlpha = mix(0.68, 1.0, fract(h * 271.3));
+    float avgSnow = clamp((1.0 - thresh) * 0.84, 0.0, 1.0);
     #ifdef USE_FOG
       float speckleFade = smoothstep(950.0, 380.0, vFogDepth);
     #else

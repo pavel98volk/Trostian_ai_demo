@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { HIDDEN_MATRIX } from './culling.js';
-import { createTbarTrackMaterial } from './materials.js';
+import { attachSnowSquaresShader, createTbarTrackMaterial } from './materials.js';
 import { resolveLiftExitRamp, resolveLiftPylons, WEST_TBAR_IDS } from './liftPylonsConfig.js';
 
 export const CENTER_LIFT_CONFIG = {
@@ -366,9 +366,11 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
 
   const group = new THREE.Group();
   const blueMetalGeos = [];
+  const bugelBlueMetalGeos = [];
   const redMetalGeos = [];
   const greenMetalGeos = [];
   const silverMetalGeos = [];
+  const bugelSilverMetalGeos = [];
   const stationWoodGeos = [];
   const stationSnowGeos = [];
   const rampWoodGeos = [];
@@ -387,6 +389,12 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     metalness: 0.34,
     roughnessMap: metalMat?.roughnessMap || null,
   });
+  const bugelBluePillarMat = new THREE.MeshStandardMaterial({
+    color: 0x2464a8,
+    roughness: 0.60,
+    metalness: 0.34,
+    roughnessMap: metalMat?.roughnessMap || null,
+  });
   const redTopMat = new THREE.MeshStandardMaterial({
     color: 0xc42b26,
     roughness: 0.56,
@@ -400,6 +408,12 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     roughnessMap: metalMat?.roughnessMap || null,
   });
   const silverArmMat = new THREE.MeshStandardMaterial({
+    color: 0x949f9a,
+    roughness: 0.50,
+    metalness: 0.48,
+    roughnessMap: metalMat?.roughnessMap || null,
+  });
+  const bugelSilverArmMat = new THREE.MeshStandardMaterial({
     color: 0x949f9a,
     roughness: 0.50,
     metalness: 0.48,
@@ -428,7 +442,14 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
   if (trackOpts?.enableExpPoleShader) {
     const attachPoleBlackShader = (mat, tag) => {
       const prevCompile = mat.onBeforeCompile;
-      mat.customProgramCacheKey = () => `pole_black_${tag}_v1`;
+      const hasCustomKey =
+        typeof mat.customProgramCacheKey === 'function' &&
+        mat.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey;
+      const prevCustomKeyFn = hasCustomKey ? mat.customProgramCacheKey : null;
+      mat.customProgramCacheKey = function () {
+        const baseKey = prevCustomKeyFn ? prevCustomKeyFn.call(this) : 'std';
+        return `${baseKey}|pole_black_${tag}_v1`;
+      };
       mat.onBeforeCompile = (shader, renderer) => {
         if (prevCompile) prevCompile(shader, renderer);
         shader.uniforms.uBlackPoles = blackPoleUniform;
@@ -470,12 +491,29 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
       };
     };
     attachPoleBlackShader(bluePillarMat, 'blue');
+    attachPoleBlackShader(bugelBluePillarMat, 'bugel_blue');
     attachPoleBlackShader(redTopMat, 'red');
     attachPoleBlackShader(greenPillarMat, 'green');
     attachPoleBlackShader(silverArmMat, 'silver');
+    attachPoleBlackShader(bugelSilverArmMat, 'bugel_silver');
     attachPoleBlackShader(darkWheelMat, 'wheel');
     attachPoleBlackShader(stationWheelMat, 'stwheel');
   }
+
+  // Apply elevation-weighted snow (shifted 22u lower than trees) after attachPoleBlackShader so charred poles stay black
+  const bugelPillarSnowOpts = {
+    snowMixUniform,
+    cellScale: 26.0,
+    elevMinY: 26.0,
+    elevMaxY: 80.0,
+    baseThreshSide: 1.01,
+    baseThreshTop: 1.01,
+    summitThreshSide: 0.56,
+    summitThreshTop: 0.34,
+  };
+  attachSnowSquaresShader(bugelBluePillarMat, { ...bugelPillarSnowOpts, tag: 'bugel_blue' });
+  attachSnowSquaresShader(greenPillarMat, { ...bugelPillarSnowOpts, tag: 'bugel_green' });
+  attachSnowSquaresShader(bugelSilverArmMat, { ...bugelPillarSnowOpts, tag: 'bugel_silver' });
 
   function markPoleBlack(px, pz) {
     if (!trackOpts?.enableExpPoleShader) return;
@@ -510,59 +548,20 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     roughness: 0.62,
     metalness: 0.02,
   });
-  const rampSnowUniform = { value: 1.0 };
   const rampWoodMat = new THREE.MeshStandardMaterial({
     color: 0xc9a97e,
     roughness: 0.84,
     metalness: 0.02,
     flatShading: true,
   });
-  rampWoodMat.customProgramCacheKey = () => 'tbar_ramp_wood_snow_v1';
-  rampWoodMat.onBeforeCompile = (shader) => {
-    shader.uniforms.uRampSnow = rampSnowUniform;
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        varying vec3 vRampWorldPos;
-        varying vec3 vRampWorldNormal;`
-      )
-      .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-        vRampWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
-        vRampWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`
-      );
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        uniform float uRampSnow;
-        varying vec3 vRampWorldPos;
-        varying vec3 vRampWorldNormal;
-
-        float rampHash3(vec3 p) {
-          p = fract(p * 0.3183099 + vec3(0.11, 0.17, 0.13));
-          p *= 17.0;
-          return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-        }`
-      )
-      .replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-        if (vRampWorldNormal.y > 0.35) {
-          diffuseColor.rgb *= 0.72;
-        }
-        if (uRampSnow > 0.001) {
-          vec3 sqCell = floor(vRampWorldPos * 19.0);
-          float sqH = rampHash3(sqCell);
-          float isSnow = step(0.46, sqH);
-          float sqAlpha = pow(max(rampHash3(sqCell + vec3(19.3, 7.1, 31.7)), 0.0001), 0.40);
-          vec3 snowSqCol = mix(vec3(0.84, 0.91, 0.98), vec3(0.98, 0.99, 1.0), fract(sqH * 11.3));
-          diffuseColor.rgb = mix(diffuseColor.rgb, snowSqCol, isSnow * sqAlpha * uRampSnow);
-        }`
-      );
-  };
+  attachSnowSquaresShader(rampWoodMat, {
+    tag: 'tbar_ramp',
+    snowMixUniform,
+    cellScale: 19.0,
+    baseThreshSide: 0.46,
+    baseThreshTop: 0.46,
+    topShade: 0.72,
+  });
   const liftSimData = [];
   const liftPolesById = new Map();
   const yUp = new THREE.Vector3(0, 1, 0);
@@ -582,7 +581,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
         : Boolean(lift.inactive);
     const isGhostLift = lift.id === 4;
     const isWestTbar = !isChair && !isRopeTow && WEST_TBAR_IDS.has(lift.id);
-    const targetBlueGeos = isGhostLift ? ghostLiftGeos : blueMetalGeos;
+    const targetBlueGeos = isGhostLift ? ghostLiftGeos : bugelBlueMetalGeos;
     const targetWoodGeos = isGhostLift ? ghostLiftGeos : stationWoodGeos;
     const targetSnowGeos = isGhostLift ? ghostStationSnowGeos : stationSnowGeos;
     const targetDarkGeos = isGhostLift ? ghostLiftGeos : darkGeos;
@@ -810,10 +809,10 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
         const armExt = crossHalf + 0.055;
         const cArmL = top.clone().addScaledVector(rightVec, -armExt);
         const cArmR = top.clone().addScaledVector(rightVec, armExt);
-        addRectBeamBetween(silverMetalGeos, cArmL, cArmR, 0.052, 0.064, tVec);
+        addRectBeamBetween(bugelSilverMetalGeos, cArmL, cArmR, 0.052, 0.064, tVec);
 
         frameTransMat.makeTranslation(topAttachPt.x, top.y + 0.025, topAttachPt.z);
-        addBoxInFrame(silverMetalGeos, frameTransMat.clone().multiply(frameRotMat), 0, 0, 0, 0.15, 0.048, 0.088);
+        addBoxInFrame(bugelSilverMetalGeos, frameTransMat.clone().multiply(frameRotMat), 0, 0, 0, 0.15, 0.048, 0.088);
         poleHitEntries.push({
           pylonIdx: i,
           isEndpoint: p.isEndpoint,
@@ -1269,6 +1268,13 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     group.add(blueMetalMesh);
   }
 
+  if (bugelBlueMetalGeos.length > 0) {
+    const bugelBlueMetalMesh = new THREE.Mesh(mergeGeometriesSimple(bugelBlueMetalGeos), bugelBluePillarMat);
+    bugelBlueMetalMesh.castShadow = true;
+    bugelBlueMetalMesh.receiveShadow = true;
+    group.add(bugelBlueMetalMesh);
+  }
+
   if (redMetalGeos.length > 0) {
     const redMetalMesh = new THREE.Mesh(mergeGeometriesSimple(redMetalGeos), redTopMat);
     redMetalMesh.castShadow = true;
@@ -1288,6 +1294,13 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     silverMetalMesh.castShadow = true;
     silverMetalMesh.receiveShadow = true;
     group.add(silverMetalMesh);
+  }
+
+  if (bugelSilverMetalGeos.length > 0) {
+    const bugelSilverMetalMesh = new THREE.Mesh(mergeGeometriesSimple(bugelSilverMetalGeos), bugelSilverArmMat);
+    bugelSilverMetalMesh.castShadow = true;
+    bugelSilverMetalMesh.receiveShadow = true;
+    group.add(bugelSilverMetalMesh);
   }
 
   if (stationWoodGeos.length > 0) {
@@ -2222,7 +2235,6 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     const show = Boolean(visible);
     if (stationSnowMesh) stationSnowMesh.visible = show;
     if (ghostStationSnowMesh) ghostStationSnowMesh.visible = show;
-    rampSnowUniform.value = show ? 1.0 : 0.0;
   }
 
   function setSeason(season) {
@@ -2448,9 +2460,11 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     for (const g of geos) g.dispose();
     const ownedMats = [
       bluePillarMat,
+      bugelBluePillarMat,
       redTopMat,
       greenPillarMat,
       silverArmMat,
+      bugelSilverArmMat,
       cableMat,
       darkWheelMat,
       stationWheelMat,

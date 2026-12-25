@@ -499,31 +499,16 @@ export function createHorizonMaterial() {
   return mat;
 }
 
-// Backup of the triangular-facet low-poly spruce snow overlay (swap into #include <color_fragment> if desired)
-export const SPRUCE_SNOW_TRIANGLES_BACKUP_GLSL = `#include <color_fragment>
-        // Coarse low-poly triangular snow facets wrapped seamlessly around the 5-sided cone
-        float ang = atan(vTreeLocal.z, vTreeLocal.x);
-        float u = fract((ang + 3.14159265) / 6.2831853 + vTreeSeed * 0.2) * 10.0;
-        float v = vTreeLocal.y * 5.5;
-        float row = floor(v);
-        float fy = fract(v);
-        float colPos = mod(u + 0.5 * mod(row, 2.0), 10.0);
-        float col = floor(colPos);
-        float fx = fract(colPos);
-        float diag = mod(row + col, 2.0) < 0.5 ? step(fx, fy) : step(1.0 - fx, fy);
+const SNOW_ELEV_MIN_Y = 4.0;
+const SNOW_ELEV_MAX_Y = 58.0;
 
-        float h = spruceHash3(vec3(col, row * 2.0 + diag, floor(vTreeSeed * 128.0)));
-        float yCell = (row + 0.5) / 5.5;
-        float thresh = yCell > 0.78
-          ? 0.24
-          : yCell > 0.34
-          ? mix(0.68, 0.42, (yCell - 0.34) / 0.44)
-          : yCell > 0.16
-          ? 0.76
-          : 1.1;
-        float isSnow = step(thresh, h);
-        vec3 snowFacetCol = mix(vec3(0.86, 0.93, 0.99), vec3(0.98, 0.99, 1.0), fract(h * 7.31));
-        diffuseColor.rgb = mix(diffuseColor.rgb, snowFacetCol, isSnow * 0.92);`;
+const SNOW_SQ_HASH_GLSL = /* glsl */ `float snowSqHash3(vec3 p) {
+  p = fract(p * 0.3183099 + vec3(0.11, 0.17, 0.13));
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}`;
+
+const fmtGlslFloat = (v) => (Number.isInteger(v) ? `${v}.0` : `${v}`);
 
 export function createSpruceMaterial(enableExpSnowStrip = false) {
   const treeSnowUniform = { value: 1.0 };
@@ -537,7 +522,7 @@ export function createSpruceMaterial(enableExpSnowStrip = false) {
   });
   mat.userData.treeSnowUniform = treeSnowUniform;
   mat.userData.treeScaleUniform = treeScaleUniform;
-  mat.customProgramCacheKey = () => (enableExpSnowStrip ? 'spruce_season_exp_v1' : 'spruce_season_v1');
+  mat.customProgramCacheKey = () => (enableExpSnowStrip ? 'spruce_season_exp_v4' : 'spruce_season_v4');
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTreeSnow = treeSnowUniform;
@@ -548,20 +533,17 @@ export function createSpruceMaterial(enableExpSnowStrip = false) {
         '#include <common>',
         `#include <common>
         uniform float uTreeScale;
-        varying vec3 vTreeLocal;
+        varying float vTreeLocalY;
         varying vec3 vTreeWorldPos;
-        varying float vTreeSeed;
         ${enableExpSnowStrip ? 'varying float vTreeSnowKeep;' : ''}`
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        vTreeLocal = position;
+        vTreeLocalY = position.y;
         transformed *= uTreeScale;
-        vTreeSeed = 0.37;
         vec4 treeWorld = vec4(transformed, 1.0);
         #ifdef USE_INSTANCING
-          vTreeSeed = fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898, 78.233))) * 43758.5453);
           treeWorld = instanceMatrix * treeWorld;
         #endif
         treeWorld = modelMatrix * treeWorld;
@@ -587,34 +569,31 @@ export function createSpruceMaterial(enableExpSnowStrip = false) {
         '#include <common>',
         `#include <common>
         uniform float uTreeSnow;
-        varying vec3 vTreeLocal;
+        varying float vTreeLocalY;
         varying vec3 vTreeWorldPos;
-        varying float vTreeSeed;
         ${enableExpSnowStrip ? 'varying float vTreeSnowKeep;' : ''}
 
-        float spruceHash3(vec3 p) {
-          p = fract(p * 0.3183099 + vec3(0.11, 0.17, 0.13));
-          p *= 17.0;
-          return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-        }`
+        ${SNOW_SQ_HASH_GLSL}`
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-        // Crisp world-space white/white-ish snow squares with elevation-scaled opacity & coverage
+        // Crisp world-space snow squares: elevation scales square density while keeping each square solid white
         if (uTreeSnow > 0.001) {
           vec3 sqCell = floor(vTreeWorldPos * 13.5);
-          float sqH = spruceHash3(sqCell);
-          float elevT = smoothstep(10.0, 58.0, vTreeWorldPos.y);
-          float crown = smoothstep(0.08, 0.85, vTreeLocal.y);
-          float thresh = (vTreeLocal.y > 0.88 ? 0.40 : mix(0.88, 0.58, crown)) - mix(0.04, 0.13, elevT);
+          float sqH = snowSqHash3(sqCell);
+          float elevT = smoothstep(${fmtGlslFloat(SNOW_ELEV_MIN_Y)}, ${fmtGlslFloat(SNOW_ELEV_MAX_Y)}, vTreeWorldPos.y);
+          float snowElev = elevT * elevT;
+          float crown = smoothstep(0.08, 0.85, vTreeLocalY);
+          float baseThresh = vTreeLocalY > 0.88 ? 0.955 : mix(0.994, 0.97, crown);
+          float summitThresh = vTreeLocalY > 0.88 ? 0.14 : mix(0.57, 0.26, crown);
+          float thresh = mix(baseThresh, summitThresh, snowElev);
           float isSnow = step(thresh, sqH);
-          float alphaExp = mix(0.50, 0.333, elevT);
-          float sqAlpha = pow(max(spruceHash3(sqCell + vec3(19.3, 7.1, 31.7)), 0.0001), alphaExp);
+          float sqAlpha = mix(0.68, 1.0, snowSqHash3(sqCell + vec3(19.3, 7.1, 31.7)));
           vec3 snowSqCol = mix(vec3(0.84, 0.91, 0.98), vec3(0.98, 0.99, 1.0), fract(sqH * 11.3));
           diffuseColor.rgb = mix(diffuseColor.rgb, snowSqCol, isSnow * sqAlpha * uTreeSnow${enableExpSnowStrip ? ' * vTreeSnowKeep' : ''});
         }
-        diffuseColor.rgb *= mix(0.84, 1.0, smoothstep(0.0, 0.12, vTreeLocal.y));`
+        diffuseColor.rgb *= mix(0.84, 1.0, smoothstep(0.0, 0.12, vTreeLocalY));`
       );
   };
 
@@ -629,7 +608,7 @@ export function createSnowPlatformMaterial(snowMixUniform = null) {
     metalness: 0.04,
   });
   mat.userData.snowMixUniform = platSnowUniform;
-  mat.customProgramCacheKey = () => 'snow_platform_v1';
+  mat.customProgramCacheKey = () => 'snow_platform_v2';
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uPlatSnow = platSnowUniform;
@@ -639,15 +618,15 @@ export function createSnowPlatformMaterial(snowMixUniform = null) {
         '#include <common>',
         `#include <common>
         varying vec3 vPlatWorldPos;
-        varying vec3 vPlatWorldNormal;
-        varying vec3 vPlatLocalPos;`
+        varying float vPlatWorldNormalY;
+        varying float vPlatLocalX;`
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        vPlatLocalPos = position;
+        vPlatLocalX = position.x;
         vPlatWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
-        vPlatWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`
+        vPlatWorldNormalY = normalize(mat3(modelMatrix) * objectNormal).y;`
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -656,26 +635,22 @@ export function createSnowPlatformMaterial(snowMixUniform = null) {
         `#include <common>
         uniform float uPlatSnow;
         varying vec3 vPlatWorldPos;
-        varying vec3 vPlatWorldNormal;
-        varying vec3 vPlatLocalPos;
+        varying float vPlatWorldNormalY;
+        varying float vPlatLocalX;
 
-        float platSnowHash3(vec3 p) {
-          p = fract(p * 0.3183099 + vec3(0.11, 0.17, 0.13));
-          p *= 17.0;
-          return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-        }`
+        ${SNOW_SQ_HASH_GLSL}`
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
         float platSnowMask = 0.0;
-        if (uPlatSnow > 0.001 && vPlatWorldNormal.y > 0.5) {
+        if (uPlatSnow > 0.001 && vPlatWorldNormalY > 0.5) {
           vec3 sqCell = floor(vPlatWorldPos * 16.0);
-          float sqH = platSnowHash3(sqCell);
-          float inBoardingLane = step(abs(vPlatLocalPos.x - 0.27), 0.14);
+          float sqH = snowSqHash3(sqCell);
+          float inBoardingLane = step(abs(vPlatLocalX - 0.27), 0.14);
           float thresh = mix(0.42, 0.62, inBoardingLane);
           float isSnow = step(thresh, sqH);
-          float sqAlpha = pow(max(platSnowHash3(sqCell + vec3(19.3, 7.1, 31.7)), 0.0001), 0.45);
+          float sqAlpha = mix(0.68, 1.0, snowSqHash3(sqCell + vec3(19.3, 7.1, 31.7)));
           vec3 snowSqCol = mix(vec3(0.84, 0.91, 0.98), vec3(0.98, 0.99, 1.0), fract(sqH * 11.3));
           platSnowMask = isSnow * sqAlpha * uPlatSnow;
           diffuseColor.rgb = mix(diffuseColor.rgb, snowSqCol, platSnowMask);
@@ -685,6 +660,129 @@ export function createSnowPlatformMaterial(snowMixUniform = null) {
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
         roughnessFactor = mix(roughnessFactor, 0.52, platSnowMask);`
+      );
+  };
+
+  return mat;
+}
+
+/**
+ * Attaches a concise procedural world-space snow-squares overlay to a MeshStandardMaterial.
+ * Safely chains onto any existing onBeforeCompile / customProgramCacheKey hooks.
+ */
+export function attachSnowSquaresShader(
+  mat,
+  {
+    tag,
+    snowMixUniform = null,
+    cellScale = 26.0,
+    elevMinY = null,
+    elevMaxY = null,
+    baseThreshSide = 1.01,
+    baseThreshTop = 1.01,
+    summitThreshSide = 0.56,
+    summitThreshTop = 0.34,
+    upBiasMin = -0.15,
+    upBiasMax = 0.75,
+    topShade = 1.0,
+    snowRoughness = 0.58,
+    snowMetalness = 0.02,
+  } = {}
+) {
+  if (!mat || !mat.isMeshStandardMaterial) return mat;
+  const snowUniform = snowMixUniform || { value: 1.0 };
+  mat.userData.snowMixUniform = snowUniform;
+
+  const hasElev = elevMinY !== null && elevMaxY !== null;
+  const needsUpBias = baseThreshSide !== baseThreshTop || (hasElev && summitThreshSide !== summitThreshTop);
+  const needsNormalY = topShade !== 1.0 || needsUpBias;
+
+  const baseExpr =
+    baseThreshSide === baseThreshTop
+      ? fmtGlslFloat(baseThreshSide)
+      : `mix(${fmtGlslFloat(baseThreshSide)}, ${fmtGlslFloat(baseThreshTop)}, upBias)`;
+  const summitExpr =
+    summitThreshSide === summitThreshTop
+      ? fmtGlslFloat(summitThreshSide)
+      : `mix(${fmtGlslFloat(summitThreshSide)}, ${fmtGlslFloat(summitThreshTop)}, upBias)`;
+
+  const threshGlsl = hasElev
+    ? `float sElevT = smoothstep(${fmtGlslFloat(elevMinY)}, ${fmtGlslFloat(elevMaxY)}, vSnowSqPos.y);
+          float sElev = sElevT * sElevT;
+          float snowSqThresh = mix(${baseExpr}, ${summitExpr}, sElev);`
+    : `float snowSqThresh = ${baseExpr};`;
+
+  const prevCompile = mat.onBeforeCompile;
+  const hasCustomKey =
+    typeof mat.customProgramCacheKey === 'function' &&
+    mat.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey;
+  const prevCustomKeyFn = hasCustomKey ? mat.customProgramCacheKey : null;
+  const cacheSuffix = `snow_sq_${tag}_v1`;
+
+  mat.customProgramCacheKey = function () {
+    const baseKey = prevCustomKeyFn ? prevCustomKeyFn.call(this) : 'std';
+    return `${baseKey}|${cacheSuffix}`;
+  };
+
+  mat.onBeforeCompile = function (shader, renderer) {
+    if (prevCompile) {
+      prevCompile.call(this, shader, renderer);
+    }
+    shader.uniforms.uSnowSq = snowUniform;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec3 vSnowSqPos;${needsNormalY ? '\n        varying float vSnowSqNormY;' : ''}`
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vSnowSqPos = (modelMatrix * vec4(transformed, 1.0)).xyz;${
+          needsNormalY ? '\n        vSnowSqNormY = normalize(mat3(modelMatrix) * objectNormal).y;' : ''
+        }`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uSnowSq;
+        varying vec3 vSnowSqPos;${needsNormalY ? '\n        varying float vSnowSqNormY;' : ''}
+
+        ${SNOW_SQ_HASH_GLSL}`
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>${
+          topShade !== 1.0 ? `\n        if (vSnowSqNormY > 0.35) diffuseColor.rgb *= ${fmtGlslFloat(topShade)};` : ''
+        }
+        float snowSqMask = 0.0;
+        if (uSnowSq > 0.001) {
+          vec3 sqCell = floor(vSnowSqPos * ${fmtGlslFloat(cellScale)});
+          float sqH = snowSqHash3(sqCell);${
+            needsUpBias
+              ? `\n          float upBias = smoothstep(${fmtGlslFloat(upBiasMin)}, ${fmtGlslFloat(upBiasMax)}, vSnowSqNormY);`
+              : ''
+          }
+          ${threshGlsl}
+          float isSnow = step(snowSqThresh, sqH);
+          float sqAlpha = mix(0.68, 1.0, snowSqHash3(sqCell + vec3(19.3, 7.1, 31.7)));
+          snowSqMask = isSnow * sqAlpha * uSnowSq;
+          vec3 snowSqCol = mix(vec3(0.84, 0.91, 0.98), vec3(0.98, 0.99, 1.0), fract(sqH * 11.3));
+          diffuseColor.rgb = mix(diffuseColor.rgb, snowSqCol, snowSqMask);
+        }`
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, ${fmtGlslFloat(snowRoughness)}, snowSqMask);`
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        `#include <metalnessmap_fragment>
+        metalnessFactor = mix(metalnessFactor, ${fmtGlslFloat(snowMetalness)}, snowSqMask);`
       );
   };
 

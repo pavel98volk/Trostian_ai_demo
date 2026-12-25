@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createSnowPlatformMaterial } from './materials.js';
+import { attachSnowSquaresShader, createSnowPlatformMaterial } from './materials.js';
 import { buildArhangelskiyMonument } from './arhangelskiyMonument.js';
 import {
   addBoxTransformed,
@@ -488,12 +488,28 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
     group.add(windowMesh);
   }
 
+  const radioTowerSnowOpts = {
+    snowMixUniform,
+    cellScale: 34.0,
+    elevMinY: 58.8,
+    elevMaxY: 64.5,
+    baseThreshSide: 0.48,
+    baseThreshTop: 0.24,
+    summitThreshSide: 0.20,
+    summitThreshTop: 0.06,
+    snowRoughness: 0.60,
+    snowMetalness: 0.02,
+  };
+
   if (towerGeos.length > 0) {
-    const towerMat = metalMat || new THREE.MeshStandardMaterial({
-      color: 0x808992,
-      roughness: 0.62,
-      metalness: 0.45,
-    });
+    const towerMat = metalMat
+      ? metalMat.clone()
+      : new THREE.MeshStandardMaterial({
+          color: 0x808992,
+          roughness: 0.62,
+          metalness: 0.45,
+        });
+    attachSnowSquaresShader(towerMat, { ...radioTowerSnowOpts, tag: 'radio_tower' });
     const towerMesh = new THREE.Mesh(mergeGeometriesList(towerGeos), towerMat);
     towerMesh.castShadow = true;
     towerMesh.receiveShadow = true;
@@ -506,6 +522,7 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
       roughness: 0.45,
       metalness: 0.2,
     });
+    attachSnowSquaresShader(antMat, { ...radioTowerSnowOpts, tag: 'radio_antennas' });
     const antMesh = new THREE.Mesh(mergeGeometriesList(antennaGeos), antMat);
     antMesh.castShadow = true;
     group.add(antMesh);
