@@ -9,6 +9,12 @@ import {
   createTbarFallScheduler,
 } from './tbarFalls.js';
 import {
+  buildHutColliders,
+  pushOutOfHuts as pushOutOfHutsOBB,
+  stepTowardClearOfHuts,
+  applyRouteHouseClearance,
+} from './routeHouseClearance.js';
+import {
   initChairHangFields,
   maybeStartMidStationChairHang,
   startChairFallFromHang,
@@ -1049,6 +1055,8 @@ export function buildSkiersSimulation(
   } = liftsController;
   const centerConfig = liftsController.centerConfig || { CENTER_1: true, CENTER_2: false };
   const routes = skiGraph.routes;
+  const hutColliders = buildHutColliders(houses);
+  const pushOutOfHuts = (pos) => pushOutOfHutsOBB(pos, hutColliders);
 
   const TBAR_BOARD_OFFSET_U = 0.58; // Base boarding distance past original bottom point
   const MID_WEST_BOARD_OFFSET_U = 0.73; // Mid West: uphill of canopy & hut collider on open -sRight flank
@@ -1150,7 +1158,18 @@ export function buildSkiersSimulation(
     : null;
   const lowWestBotRight = lowWestBotUp ? new THREE.Vector3(-lowWestBotUp.z, 0, lowWestBotUp.x).normalize() : null;
 
-  const finalizeRoute = (baseRoute, pts, leftWidths, rightWidths) => {
+  const finalizeRoute = (baseRoute, ptsIn, leftWidthsIn, rightWidthsIn) => {
+    const cleared = applyRouteHouseClearance(
+      ptsIn,
+      leftWidthsIn,
+      rightWidthsIn,
+      hutColliders,
+      sampleTerrainY,
+      { protectStart: 1, protectEnd: 1 }
+    );
+    const pts = cleared.pts;
+    const leftWidths = cleared.leftWidths;
+    const rightWidths = cleared.rightWidths;
     const cumLens = [0];
     let tot = 0;
     for (let i = 1; i < pts.length; i++) {
@@ -1415,38 +1434,108 @@ export function buildSkiersSimulation(
             const rrx = ramp.rightVec.x;
             const rrz = ramp.rightVec.z;
             const disAlong = (disPt.x - rOriginX) * rtx + (disPt.z - rOriginZ) * rtz;
-            let spliceIdx = 2;
-            while (spliceIdx < pts.length - 2) {
-              const dxs = pts[spliceIdx].x - rOriginX;
-              const dzs = pts[spliceIdx].z - rOriginZ;
-              const alongS = dxs * rtx + dzs * rtz;
-              const distFromDis = Math.hypot(pts[spliceIdx].x - disPt.x, pts[spliceIdx].z - disPt.z);
-              if (alongS < disAlong - 0.75 && distFromDis > 1.35) break;
-              spliceIdx++;
+            const maxScan = Math.min(pts.length - 3, 25);
+            let closestIdx = 0;
+            let closestD2 = Infinity;
+            for (let k = 0; k <= maxScan; k++) {
+              const dkx = pts[k].x - disPt.x;
+              const dkz = pts[k].z - disPt.z;
+              const d2 = dkx * dkx + dkz * dkz;
+              if (d2 < closestD2) {
+                closestD2 = d2;
+                closestIdx = k;
+              }
             }
-            const rSplice = (pts[spliceIdx].x - rOriginX) * rrx + (pts[spliceIdx].z - rOriginZ) * rrz;
-            const sideThresh = ramp.halfW + 0.25;
-            let wpAlong;
-            let wpRight;
-            if (Math.abs(rSplice) < sideThresh) {
-              wpAlong = disAlong - 0.55;
-              wpRight = ramp.halfW + 0.28;
-            } else if (rSplice > sideThresh) {
-              wpAlong = disAlong - 0.25;
-              wpRight = ramp.halfW + 0.90;
+            const probeIdx = Math.min(pts.length - 2, closestIdx + 5);
+            const probeDx = pts[probeIdx].x - rOriginX;
+            const probeDz = pts[probeIdx].z - rOriginZ;
+            const probeAlong = probeDx * rtx + probeDz * rtz;
+            const probeRight = probeDx * rrx + probeDz * rrz;
+
+            if (probeAlong < disAlong - 0.5) {
+              // Route turns back downhill along -tVec (e.g., L3 r14/r30, L8 r46/r49)
+              const scanStart = Math.max(2, closestIdx);
+              const scanEnd = Math.min(pts.length - 2, closestIdx + 12);
+              let spliceIdx = -1;
+              for (let k = scanStart; k <= scanEnd; k++) {
+                const dxs = pts[k].x - rOriginX;
+                const dzs = pts[k].z - rOriginZ;
+                const alongS = dxs * rtx + dzs * rtz;
+                const distFromDis = Math.hypot(pts[k].x - disPt.x, pts[k].z - disPt.z);
+                if (alongS < disAlong - 0.75 && distFromDis > 1.35) {
+                  spliceIdx = k;
+                  break;
+                }
+              }
+              if (spliceIdx < 0) {
+                spliceIdx = Math.min(pts.length - 2, Math.max(2, closestIdx + 2));
+              }
+              const rSplice = (pts[spliceIdx].x - rOriginX) * rrx + (pts[spliceIdx].z - rOriginZ) * rrz;
+              const sideThresh = ramp.halfW + 0.25;
+              let wpAlong;
+              let wpRight;
+              if (Math.abs(rSplice) < sideThresh) {
+                wpAlong = disAlong - 0.55;
+                wpRight = ramp.halfW + 0.28;
+              } else if (rSplice > sideThresh) {
+                wpAlong = disAlong - 0.25;
+                wpRight = ramp.halfW + 0.90;
+              } else {
+                wpAlong = disAlong - 0.35;
+                wpRight = -(ramp.halfW + 0.32);
+              }
+              const wp = new THREE.Vector3(
+                rOriginX + rtx * wpAlong + rrx * wpRight,
+                0,
+                rOriginZ + rtz * wpAlong + rrz * wpRight
+              );
+              wp.y = sampleTerrainY(wp.x, wp.z);
+              pts = [disPt, wp, ...pts.slice(spliceIdx)];
+              leftWidths = [0.24, 0.24, ...leftWidths.slice(spliceIdx)];
+              rightWidths = [0.24, 0.24, ...rightWidths.slice(spliceIdx)];
             } else {
-              wpAlong = disAlong - 0.35;
-              wpRight = -(ramp.halfW + 0.32);
+              // Route continues forward / across summit ridge (e.g., L8 r7..r12, r40..r42)
+              const sideSign = probeRight >= 0 ? 1 : -1;
+              const wp1 = new THREE.Vector3(
+                rOriginX + rtx * (disAlong + 0.15) + rrx * (sideSign * (ramp.halfW + 0.85)),
+                0,
+                rOriginZ + rtz * (disAlong + 0.15) + rrz * (sideSign * (ramp.halfW + 0.85))
+              );
+              wp1.y = sampleTerrainY(wp1.x, wp1.z);
+              const scanStart = Math.max(2, closestIdx);
+              const scanEnd = Math.min(pts.length - 2, closestIdx + 8);
+              let spliceIdx = -1;
+              for (let k = scanStart; k <= scanEnd; k++) {
+                const dxs = pts[k].x - rOriginX;
+                const dzs = pts[k].z - rOriginZ;
+                const alongK = dxs * rtx + dzs * rtz;
+                const rK = dxs * rrx + dzs * rrz;
+                const distFromDis = Math.hypot(pts[k].x - disPt.x, pts[k].z - disPt.z);
+                if (distFromDis >= 1.5 && (Math.abs(rK) > ramp.halfW + 0.45 || alongK > ramp.lengthU + 0.8)) {
+                  spliceIdx = k;
+                  break;
+                }
+              }
+              if (spliceIdx < 0) {
+                spliceIdx = Math.min(pts.length - 2, Math.max(4, closestIdx + 4));
+              }
+              const connPts = [disPt, wp1];
+              const pDest = pts[spliceIdx];
+              const spanLen = Math.hypot(pDest.x - wp1.x, pDest.z - wp1.z);
+              if (spanLen > 1.0) {
+                const nSteps = Math.ceil(spanLen / 1.0);
+                for (let s = 1; s < nSteps; s++) {
+                  const t = s / nSteps;
+                  const wx = wp1.x + (pDest.x - wp1.x) * t;
+                  const wz = wp1.z + (pDest.z - wp1.z) * t;
+                  connPts.push(new THREE.Vector3(wx, sampleTerrainY(wx, wz), wz));
+                }
+              }
+              const connW = new Array(connPts.length).fill(0.24);
+              pts = [...connPts, ...pts.slice(spliceIdx)];
+              leftWidths = [...connW, ...leftWidths.slice(spliceIdx)];
+              rightWidths = [...connW, ...rightWidths.slice(spliceIdx)];
             }
-            const wp = new THREE.Vector3(
-              rOriginX + rtx * wpAlong + rrx * wpRight,
-              0,
-              rOriginZ + rtz * wpAlong + rrz * wpRight
-            );
-            wp.y = sampleTerrainY(wp.x, wp.z);
-            pts = [disPt, wp, ...pts.slice(spliceIdx)];
-            leftWidths = [0.24, 0.24, ...leftWidths.slice(spliceIdx)];
-            rightWidths = [0.24, 0.24, ...rightWidths.slice(spliceIdx)];
           } else if (baseRoute.from_lift === 6 && along2 > 0.0 && right2 < -0.5) {
             const wp = new THREE.Vector3(
               pylonTopX + upH.x * -1.05 + rightH.x * -0.78,
@@ -1575,6 +1664,7 @@ export function buildSkiersSimulation(
 
       if (lowWestLift && baseRoute.to_lift === 3 && pts.length >= 7) {
         // Trim the last 3 points that dipped past hut 1466215053 and end smoothly at Row 0 along the downhill path
+        const isEastApproach = pts[pts.length - 4].x - lowWestBotPt.x > 1.5;
         pts = pts.slice(0, pts.length - 3);
         leftWidths = leftWidths.slice(0, leftWidths.length - 3);
         rightWidths = rightWidths.slice(0, rightWidths.length - 3);
@@ -1583,8 +1673,20 @@ export function buildSkiersSimulation(
           .addScaledVector(lowWestBotUp, lowWestLift.boardOffsetU + 0.33)
           .addScaledVector(lowWestBotRight, 0.44);
         row0Pt.y = sampleTerrainY(row0Pt.x, row0Pt.z);
-        pts[pts.length - 1] = row0Pt;
-        for (let k = Math.max(0, pts.length - 3); k < pts.length; k++) {
+        if (isEastApproach) {
+          // Route skiers north around low_west_hut_1 instead of jumping straight across it
+          const wpA = new THREE.Vector3(-129.85, sampleTerrainY(-129.85, -127.45), -127.45);
+          const wpB = new THREE.Vector3(-130.95, sampleTerrainY(-130.95, -126.80), -126.80);
+          pts[pts.length - 1] = wpA;
+          pts.push(wpB, row0Pt);
+          leftWidths[leftWidths.length - 1] = 0.22;
+          rightWidths[rightWidths.length - 1] = 0.22;
+          leftWidths.push(0.22, 0.22);
+          rightWidths.push(0.22, 0.22);
+        } else {
+          pts[pts.length - 1] = row0Pt;
+        }
+        for (let k = Math.max(0, pts.length - 4); k < pts.length; k++) {
           leftWidths[k] = 0.22;
           rightWidths[k] = 0.22;
         }
@@ -2383,6 +2485,15 @@ export function buildSkiersSimulation(
    */
   function syncTbarBatch(ls, q) {
     if (ls.isChair) return;
+    // Compact out any stale entry no longer in QUEUE state so q[0] can never stall
+    let writeIdx = 0;
+    for (let readIdx = 0; readIdx < q.length; readIdx++) {
+      const entry = q[readIdx];
+      if (entry && entry.state === 'QUEUE') {
+        q[writeIdx++] = entry;
+      }
+    }
+    if (writeIdx < q.length) q.length = writeIdx;
     const batch = ls.tbarBatch;
     if (batch.riders.length > 0) {
       let valid = batch.riders.length <= q.length;
@@ -2532,6 +2643,11 @@ export function buildSkiersSimulation(
     triggerLiftFallStop,
     randomizeRunLine,
     triggerFall: fall,
+    clearRouteForHuts: (pts, lw, rw) =>
+      applyRouteHouseClearance(pts, lw, rw, hutColliders, sampleTerrainY, {
+        protectStart: 1,
+        protectEnd: 1,
+      }),
   });
 
   const l4Lift = liftSimData[4];
@@ -3407,73 +3523,6 @@ export function buildSkiersSimulation(
     out.edgeFade = edgeFade;
     out.narrowScale = narrowScale;
     return out;
-  }
-
-  const hutColliders = [];
-  for (const h of houses || []) {
-    const yaw = h.rotation || 0;
-    const cos = Math.cos(yaw);
-    const sin = Math.sin(yaw);
-    const halfL = h.length * 0.5 + 0.24;
-    const halfW = h.width * 0.5 + 0.24;
-    const boundR = Math.hypot(halfL, halfW);
-    hutColliders.push({
-      x: h.pos[0],
-      z: h.pos[2],
-      cos,
-      sin,
-      halfL,
-      halfW,
-      minX: h.pos[0] - boundR,
-      maxX: h.pos[0] + boundR,
-      minZ: h.pos[2] - boundR,
-      maxZ: h.pos[2] + boundR,
-    });
-    if (h.geometry === 'inverted_station') {
-      const ax = h.length * 0.48 + 0.23 - 0.03;
-      const az = -h.width * 0.08;
-      const wx = h.pos[0] + ax * cos + az * sin;
-      const wz = h.pos[2] - ax * sin + az * cos;
-      const aHalfL = 0.23 + 0.22;
-      const aHalfW = h.width * 0.36 + 0.22;
-      const aBoundR = Math.hypot(aHalfL, aHalfW);
-      hutColliders.push({
-        x: wx,
-        z: wz,
-        cos,
-        sin,
-        halfL: aHalfL,
-        halfW: aHalfW,
-        minX: wx - aBoundR,
-        maxX: wx + aBoundR,
-        minZ: wz - aBoundR,
-        maxZ: wz + aBoundR,
-      });
-    }
-  }
-
-  function pushOutOfHuts(pos) {
-    for (let i = 0; i < hutColliders.length; i++) {
-      const hc = hutColliders[i];
-      if (pos.x < hc.minX || pos.x > hc.maxX || pos.z < hc.minZ || pos.z > hc.maxZ) continue;
-      const dx = pos.x - hc.x;
-      const dz = pos.z - hc.z;
-      const lx = dx * hc.cos - dz * hc.sin;
-      const lz = dx * hc.sin + dz * hc.cos;
-      const penX = hc.halfL - Math.abs(lx);
-      const penZ = hc.halfW - Math.abs(lz);
-      if (penX > 0 && penZ > 0) {
-        let newLx = lx;
-        let newLz = lz;
-        if (penX < penZ) {
-          newLx = lx >= 0 ? hc.halfL : -hc.halfL;
-        } else {
-          newLz = lz >= 0 ? hc.halfW : -hc.halfW;
-        }
-        pos.x = hc.x + newLx * hc.cos + newLz * hc.sin;
-        pos.z = hc.z - newLx * hc.sin + newLz * hc.cos;
-      }
-    }
   }
 
   function discourageTbarCorridor(baseX, baseZ, rightX, rightZ, latTarget, maxLeft, maxRight) {
@@ -4588,6 +4637,20 @@ export function buildSkiersSimulation(
         outPos.x += -qFwdX * backDist + qSideX * sideOff;
         outPos.z += -qFwdZ * backDist + qSideZ * sideOff;
         targetYaw = Math.atan2(qFwdX, qFwdZ);
+      } else if (ls.id === 6) {
+        // High West: keep waiting rows centered in the alley between above_high_west and below_high_west huts
+        const row = Math.floor(qi / 2);
+        const col = qi % 2;
+        const sRightOff = 0.52 + row * 0.25;
+        const sUpOff = ls.boardOffsetU - 0.16 - row * 0.08 + (col === 0 ? 0.09 : -0.09);
+        outPos
+          .copy(botPt)
+          .addScaledVector(sUpDir, sUpOff)
+          .addScaledVector(sRight, sRightOff);
+        targetYaw = Math.atan2(
+          sUpDir.x * 0.88 - sRight.x * 0.48,
+          sUpDir.z * 0.88 - sRight.z * 0.48
+        );
       } else {
         const isNorth = ls.id === 5;
         const approachSign = isNorth ? -1 : 1;
@@ -4982,10 +5045,12 @@ export function buildSkiersSimulation(
                   ? 1.45
                   : 1.15;
             const step = Math.min(distQ, dt * walkSpeed);
-            sk.pos.x += (dxQ / distQ) * step;
-            sk.pos.z += (dzQ / distQ) * step;
-            pushOutOfHuts(sk.pos);
-            const moveYaw = Math.atan2(dxQ, dzQ);
+            const prevQX = sk.pos.x;
+            const prevQZ = sk.pos.z;
+            stepTowardClearOfHuts(sk.pos, sWaitPos.x, sWaitPos.z, step, hutColliders);
+            const movedX = sk.pos.x - prevQX;
+            const movedZ = sk.pos.z - prevQZ;
+            const moveYaw = movedX * movedX + movedZ * movedZ > 1e-8 ? Math.atan2(movedX, movedZ) : Math.atan2(dxQ, dzQ);
             sk.yaw = lerpAngle(sk.yaw, moveYaw, Math.min(1, dt * 14.0));
           } else {
             sk.pos.x = sWaitPos.x;
@@ -5880,7 +5945,7 @@ export function buildSkiersSimulation(
               rt.totalLen - 4.2,
               rt.totalLen - (midQueues[rt.to_lift].length > 0 ? 0.35 + (midQueues[rt.to_lift].length - 1) * 0.32 : 0.0)
             )
-          : rt.to_lift === 3
+          : !rt.isElevatorReturn && rt.to_lift === 3
           ? Math.max(rt.totalLen - 4.0, rt.totalLen - l3WaitRows * 0.30)
           : rt.totalLen;
         const endSlow = onCenter2Tail

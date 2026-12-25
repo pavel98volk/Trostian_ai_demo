@@ -109,6 +109,7 @@ export function createTbarFallScheduler({
   triggerLiftFallStop,
   randomizeRunLine,
   triggerFall = null,
+  clearRouteForHuts = null,
 }) {
   const sPos = new THREE.Vector3();
   const sDir = new THREE.Vector3();
@@ -159,7 +160,7 @@ export function createTbarFallScheduler({
     if (startS <= endS + 3.0) continue;
 
     const nSteps = Math.max(4, Math.ceil((startS - endS) / 1.0));
-    const pts = [];
+    const rawPts = [];
     const outerSign = ls.isReversed ? -1 : 1;
     const latOff = outerSign * 0.42;
 
@@ -172,8 +173,15 @@ export function createTbarFallScheduler({
       const wx = sPos.x + rx * latOff;
       const wz = sPos.z + rz * latOff;
       const wy = sampleTerrainY(wx, wz);
-      pts.push(new THREE.Vector3(wx, wy, wz));
+      rawPts.push(new THREE.Vector3(wx, wy, wz));
     }
+
+    const rawLW = new Array(rawPts.length).fill(0.42);
+    const rawRW = new Array(rawPts.length).fill(0.42);
+    const cleared = clearRouteForHuts
+      ? clearRouteForHuts(rawPts, rawLW, rawRW)
+      : { pts: rawPts, leftWidths: rawLW, rightWidths: rawRW };
+    const pts = cleared.pts;
 
     const nPts = pts.length;
     const cumLens = [0];
@@ -185,10 +193,8 @@ export function createTbarFallScheduler({
 
     const rightX = new Float32Array(nPts);
     const rightZ = new Float32Array(nPts);
-    const leftWidths = new Float32Array(nPts);
-    const rightWidths = new Float32Array(nPts);
-    leftWidths.fill(0.42);
-    rightWidths.fill(0.42);
+    const leftWidths = Float32Array.from(cleared.leftWidths);
+    const rightWidths = Float32Array.from(cleared.rightWidths);
 
     for (let k = 0; k < nPts; k++) {
       let tx = 0;
