@@ -231,7 +231,7 @@
         99.3259
       ],
       "platform_yaw": 1.2763,
-      "platform_width_u": 1.0,
+      "platform_width_u": 1,
       "platform_depth_u": 0.72,
       "mid_pylon_m": [
         676677.0531514611,
@@ -269,124 +269,155 @@
     "id": 1,
     "name": "Бугель \"Центр\"",
     "type": "t-bar",
-    "length_m": 1092.7,
+    "length_m": 1148.4,
     "bot_m": [
-      676416.0448039905,
-      5414502.457202324
+      676416.045,
+      5414502.457
     ],
     "top_m": [
-      675351.9160375261,
-      5414254.801128765
+      675369.757,
+      5414258.495
     ],
     "bot_3": [
       29.1045,
-      20.9238,
+      20.9373,
       35.5043
     ],
     "top_3": [
-      -77.3084,
-      60.0829,
-      60.2699
+      -75.5243,
+      60.0476,
+      59.9005
     ],
     "pylons": [
       {
         "pos": [
           29.1045,
-          20.9238,
+          20.9373,
           35.5043
         ],
         "is_station": true,
-        "is_mid_station": false
+        "is_mid_station": false,
+        "height": 0.45
       },
       {
         "pos": [
-          18.4497,
-          23.4545,
-          37.9286
+          18.6283,
+          23.4441,
+          37.8916
         ],
         "is_station": false,
-        "is_mid_station": false
+        "is_mid_station": false,
+        "u": 0.10001,
+        "lat": 0.054
       },
       {
         "pos": [
-          7.7742,
-          26.4141,
-          40.2588
+          8.1313,
+          26.34,
+          40.1848
         ],
         "is_station": false,
-        "is_mid_station": false
+        "is_mid_station": false,
+        "u": 0.20001,
+        "lat": 0.2043
       },
       {
         "pos": [
-          -2.9128,
-          30.4057,
-          42.5365
+          -2.3779,
+          30.2439,
+          42.4258
         ],
         "is_station": false,
-        "is_mid_station": false
+        "is_mid_station": false,
+        "u": 0.30001,
+        "lat": 0.4083
       },
       {
         "pos": [
-          -13.5999,
-          36.183,
-          44.8142
+          -12.8861,
+          35.8141,
+          44.6664
         ],
         "is_station": false,
-        "is_mid_station": false
+        "is_mid_station": false,
+        "u": 0.4,
+        "lat": 0.6124
       },
       {
         "pos": [
-          -24.238,
-          40.6903,
-          47.31
+          -23.3466,
+          40.3513,
+          47.1255
         ],
         "is_station": false,
-        "is_mid_station": false
+        "is_mid_station": false,
+        "u": 0.50002,
+        "lat": 0.5929
       },
       {
         "pos": [
-          -34.8812,
-          45.7116,
-          49.7841
+          -33.8112,
+          45.1999,
+          49.5626
         ],
         "is_station": false,
-        "is_mid_station": false
+        "is_mid_station": false,
+        "u": 0.60003,
+        "lat": 0.5957
       },
       {
         "pos": [
-          -45.545,
-          51.0698,
-          52.1684
+          -44.2967,
+          50.48,
+          51.91
         ],
         "is_station": false,
-        "is_mid_station": false
+        "is_mid_station": false,
+        "u": 0.70004,
+        "lat": 0.6907
       },
       {
         "pos": [
-          -56.1427,
-          54.8184,
-          54.8277
+          -54.7159,
+          54.319,
+          54.5323
         ],
         "is_station": false,
-        "is_mid_station": false
+        "is_mid_station": false,
+        "u": 0.80003,
+        "lat": 0.5028
       },
       {
         "pos": [
-          -66.7255,
-          58.0964,
-          57.5489
+          -65.1195,
+          57.6282,
+          57.2164
         ],
         "is_station": false,
-        "is_mid_station": false
+        "is_mid_station": false,
+        "u": 0.90001,
+        "lat": 0.2513
       },
       {
         "pos": [
-          -77.3084,
-          60.0829,
-          60.2699
+          -70.9492,
+          59.5149,
+          58.7047
+        ],
+        "is_station": false,
+        "is_mid_station": false,
+        "u": 0.956,
+        "lat": 0.1257
+      },
+      {
+        "pos": [
+          -75.5243,
+          60.0476,
+          59.9005
         ],
         "is_station": true,
-        "is_mid_station": false
+        "is_mid_station": false,
+        "station_type": "unroofed"
       }
     ]
   },
@@ -602,7 +633,12 @@
         "is_station": true,
         "is_mid_station": false
       }
-    ]
+    ],
+    "exit_ramp": {
+      "u": 0.942,
+      "width": 0.5,
+      "lat": 0.25
+    }
   },
   {
     "id": 4,
@@ -679,30 +715,30 @@
     "id": 5,
     "name": "Бугель \"Північ\"",
     "type": "t-bar",
-    "length_m": 1204.9,
+    "length_m": 1268.9,
     "bot_m": [
-      675875.998840962,
-      5415347.232528545
+      675875.999,
+      5415347.233
     ],
     "top_m": [
-      675343.1418090356,
-      5414266.975208067
+      675343.142,
+      5414271.382
     ],
     "bot_3": [
       -24.9001,
-      22.6521,
+      22.6564,
       -48.9733
     ],
     "top_3": [
       -78.1858,
-      60.1394,
-      59.0525
+      60.1541,
+      58.6118
     ],
     "pylons": [
       {
         "pos": [
           -24.9001,
-          22.6521,
+          22.6564,
           -48.9733
         ],
         "is_station": true,
@@ -710,102 +746,134 @@
       },
       {
         "pos": [
-          -29.86,
-          24.0898,
-          -39.2071
+          -29.8599,
+          24.0631,
+          -39.2473
         ],
         "is_station": false,
-        "is_mid_station": false
+        "is_mid_station": false,
+        "u": 0.09093,
+        "lat": 0.1278
       },
       {
         "pos": [
-          -34.8199,
-          25.3515,
-          -29.4408
+          -34.8197,
+          25.3117,
+          -29.5213
         ],
         "is_station": false,
-        "is_mid_station": false
+        "is_mid_station": false,
+        "u": 0.18186,
+        "lat": 0.2556
       },
       {
         "pos": [
-          -39.7798,
-          26.6274,
-          -19.6746
+          -39.7796,
+          26.5917,
+          -19.7954
         ],
         "is_station": false,
-        "is_mid_station": false
+        "is_mid_station": false,
+        "u": 0.27279,
+        "lat": 0.3835
       },
       {
         "pos": [
-          -44.7398,
-          29.1439,
-          -9.9085
+          -44.7394,
+          29.0831,
+          -10.0694
         ],
         "is_station": false,
-        "is_mid_station": false
+        "is_mid_station": false,
+        "u": 0.36372,
+        "lat": 0.5114
       },
       {
         "pos": [
-          -49.5605,
-          32.1359,
-          -0.0751
+          -49.5603,
+          32.0561,
+          -0.2759
         ],
         "is_station": false,
-        "is_mid_station": false
+        "is_mid_station": false,
+        "u": 0.45464,
+        "lat": 0.4847
       },
       {
         "pos": [
-          -54.4717,
-          36.7472,
-          9.7151
+          -54.4715,
+          36.6246,
+          9.4741
         ],
         "is_station": false,
-        "is_mid_station": false
+        "is_mid_station": false,
+        "u": 0.54557,
+        "lat": 0.5583
       },
       {
         "pos": [
-          -59.4338,
-          40.7968,
-          19.4795
+          -59.4332,
+          40.6468,
+          19.1978
         ],
         "is_station": false,
-        "is_mid_station": false
+        "is_mid_station": false,
+        "u": 0.63649,
+        "lat": 0.6889
       },
       {
         "pos": [
-          -64.3308,
-          46.2084,
-          29.2774
+          -63.6715,
+          45.2813,
+          27.6172
         ],
         "is_station": false,
-        "is_mid_station": false
+        "is_mid_station": false,
+        "u": 0.715,
+        "lat": 0.75
       },
       {
         "pos": [
-          -69.0948,
-          51.3527,
-          39.1398
+          -67.1435,
+          49.0401,
+          34.74
         ],
         "is_station": false,
-        "is_mid_station": false
+        "is_mid_station": false,
+        "u": 0.781,
+        "lat": 0.7
       },
       {
         "pos": [
-          -74.0182,
-          56.6532,
-          48.9228
+          -71.1654,
+          53.545,
+          43.1982
         ],
         "is_station": false,
-        "is_mid_station": false
+        "is_mid_station": false,
+        "u": 0.859,
+        "lat": 0.55
+      },
+      {
+        "pos": [
+          -75.3641,
+          58.3044,
+          52.2387
+        ],
+        "is_station": false,
+        "is_mid_station": false,
+        "u": 0.942,
+        "lat": 0.3
       },
       {
         "pos": [
           -78.1858,
-          60.1394,
-          59.0525
+          60.1541,
+          58.6118
         ],
         "is_station": true,
-        "is_mid_station": false
+        "is_mid_station": false,
+        "station_type": "unroofed"
       }
     ]
   },
@@ -965,146 +1033,160 @@
     "name": "Бугель \"Центр-2\" (не працює)",
     "type": "t-bar",
     "style": "tilted_green",
-    "length_m": 1096.2,
+    "length_m": 1175.6,
     "bot_m": [
-      676412.3298039904,
-      5414494.013202324
+      676412.33,
+      5414494.013
     ],
     "top_m": [
-      675345.2345997537,
-      5414243.568498482
+      675340.826,
+      5414241.777
     ],
     "bot_3": [
       28.733,
-      20.8309,
+      20.8696,
       36.3487
     ],
     "top_3": [
-      -77.9765,
-      59.9203,
-      61.3932
+      -78.4174,
+      59.9216,
+      61.5723
     ],
     "pylons": [
       {
         "pos": [
           28.733,
-          20.8309,
+          20.8696,
           36.3487
         ],
         "is_station": true,
-        "is_mid_station": false,
-        "is_entry": false
+        "is_mid_station": false
       },
       {
         "pos": [
-          25.7601,
-          21.3027,
-          37.0303
+          25.7474,
+          21.3451,
+          37.0354
         ],
         "is_station": false,
         "is_mid_station": false,
-        "is_entry": true
+        "is_entry": true,
+        "u": 0.02783,
+        "lat": 0.0157
       },
       {
         "pos": [
-          14.4366,
-          24.5619,
-          39.5876
+          14.3778,
+          24.6186,
+          39.6115
         ],
         "is_station": false,
         "is_mid_station": false,
-        "is_entry": false
+        "u": 0.13373,
+        "lat": 0.1134
       },
       {
         "pos": [
-          3.3908,
-          27.9078,
-          41.9943
+          3.2859,
+          27.9961,
+          42.0368
         ],
         "is_station": false,
         "is_mid_station": false,
-        "is_entry": false
+        "u": 0.23686,
+        "lat": 0.2942
       },
       {
         "pos": [
-          -7.657,
-          32.6264,
-          44.368
+          -7.8069,
+          32.7953,
+          44.4289
         ],
         "is_station": false,
         "is_mid_station": false,
-        "is_entry": false
+        "u": 0.33993,
+        "lat": 0.5076
       },
       {
         "pos": [
-          -18.5634,
-          38.8079,
-          46.8217
+          -18.7589,
+          38.9074,
+          46.901
         ],
         "is_station": false,
         "is_mid_station": false,
-        "is_entry": false
+        "u": 0.44192,
+        "lat": 0.6108
       },
       {
         "pos": [
-          -29.4677,
-          43.0916,
-          49.3872
+          -29.7082,
+          43.2511,
+          49.4848
         ],
         "is_station": false,
         "is_mid_station": false,
-        "is_entry": false
+        "u": 0.54412,
+        "lat": 0.6047
       },
       {
         "pos": [
-          -40.3919,
-          48.6125,
-          51.895
+          -40.6769,
+          48.7903,
+          52.0107
         ],
         "is_station": false,
         "is_mid_station": false,
-        "is_entry": false
+        "u": 0.64637,
+        "lat": 0.6593
       },
       {
         "pos": [
-          -51.256,
-          53.322,
-          54.5047
+          -51.5864,
+          53.4306,
+          54.6389
         ],
         "is_station": false,
         "is_mid_station": false,
-        "is_entry": false
+        "u": 0.74831,
+        "lat": 0.6009
       },
       {
         "pos": [
-          -62.0998,
-          57.0622,
-          57.2831
+          -62.4755,
+          57.1436,
+          57.4356
         ],
         "is_station": false,
         "is_mid_station": false,
-        "is_entry": false
+        "u": 0.85042,
+        "lat": 0.3737
       },
       {
         "pos": [
-          -71.4903,
-          59.7075,
-          59.7142
+          -70.8447,
+          59.5598,
+          59.6329
         ],
         "is_station": false,
         "is_mid_station": false,
-        "is_entry": false
+        "u": 0.929,
+        "lat": 0.1526
       },
       {
         "pos": [
-          -77.9765,
-          59.9203,
-          61.3932
+          -78.4174,
+          59.9216,
+          61.5723
         ],
         "is_station": true,
-        "is_mid_station": false,
-        "is_entry": false
+        "is_mid_station": false
       }
-    ]
+    ],
+    "exit_ramp": {
+      "u": 0.947,
+      "width": 0.75,
+      "lat": -0.1
+    }
   }
 ]
