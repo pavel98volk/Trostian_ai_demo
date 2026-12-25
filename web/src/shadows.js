@@ -298,14 +298,23 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
       scene.children[i].visible = scene.children[i] === forestCtrl.group;
     }
 
+    const decidActive = typeof forestCtrl.isDeciduousEnabled === 'function' && forestCtrl.isDeciduousEnabled();
     const savedChunkVis = new Array(forestCtrl.chunks.length);
     const savedChunkGeo = new Array(forestCtrl.chunks.length);
+    const savedDecidVis = new Array(forestCtrl.chunks.length);
+    const savedDecidGeo = new Array(forestCtrl.chunks.length);
     for (let i = 0; i < forestCtrl.chunks.length; i++) {
       const ch = forestCtrl.chunks[i];
       savedChunkVis[i] = ch.mesh.visible;
       savedChunkGeo[i] = ch.mesh.geometry;
-      ch.mesh.visible = true;
+      ch.mesh.visible = ch.mesh.count > 0;
       if (forestCtrl.treeGeoLow) ch.mesh.geometry = forestCtrl.treeGeoLow;
+      if (decidActive && ch.decidMesh) {
+        savedDecidVis[i] = ch.decidMesh.visible;
+        savedDecidGeo[i] = ch.decidMesh.geometry;
+        ch.decidMesh.visible = true;
+        if (forestCtrl.decidGeoLow) ch.decidMesh.geometry = forestCtrl.decidGeoLow;
+      }
     }
 
     try {
@@ -326,6 +335,10 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
         const ch = forestCtrl.chunks[i];
         ch.mesh.visible = savedChunkVis[i];
         ch.mesh.geometry = savedChunkGeo[i];
+        if (decidActive && ch.decidMesh) {
+          ch.decidMesh.visible = savedDecidVis[i];
+          ch.decidMesh.geometry = savedDecidGeo[i];
+        }
       }
       renderer.setRenderTarget(prevTarget);
       renderer.setClearColor(sSavedClearCol, prevClearAlpha);

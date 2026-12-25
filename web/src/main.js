@@ -806,8 +806,7 @@ async function init() {
     const p = THREE.MathUtils.clamp(progress, 0, 1);
     const snowMix = 1.0 - p;
     terrMat.userData.snowMixUniform.value = snowMix;
-    forestCtrl.treeMat.userData.treeSnowUniform.value = snowMix;
-    forestCtrl.treeMat.userData.treeScaleUniform.value = 1.0 + 0.10 * p;
+    forestCtrl.setSeasonState(p, snowMix);
     horMat.userData.summerTUniform.value = p;
 
     const snowFade = THREE.MathUtils.smoothstep(p, 0.0, 0.55);
@@ -1980,6 +1979,7 @@ async function init() {
     //   forestCtrl,
     //   rebake: !lowGraphics && !skipForestBake,
     // });
+    forestCtrl.setDeciduousEnabled(highGraphics);
     if (highGraphics) {
       const ht = ensureHorizonTrees();
       ht.group.visible = true;
@@ -2123,8 +2123,9 @@ async function init() {
     const targets = [...terrainCtrl.getVisibleMeshes(), landmarksCtrl.group, liftsCtrl.group];
     for (let i = 0; i < forestCtrl.chunks.length; i++) {
       const ch = forestCtrl.chunks[i];
-      if (ch.mesh.visible && raycaster.ray.intersectsBox(ch.bounds)) {
-        targets.push(ch.mesh);
+      if ((ch.mesh.visible || (ch.decidMesh && ch.decidMesh.visible)) && raycaster.ray.intersectsBox(ch.bounds)) {
+        if (ch.mesh.visible) targets.push(ch.mesh);
+        if (ch.decidMesh && ch.decidMesh.visible) targets.push(ch.decidMesh);
       }
     }
 

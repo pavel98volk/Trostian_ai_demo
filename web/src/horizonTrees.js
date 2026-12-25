@@ -174,10 +174,11 @@ void main() {
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
 
-  // Exact forest.js spruce HSL distribution + Lambertian-scaled lighting
+  // Exact forest.js spruce HSL distribution + elevation lightness gradient + Lambertian-scaled lighting
   float hue = 0.33 + rnd3.x * 0.11;
   float sat = 0.30 + rnd3.y * 0.28;
-  float light = 0.075 + (0.55 * rnd.y + 0.45 * (1.0 - rnd3.x)) * 0.125;
+  float elevLight = mix(0.62, 1.18, smoothstep(6.0, 56.0, groundY));
+  float light = (0.075 + (0.55 * rnd.y + 0.45 * (1.0 - rnd3.x)) * 0.125) * elevLight;
   vec3 baseAlbedo = hslToRgb(hue, sat, light);
 
   float sunFacing = max(dot(normalize(vec3(-dx, 1.0, -dz)), uSunDir), 0.0);
