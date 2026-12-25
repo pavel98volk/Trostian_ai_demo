@@ -472,9 +472,16 @@ async function init() {
   scene.add(mapOverlay.group);
 
   // 4d. 2D Screen-Space Info Bubbles
+  const rawLocaleParam = String(params.get('lang') || params.get('locale') || '').toLowerCase();
+  const initialLocale = rawLocaleParam.startsWith('en')
+    ? 'en'
+    : rawLocaleParam.startsWith('uk')
+      ? 'uk'
+      : infoBubblesConfig?.defaultLocale || 'uk';
   const infoBubbles = createInfoBubbleSystem({
     container: document.body,
     isMobile,
+    locale: initialLocale,
     defaultLocale: infoBubblesConfig?.defaultLocale || 'uk',
   });
   registerConfiguredBubbles({
@@ -598,14 +605,70 @@ async function init() {
   hud.setGraphicsQuality(effectiveGraphicsQuality, { locked: startInMapMode });
   hud.setSpeedScale(simTimeScale, fastSimTimeScale);
 
+  function isUkrainianLocale() {
+    const loc = String(infoBubbles?.getLocale?.() || initialLocale || 'uk').toLowerCase();
+    return loc.startsWith('uk');
+  }
+
+  function formatMedicToast(kind, aheadCount = 0) {
+    const uk = isUkrainianLocale();
+    if (kind === 'on_the_way') {
+      return uk ? 'Допомога вже в дорозі' : 'Help is on the way';
+    }
+    if (kind === 'busy_queue') {
+      return uk
+        ? `Усі медики зайняті, ${aheadCount} у черзі`
+        : `All medics are busy, ${aheadCount} in queue`;
+    }
+    if (kind === 'no_active') {
+      return uk ? 'Немає активних викликів медиків' : 'No active medic rescue';
+    }
+    return '';
+  }
+
+  function syncMedicsHudVisibility() {
+    medicsDispatched = Boolean(medicsCtrl && medicsCtrl.hasActiveTeams());
+    hud.setMedicButtonVisible(currentSeason === 'winter' && medicsDispatched);
+  }
+
+  function queueMedicsForInjuredSkier(sk) {
+    if (!simInitialized || !medicsCtrl || currentSeason !== 'winter' || !sk) return;
+    medicsCtrl.dispatch(sk);
+    syncMedicsHudVisibility();
+  }
+
+  function handleHelpClick(person) {
+    if (!simInitialized || !medicsCtrl || currentSeason !== 'winter' || !person) return;
+    let team = medicsCtrl.getTeamForPatient(person);
+    if (!team && !person.rescueDispatched) {
+      medicsCtrl.dispatch(person);
+      syncMedicsHudVisibility();
+      team = medicsCtrl.getTeamForPatient(person);
+    }
+    if (team) {
+      enterFollowMedicMode(team.id);
+      hud.showToast(formatMedicToast('on_the_way'), 3500);
+      return;
+    }
+    const aheadCount = medicsCtrl.getQueuePositionAhead(person);
+    if (aheadCount >= 0) {
+      hud.showToast(formatMedicToast('busy_queue', aheadCount), 3500);
+    }
+  }
+
   function dispatch_medics(person) {
     const target = typeof person === 'number' && skiersCtrl ? skiersCtrl.getActivePeople()[person] : person;
     if (!simInitialized || !medicsCtrl || currentSeason !== 'winter' || !target) return null;
     const team = medicsCtrl.dispatch(target);
     if (!team) return null;
-    medicsDispatched = medicsCtrl.hasActiveTeams();
-    hud.showToast('Help is on the way', 3500);
-    hud.setMedicButtonVisible(currentSeason === 'winter' && medicsDispatched);
+    syncMedicsHudVisibility();
+    const activeTeam = medicsCtrl.getTeamForPatient(target);
+    if (activeTeam) {
+      hud.showToast(formatMedicToast('on_the_way'), 3500);
+    } else {
+      const aheadCount = Math.max(0, medicsCtrl.getQueuePositionAhead(target));
+      hud.showToast(formatMedicToast('busy_queue', aheadCount), 3500);
+    }
     return team;
   }
 
@@ -649,7 +712,8 @@ async function init() {
               onHitPole: liftsCtrl.markPoleBlack,
             }
           : null,
-        resolvedHouses.activeHouses
+        resolvedHouses.activeHouses,
+        queueMedicsForInjuredSkier
       );
       scene.add(skiersCtrl.group);
 
@@ -679,8 +743,7 @@ async function init() {
         skiersCtrl,
         isMobile,
         onTeamFinished: (team) => {
-          medicsDispatched = Boolean(medicsCtrl && medicsCtrl.hasActiveTeams());
-          hud.setMedicButtonVisible(currentSeason === 'winter' && medicsDispatched);
+          syncMedicsHudVisibility();
           if (followingMedicId === team.id || (team.patient && followedSkierId === team.patient.id)) {
             returnToMountView();
           }
@@ -1617,7 +1680,7 @@ async function init() {
       }
     }
     if (!team) {
-      hud.showToast('No active medic rescue', 2500);
+      hud.showToast(formatMedicToast('no_active'), 2500);
       return;
     }
     if (activeMode === 'mount' && transMode !== 'to_mount') {
@@ -2237,8 +2300,7 @@ async function init() {
     if (moveDist > 6 || pressMs > 260 || e.button === 2 || mapMode) return;
     const target = pickTargetAtClientXY(e.clientX, e.clientY, 28);
     if (target?.type === 'help') {
-      skiersCtrl.dismissHelpForSkier(target.skier);
-      dispatch_medics(target.skier);
+      handleHelpClick(target.skier);
     } else if (target?.type === 'dog') {
       enterFollowDogMode();
     } else if (target?.type === 'medic') {
@@ -2559,27 +2621,7 @@ async function init() {
       if (!skiersCtrl) return [];
       const r = renderer.domElement.getBoundingClientRect();
       const out = [];
-      if (currentSeason === 'winter' && seasonPhase === 'idle' && medicsCtrl && medicsCtrl.hasActiveTeams()) {
-      const teams = medicsCtrl.getActiveTeams();
-      for (let ti = 0; ti < teams.length; ti++) {
-        const t = teams[ti];
-        projVec.set(t.focusPos.x, t.focusPos.y + 0.18, t.focusPos.z).project(camera);
-        if (projVec.z >= -1 && projVec.z <= 1) {
-          const msx = (projVec.x * 0.5 + 0.5) * rect.width;
-          const msy = (-projVec.y * 0.5 + 0.5) * rect.height;
-          const mdPx = Math.hypot(msx - xPx, msy - yPx);
-          if (mdPx <= maxScreenPx) {
-            const score = mdPx + projVec.z * 2.0;
-            if (score < bestScore) {
-              bestScore = score;
-              bestTarget = { type: 'medic', id: t.id };
-            }
-          }
-        }
-      }
-    }
-
-    const people = skiersCtrl.getActivePeople();
+      const people = skiersCtrl.getActivePeople();
       for (let i = 0; i < people.length; i++) {
         const sk = people[i];
         const v = new THREE.Vector3(sk.pos.x, sk.pos.y + 0.22, sk.pos.z).project(camera);

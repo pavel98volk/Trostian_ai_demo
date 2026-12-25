@@ -17,7 +17,7 @@ const EMPTY_SKI_SPEED = 1.78;
 const LOADED_SKI_SPEED = 1.32;
 const CLIMB_SPEED = 0.42;
 const WALK_SPEED = 0.85;
-const MAX_ACTIVE_TEAMS = 2;
+const MAX_ACTIVE_TEAMS = 4;
 
 const SUPINE_SKI_LOCAL_QUAT = new THREE.Quaternion()
   .setFromAxisAngle(X_AXIS, Math.PI * 0.5)
@@ -1662,6 +1662,7 @@ export function buildMedicsSimulation({
       group: teamGroup,
       lead,
       rear,
+      medics: [lead, rear],
       stretcher,
       poleL,
       poleR,
@@ -1699,7 +1700,14 @@ export function buildMedicsSimulation({
   }
 
   function dispatch(person) {
-    if (!person || currentSeason !== 'winter' || person.state === 'EVACUATED') return null;
+    if (
+      !person ||
+      currentSeason !== 'winter' ||
+      person.state === 'EVACUATED' ||
+      person.state === 'ANNIHILATED'
+    ) {
+      return null;
+    }
     if (person.rescueDispatched || person.state === 'RESCUED') {
       return (
         teams.find((t) => t.patient === person) ||
@@ -1725,7 +1733,7 @@ export function buildMedicsSimulation({
       return true;
     }
 
-    const medics = [team.lead, team.rear];
+    const medics = team.medics;
     for (let mi = 0; mi < 2; mi++) {
       const m = medics[mi];
       if (m.state === 'QUEUE') {
@@ -1930,7 +1938,7 @@ export function buildMedicsSimulation({
     if (team.state === 'LIFT_APPROACH') {
       const leg = team.legs[team.legIndex];
       const ls = getLiftById.get(leg.liftId);
-      const medics = [team.lead, team.rear];
+      const medics = team.medics;
       let maxDist = 0;
       for (let mi = 0; mi < 2; mi++) {
         const m = medics[mi];
@@ -1997,7 +2005,7 @@ export function buildMedicsSimulation({
       team.lead.yaw = lerpAngle(team.lead.yaw, Math.atan2(sLeadDir.x, sLeadDir.z), Math.min(1, dt * 6));
       team.rear.yaw = lerpAngle(team.rear.yaw, Math.atan2(sRearDir.x, sRearDir.z), Math.min(1, dt * 6));
 
-      for (const m of [team.lead, team.rear]) {
+      for (const m of team.medics) {
         sampleMedicSurface(m.pos.x, m.pos.z, m.yaw, sSurf);
         m.pos.y = sSurf.y;
         m.skiPitch = sSurf.pitch;
@@ -2222,7 +2230,7 @@ export function buildMedicsSimulation({
         team.lead.yaw = lerpAngle(team.lead.yaw, enterYaw, Math.min(1, dt * 8));
         team.rear.yaw = lerpAngle(team.rear.yaw, enterYaw, Math.min(1, dt * 8));
       }
-      for (const m of [team.lead, team.rear]) {
+      for (const m of team.medics) {
         sampleMedicSurface(m.pos.x, m.pos.z, m.yaw, sSurf);
         m.pos.y = sSurf.y;
         m.skiPitch = sSurf.pitch;
@@ -2259,7 +2267,12 @@ export function buildMedicsSimulation({
         teams.splice(i, 1);
         while (teams.length < MAX_ACTIVE_TEAMS && pendingQueue.length > 0) {
           const nextP = pendingQueue.shift();
-          if (nextP && nextP.state !== 'EVACUATED') {
+          if (
+            nextP &&
+            nextP.state !== 'EVACUATED' &&
+            nextP.state !== 'ANNIHILATED' &&
+            nextP.state !== 'RESCUED'
+          ) {
             spawnTeamForPatient(nextP);
           }
         }
@@ -2294,6 +2307,27 @@ export function buildMedicsSimulation({
       if (teams[i].id === id) return teams[i];
     }
     return null;
+  }
+
+  function getTeamForPatient(person) {
+    if (!person) return null;
+    for (let i = 0; i < teams.length; i++) {
+      if (teams[i].patient === person) return teams[i];
+    }
+    return null;
+  }
+
+  function getQueuePositionAhead(person) {
+    if (!person) return -1;
+    let ahead = 0;
+    for (let i = 0; i < pendingQueue.length; i++) {
+      const p = pendingQueue[i];
+      if (p === person) return ahead;
+      if (p && p.state !== 'EVACUATED' && p.state !== 'ANNIHILATED' && p.state !== 'RESCUED') {
+        ahead++;
+      }
+    }
+    return -1;
   }
 
   function getPrimaryTeam() {
@@ -2343,6 +2377,8 @@ export function buildMedicsSimulation({
     getActiveTeams: () => teams,
     getPendingCount: () => pendingQueue.length,
     getTeamById,
+    getTeamForPatient,
+    getQueuePositionAhead,
     getPrimaryTeam,
     getPickableMeshes,
     resolveTeamId,

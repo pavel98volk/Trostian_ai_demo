@@ -1041,7 +1041,8 @@ export function buildSkiersSimulation(
   treeObstacles = null,
   // EXPERIMENTAL CENTER SLEIGHER HOOKS (tree snow strip, hut break, pole black shader) — remove when finished
   expOpts = null,
-  houses = []
+  houses = [],
+  onSkierInjured = null
 ) {
   const {
     liftSimData,
@@ -2371,7 +2372,7 @@ export function buildSkiersSimulation(
   function fall(
     sk,
     {
-      injury = 5,
+      injury = 2.5,
       vx = 0,
       vz = 0,
       fallSide = 1,
@@ -2385,7 +2386,7 @@ export function buildSkiersSimulation(
       rightingDur = 0.65,
     } = {}
   ) {
-    const injuryPct = Math.max(0, Math.min(100, Math.round(injury)));
+    const injuryPct = Math.max(0, Math.min(100, Number(injury) || 0));
     sk.isInjured = !sk.isGhost && injuryPct > 0 && Math.random() * 100 < injuryPct;
     sk.helpDismissed = false;
     helpTextManager.hideForSkier(sk);
@@ -2464,7 +2465,7 @@ export function buildSkiersSimulation(
               const fallSide = Math.abs(sk.roll) > 0.05 ? Math.sign(sk.roll) : Math.random() < 0.5 ? -1 : 1;
               const v0 = Math.max(sk.isBaby ? 0.25 : 0.45, sk.lastMoveSpd);
               fall(sk, {
-                injury: sk.isBaby ? 0 : 5,
+                injury: sk.isBaby ? 0 : 2.5,
                 vx: Math.sin(sk.moveYaw) * v0,
                 vz: Math.cos(sk.moveYaw) * v0,
                 fallSide,
@@ -5592,6 +5593,9 @@ export function buildSkiersSimulation(
             sk.fallPhase = sk.isInjured ? 'INJURED' : 'SQUAT_LYING';
             sk.fallPhaseT = 0;
             sk.hasLastTrail = false;
+            if (sk.isInjured) {
+              onSkierInjured?.(sk);
+            }
           }
         } else if (sk.fallPhase === 'INJURED') {
           sk.fallVx = 0;
@@ -7454,8 +7458,13 @@ export function buildSkiersSimulation(
       m.tbarSwayBlend = 0;
       m.tbarSwayTrait = false;
     }
-    liftQueues[liftId].unshift(leadMedic, rearMedic);
-    syncTbarBatch(ls, liftQueues[liftId]);
+    let insertIdx = 0;
+    const q = liftQueues[liftId];
+    while (insertIdx < q.length && q[insertIdx]?.isMedic) {
+      insertIdx++;
+    }
+    q.splice(insertIdx, 0, leadMedic, rearMedic);
+    syncTbarBatch(ls, q);
     return true;
   }
 
