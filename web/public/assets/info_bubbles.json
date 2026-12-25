@@ -3,17 +3,513 @@
   "version": 1,
   "defaultLocale": "uk",
   "bubbles": [
-    {"id":"center_ticket_house","type":"house","houseId":"center_station_house","name":{"uk":"Каса «Центр»","en":"Center Ticket Office"},"description":{"uk":"<p>Нащо тобі ще одна каса?</p>","en":"<p>Why would you need another ticket office?</p>"},"badges":["pass"],"avoidLiftIds":[1,8]},
-    {"id":"summit_lodge_info","type":"house","houseId":"hotel_pid_khmarami","name":{"uk":"Колиба «Вершина»","en":"Summit Lodge"},"badges":["food","sleep"],"maxDistance":28,"description":{"uk":"<h3>De Domo Montana Summi Montis</h3><p>In culmine montis Trostian stat domus lignea antiqua, ubi viatores per hiemem longam refugium quaerunt. Ventus frigidus per silvas abietum spirat, dum nix candida tecta et semitas operit. Mane primo sol oriens iuga nivosa aureo lumine tingit, atque nartatores ad primas stationes funiculares ascendunt.</p><p>Intra parietes roboreos calor foci semper vivit, et odor ligni ardentis cum vapore potionum calidarum miscetur. Hospites post longum cursum per clivos arduos hic requiescunt, tabulas ligneas exuunt, et de itineribus venturis colloquuntur. Fenestrae latae prospectum amplum ad valles profundas et montes longinquos praebent.</p><blockquote>Per ardua montium ascensus patet, sed in vertice quies et hospitium fidum viatorem expectant.</blockquote><h3>Historia et Architectura</h3><p>Structura huius aedificii secundum mores Carpathicos antiquos ex trabibus crassis compacta est, ut pondus nivis hiemalis facile sustineat. Tectum declive glaciem et pruinam dimittit, dum fundamenta lapidea contra flatus septentrionales firmiter resistunt.</p><ul><li>Refugium hiemale cum foco aperto et mensis quernis pro hospitibus fessis.</li><li>Statio superior prope summum iugum, unde semitae ad quattuor plagis descendunt.</li><li>Custodia montana et auxilium promptum tempore tempestatum subitarum.</li><li>Prospectus clarus ad vallem Slavsko et ad cacumina vicina per totum annum.</li></ul><p>Tempore meridiano umbrae arborum breviores fiunt, et multi nartatores ante ostium conveniunt ut vires reficiant. Alii per clivos orientales celeriter labuntur, alii autem semitas silvestres occidentales malunt, ubi nix mollior diutius manet.</p><p>Sub vesperam caelum colores violaceos et roseos induit, dum lanternae circum limen accenduntur. Sonus venti inter ramos pineos leniter murmurat, et vestigia in nive recens lapsa sub luce lunae micant.</p><h3>De Itineribus et Vigiliis</h3><p>Qui primum ad hunc montem veniunt, tabulas regionis diligenter inspiciunt antequam in vallem descendant. Custodes semitarum signa lignea quotidie recognoscunt, ut cursus tutus per omnes vias servetur etiam cum nebula densa iuga tegit.</p><p>Aestate quoque haec domus non deseritur: semitae virides herbis et floribus montanis ornantur, et greges ovium prope pascua summa errant. Viatores pedibus ascendentes aquam frigidam e fontibus montanis hauriunt atque sub tecto umbram gratam inveniunt.</p><p>Per saecula multa nomen huius loci inter monticolas et peregrinos celebratum est, quia hic natura aspera cum hospitalitate simplice coniungitur. Sive sub sole aestivo sive inter nives Ianuarias, domus in summo vertice tamquam pharus montana permanet.</p><p>Denique cum nox profunda montem amplectitur et sidera clara supra culmen fulgent, silentium altum terras occupat. Solum crepitus lignorum in camino et flatus lenis per tectum indicant vitam montanam usque ad novam auroram vigere.</p>","en":"<h3>De Domo Montana Summi Montis</h3><p>In culmine montis Trostian stat domus lignea antiqua, ubi viatores per hiemem longam refugium quaerunt. Ventus frigidus per silvas abietum spirat, dum nix candida tecta et semitas operit. Mane primo sol oriens iuga nivosa aureo lumine tingit, atque nartatores ad primas stationes funiculares ascendunt.</p><p>Intra parietes roboreos calor foci semper vivit, et odor ligni ardentis cum vapore potionum calidarum miscetur. Hospites post longum cursum per clivos arduos hic requiescunt, tabulas ligneas exuunt, et de itineribus venturis colloquuntur. Fenestrae latae prospectum amplum ad valles profundas et montes longinquos praebent.</p><blockquote>Per ardua montium ascensus patet, sed in vertice quies et hospitium fidum viatorem expectant.</blockquote><h3>Historia et Architectura</h3><p>Structura huius aedificii secundum mores Carpathicos antiquos ex trabibus crassis compacta est, ut pondus nivis hiemalis facile sustineat. Tectum declive glaciem et pruinam dimittit, dum fundamenta lapidea contra flatus septentrionales firmiter resistunt.</p><ul><li>Refugium hiemale cum foco aperto et mensis quernis pro hospitibus fessis.</li><li>Statio superior prope summum iugum, unde semitae ad quattuor plagis descendunt.</li><li>Custodia montana et auxilium promptum tempore tempestatum subitarum.</li><li>Prospectus clarus ad vallem Slavsko et ad cacumina vicina per totum annum.</li></ul><p>Tempore meridiano umbrae arborum breviores fiunt, et multi nartatores ante ostium conveniunt ut vires reficiant. Alii per clivos orientales celeriter labuntur, alii autem semitas silvestres occidentales malunt, ubi nix mollior diutius manet.</p><p>Sub vesperam caelum colores violaceos et roseos induit, dum lanternae circum limen accenduntur. Sonus venti inter ramos pineos leniter murmurat, et vestigia in nive recens lapsa sub luce lunae micant.</p><h3>De Itineribus et Vigiliis</h3><p>Qui primum ad hunc montem veniunt, tabulas regionis diligenter inspiciunt antequam in vallem descendant. Custodes semitarum signa lignea quotidie recognoscunt, ut cursus tutus per omnes vias servetur etiam cum nebula densa iuga tegit.</p><p>Aestate quoque haec domus non deseritur: semitae virides herbis et floribus montanis ornantur, et greges ovium prope pascua summa errant. Viatores pedibus ascendentes aquam frigidam e fontibus montanis hauriunt atque sub tecto umbram gratam inveniunt.</p><p>Per saecula multa nomen huius loci inter monticolas et peregrinos celebratum est, quia hic natura aspera cum hospitalitate simplice coniungitur. Sive sub sole aestivo sive inter nives Ianuarias, domus in summo vertice tamquam pharus montana permanet.</p><p>Denique cum nox profunda montem amplectitur et sidera clara supra culmen fulgent, silentium altum terras occupat. Solum crepitus lignorum in camino et flatus lenis per tectum indicant vitam montanam usque ad novam auroram vigere.</p>"}},
-    {"id":"lift_0","type":"lift","liftId":0,"name":{"uk":"Крісельний витяг","en":"Chairlift"},"description":{"uk":"<p>Однокрісельний підйомник &laquo;Динамо-Тростян&raquo;</p>","en":"<p>Dynamo-Trostian Single Chairlift</p>"}},
-    {"id":"lift_1","type":"lift","liftId":1,"name":{"uk":"Центр","en":"Center"},"description":{"uk":"<p>Бугель &laquo;Центр&raquo;</p>","en":"<p>Center T-Bar Lift</p>"}},
-    {"id":"lift_2","type":"lift","liftId":2,"name":{"uk":"Середній Захід","en":"Middle West"},"description":{"uk":"<p>Бугель &laquo;Середній Захід&raquo;</p>","en":"<p>Middle West T-Bar Lift</p>"}},
-    {"id":"lift_3","type":"lift","liftId":3,"name":{"uk":"Нижній Захід","en":"Lower West"},"description":{"uk":"<p>Бугель &laquo;Нижній Захід&raquo;</p>","en":"<p>Lower West T-Bar Lift</p>"}},
-    {"id":"lift_4","type":"lift","liftId":4,"name":{"uk":"Дальній Захід","en":"Far West"},"description":{"uk":"<p>Бугель &laquo;Дальній Захід&raquo;</p>","en":"<p>Far West T-Bar Lift</p>"}},
-    {"id":"lift_5","type":"lift","liftId":5,"name":{"uk":"Північ","en":"North"},"description":{"uk":"<p>Бугель &laquo;Північ&raquo;</p>","en":"<p>North T-Bar Lift</p>"}},
-    {"id":"lift_6","type":"lift","liftId":6,"name":{"uk":"Верхній Захід","en":"Upper West"},"description":{"uk":"<p>Бугель &laquo;Верхній Захід&raquo;</p>","en":"<p>Upper West T-Bar Lift</p>"}},
-    {"id":"lift_8","type":"lift","liftId":8,"name":{"uk":"Центр-2","en":"Center-2"},"description":{"uk":"<p>Бугель &laquo;Центр-2&raquo; (не працює)</p>","en":"<p>Center-2 T-Bar Lift (out of service)</p>"}},
-    {"id":"arhangelskiy_monument","type":"object","objectId":"arhangelskiy_monument","name":{"uk":"Пам'ятник А. Архангельському","en":"A. Arhangelskiy Monument"},"maxDistance":20,"description":{"uk":"<p>Пам'ятна таблиця Анатолію Архангельському &mdash; людині, яка у 1960 році фактично відкрила Тростян як гірськолижну базу та керувала розбудовою місцевої спортивної інфраструктури.</p><p><a href=\"https://www.google.com/maps/place/%D0%94%D0%B7%D0%B5%D1%80%D0%BA%D0%B0%D0%BB%D0%BE+%D0%B4%D0%BB%D1%8F+%D1%81%D0%B5%D0%BB%D1%84%D1%96+%D0%BD%D0%B0+%D0%B3%D0%BE%D1%80%D1%96+%D0%A2%D1%80%D0%BE%D1%81%D1%82%D1%8F%D0%BD/@48.8565021,23.3916614,3a,53.6y,117.13h,84.75t/data=!3m8!1e1!3m6!1sCIHM0ogKEICAgICajs6xGA!2e10!3e11!6shttps:%2F%2Flh3.googleusercontent.com%2Fgpms-cs-s%2FAM4Q-U8J79J2PRXqyHpfWaQDGKFoDgJq9eFx0LGIIba7s3T7iQNcU2uadJLbgbt0G-ViZb86fg6Z2kGXfK57RcWsN9tnsL68MRFDwVytsRPqm1SiNow_7KHaxmPWMOv1UfZK-pKESWR2%3Dw900-h600-k-no-pi5.252876388210183-ya117.13062049099314-ro0-fo100!7i6080!8i3040!4m6!3m5!1s0x47398b0058f3e709:0x911cd0c18fc5f6a6!8m2!3d48.8563971!4d23.3916119!16s%2Fg%2F11ytcwt11q?entry=ttu&g_ep=EgoyMDI2MTIwOS4wIKXMDSoASAFQAw%3D%3D\">Фото на Google Maps</a></p>","en":"<p>Memorial plaque to Anatoliy Arhangelskiy &mdash; the person who in 1960 effectively opened Mount Trostian as a ski base and led the development of the local sports infrastructure.</p><p><a href=\"https://www.google.com/maps/place/%D0%94%D0%B7%D0%B5%D1%80%D0%BA%D0%B0%D0%BB%D0%BE+%D0%B4%D0%BB%D1%8F+%D1%81%D0%B5%D0%BB%D1%84%D1%96+%D0%BD%D0%B0+%D0%B3%D0%BE%D1%80%D1%96+%D0%A2%D1%80%D0%BE%D1%81%D1%82%D1%8F%D0%BD/@48.8565021,23.3916614,3a,53.6y,117.13h,84.75t/data=!3m8!1e1!3m6!1sCIHM0ogKEICAgICajs6xGA!2e10!3e11!6shttps:%2F%2Flh3.googleusercontent.com%2Fgpms-cs-s%2FAM4Q-U8J79J2PRXqyHpfWaQDGKFoDgJq9eFx0LGIIba7s3T7iQNcU2uadJLbgbt0G-ViZb86fg6Z2kGXfK57RcWsN9tnsL68MRFDwVytsRPqm1SiNow_7KHaxmPWMOv1UfZK-pKESWR2%3Dw900-h600-k-no-pi5.252876388210183-ya117.13062049099314-ro0-fo100!7i6080!8i3040!4m6!3m5!1s0x47398b0058f3e709:0x911cd0c18fc5f6a6!8m2!3d48.8563971!4d23.3916119!16s%2Fg%2F11ytcwt11q?entry=ttu&g_ep=EgoyMDI2MTIwOS4wIKXMDSoASAFQAw%3D%3D\">Photo on Google Maps</a></p>"}},
-    {"id":"summit_station_rental","type":"house","houseId":"summit_station","name":{"uk":"Прокат спорядження","en":"Equipment Rental"},"badges":["equipment"],"avoidLiftIds":[0,8],"maxDistance":24,"description":{"uk":"<p>Прокат лиж та сноубордів біля верхньої станції крісельного витягу.</p>","en":"<p>Ski and snowboard rental near the upper chairlift station.</p>"}}
+    {
+      "id": "center_ticket_house",
+      "type": "house",
+      "houseId": "center_station_house",
+      "name": {
+        "uk": "Каса «Центр»",
+        "en": "Center Ticket Office"
+      },
+      "description": {
+        "uk": "<p>Тут можна придбати скі-паси від Динамо та дізнатися графік роботи на сьогодні.</p>",
+        "en": "<p>Why would you need another ticket office?</p>"
+      },
+      "badges": [
+        "pass"
+      ],
+      "avoidLiftIds": [
+        1,
+        8
+      ]
+    },
+    {
+      "id": "summit_lodge_info",
+      "type": "house",
+      "houseId": "hotel_pid_khmarami",
+      "name": {
+        "uk": "Готель \"Під Хмарами\"",
+        "en": "Summit Lodge"
+      },
+      "description": {
+        "uk": "<h3>Міні-готель з рестораном</h3><h3><a href=\"https://www.instagram.com/trostian_/\" rel=\"noopener noreferrer\" target=\"_blank\">https://www.instagram.com/trostian_/</a></h3>",
+        "en": "<h3>De Domo Montana Summi Montis</h3><p>In culmine montis Trostian stat domus lignea antiqua, ubi viatores per hiemem longam refugium quaerunt. Ventus frigidus per silvas abietum spirat, dum nix candida tecta et semitas operit. Mane primo sol oriens iuga nivosa aureo lumine tingit, atque nartatores ad primas stationes funiculares ascendunt.</p><p>Intra parietes roboreos calor foci semper vivit, et odor ligni ardentis cum vapore potionum calidarum miscetur. Hospites post longum cursum per clivos arduos hic requiescunt, tabulas ligneas exuunt, et de itineribus venturis colloquuntur. Fenestrae latae prospectum amplum ad valles profundas et montes longinquos praebent.</p><blockquote>Per ardua montium ascensus patet, sed in vertice quies et hospitium fidum viatorem expectant.</blockquote><h3>Historia et Architectura</h3><p>Structura huius aedificii secundum mores Carpathicos antiquos ex trabibus crassis compacta est, ut pondus nivis hiemalis facile sustineat. Tectum declive glaciem et pruinam dimittit, dum fundamenta lapidea contra flatus septentrionales firmiter resistunt.</p><ul><li>Refugium hiemale cum foco aperto et mensis quernis pro hospitibus fessis.</li><li>Statio superior prope summum iugum, unde semitae ad quattuor plagis descendunt.</li><li>Custodia montana et auxilium promptum tempore tempestatum subitarum.</li><li>Prospectus clarus ad vallem Slavsko et ad cacumina vicina per totum annum.</li></ul><p>Tempore meridiano umbrae arborum breviores fiunt, et multi nartatores ante ostium conveniunt ut vires reficiant. Alii per clivos orientales celeriter labuntur, alii autem semitas silvestres occidentales malunt, ubi nix mollior diutius manet.</p><p>Sub vesperam caelum colores violaceos et roseos induit, dum lanternae circum limen accenduntur. Sonus venti inter ramos pineos leniter murmurat, et vestigia in nive recens lapsa sub luce lunae micant.</p><h3>De Itineribus et Vigiliis</h3><p>Qui primum ad hunc montem veniunt, tabulas regionis diligenter inspiciunt antequam in vallem descendant. Custodes semitarum signa lignea quotidie recognoscunt, ut cursus tutus per omnes vias servetur etiam cum nebula densa iuga tegit.</p><p>Aestate quoque haec domus non deseritur: semitae virides herbis et floribus montanis ornantur, et greges ovium prope pascua summa errant. Viatores pedibus ascendentes aquam frigidam e fontibus montanis hauriunt atque sub tecto umbram gratam inveniunt.</p><p>Per saecula multa nomen huius loci inter monticolas et peregrinos celebratum est, quia hic natura aspera cum hospitalitate simplice coniungitur. Sive sub sole aestivo sive inter nives Ianuarias, domus in summo vertice tamquam pharus montana permanet.</p><p>Denique cum nox profunda montem amplectitur et sidera clara supra culmen fulgent, silentium altum terras occupat. Solum crepitus lignorum in camino et flatus lenis per tectum indicant vitam montanam usque ad novam auroram vigere.</p>"
+      },
+      "badges": [
+        "food",
+        "sleep"
+      ],
+      "maxDistance": 28
+    },
+    {
+      "id": "lift_0",
+      "type": "lift",
+      "liftId": 0,
+      "name": {
+        "uk": "Крісельний витяг",
+        "en": "Chairlift"
+      },
+      "description": {
+        "uk": "<p>Однокрісельний підйомник &laquo;Динамо-Тростян&raquo;</p>",
+        "en": "<p>Dynamo-Trostian Single Chairlift</p>"
+      }
+    },
+    {
+      "id": "lift_1",
+      "type": "lift",
+      "liftId": 1,
+      "name": {
+        "uk": "Центр",
+        "en": "Center"
+      },
+      "description": {
+        "uk": "<p>Бугель &laquo;Центр&raquo;</p>",
+        "en": "<p>Center T-Bar Lift</p>"
+      }
+    },
+    {
+      "id": "lift_2",
+      "type": "lift",
+      "liftId": 2,
+      "name": {
+        "uk": "Середній Захід",
+        "en": "Middle West"
+      },
+      "description": {
+        "uk": "<p>Бугель &laquo;Середній Захід&raquo;</p>",
+        "en": "<p>Middle West T-Bar Lift</p>"
+      }
+    },
+    {
+      "id": "lift_3",
+      "type": "lift",
+      "liftId": 3,
+      "name": {
+        "uk": "Нижній Захід",
+        "en": "Lower West"
+      },
+      "description": {
+        "uk": "<p>Бугель &laquo;Нижній Захід&raquo;</p>",
+        "en": "<p>Lower West T-Bar Lift</p>"
+      }
+    },
+    {
+      "id": "lift_4",
+      "type": "lift",
+      "liftId": 4,
+      "name": {
+        "uk": "Дальній Захід",
+        "en": "Far West"
+      },
+      "description": {
+        "uk": "<p>Бугель &laquo;Дальній Захід&raquo;</p>",
+        "en": "<p>Far West T-Bar Lift</p>"
+      }
+    },
+    {
+      "id": "lift_5",
+      "type": "lift",
+      "liftId": 5,
+      "name": {
+        "uk": "Північ",
+        "en": "North"
+      },
+      "description": {
+        "uk": "<p>Бугель &laquo;Північ&raquo;</p>",
+        "en": "<p>North T-Bar Lift</p>"
+      }
+    },
+    {
+      "id": "lift_6",
+      "type": "lift",
+      "liftId": 6,
+      "name": {
+        "uk": "Верхній Захід",
+        "en": "Upper West"
+      },
+      "description": {
+        "uk": "<p>Бугель &laquo;Верхній Захід&raquo;</p>",
+        "en": "<p>Upper West T-Bar Lift</p>"
+      }
+    },
+    {
+      "id": "lift_8",
+      "type": "lift",
+      "liftId": 8,
+      "name": {
+        "uk": "Центр-2",
+        "en": "Center-2"
+      },
+      "description": {
+        "uk": "<p>Бугель &laquo;Центр-2&raquo; (не працює)</p>",
+        "en": "<p>Center-2 T-Bar Lift (out of service)</p>"
+      }
+    },
+    {
+      "id": "arhangelskiy_monument",
+      "type": "object",
+      "objectId": "arhangelskiy_monument",
+      "name": {
+        "uk": "Пам'ятник А. Архангельському",
+        "en": "A. Arhangelskiy Monument"
+      },
+      "description": {
+        "uk": "<p>Пам'ятна таблиця Анатолію Архангельському — людині, яка у 1960 році фактично відкрила Тростян як гірськолижну базу та керувала розбудовою місцевої спортивної інфраструктури.</p><p><a href=\"https://www.google.com/maps/place/%D0%94%D0%B7%D0%B5%D1%80%D0%BA%D0%B0%D0%BB%D0%BE+%D0%B4%D0%BB%D1%8F+%D1%81%D0%B5%D0%BB%D1%84%D1%96+%D0%BD%D0%B0+%D0%B3%D0%BE%D1%80%D1%96+%D0%A2%D1%80%D0%BE%D1%81%D1%82%D1%8F%D0%BD/@48.8565021,23.3916614,3a,53.6y,117.13h,84.75t/data=!3m8!1e1!3m6!1sCIHM0ogKEICAgICajs6xGA!2e10!3e11!6shttps:%2F%2Flh3.googleusercontent.com%2Fgpms-cs-s%2FAM4Q-U8J79J2PRXqyHpfWaQDGKFoDgJq9eFx0LGIIba7s3T7iQNcU2uadJLbgbt0G-ViZb86fg6Z2kGXfK57RcWsN9tnsL68MRFDwVytsRPqm1SiNow_7KHaxmPWMOv1UfZK-pKESWR2%3Dw900-h600-k-no-pi5.252876388210183-ya117.13062049099314-ro0-fo100!7i6080!8i3040!4m6!3m5!1s0x47398b0058f3e709:0x911cd0c18fc5f6a6!8m2!3d48.8563971!4d23.3916119!16s%2Fg%2F11ytcwt11q?entry=ttu&amp;g_ep=EgoyMDI2MTIwOS4wIKXMDSoASAFQAw%3D%3D\" rel=\"noopener noreferrer\" target=\"_blank\">Фото на Google Maps</a></p>",
+        "en": "<p>Memorial plaque to Anatoliy Arhangelskiy — the person who in 1960 effectively opened Mount Trostian as a ski base and led the development of the local sports infrastructure.</p><p><a href=\"https://www.google.com/maps/place/%D0%94%D0%B7%D0%B5%D1%80%D0%BA%D0%B0%D0%BB%D0%BE+%D0%B4%D0%BB%D1%8F+%D1%81%D0%B5%D0%BB%D1%84%D1%96+%D0%BD%D0%B0+%D0%B3%D0%BE%D1%80%D1%96+%D0%A2%D1%80%D0%BE%D1%81%D1%82%D1%8F%D0%BD/@48.8565021,23.3916614,3a,53.6y,117.13h,84.75t/data=!3m8!1e1!3m6!1sCIHM0ogKEICAgICajs6xGA!2e10!3e11!6shttps:%2F%2Flh3.googleusercontent.com%2Fgpms-cs-s%2FAM4Q-U8J79J2PRXqyHpfWaQDGKFoDgJq9eFx0LGIIba7s3T7iQNcU2uadJLbgbt0G-ViZb86fg6Z2kGXfK57RcWsN9tnsL68MRFDwVytsRPqm1SiNow_7KHaxmPWMOv1UfZK-pKESWR2%3Dw900-h600-k-no-pi5.252876388210183-ya117.13062049099314-ro0-fo100!7i6080!8i3040!4m6!3m5!1s0x47398b0058f3e709:0x911cd0c18fc5f6a6!8m2!3d48.8563971!4d23.3916119!16s%2Fg%2F11ytcwt11q?entry=ttu&amp;g_ep=EgoyMDI2MTIwOS4wIKXMDSoASAFQAw%3D%3D\" rel=\"noopener noreferrer\" target=\"_blank\">Photo on Google Maps</a></p>"
+      },
+      "maxDistance": 20,
+      "initiallyOpen": false
+    },
+    {
+      "id": "summit_station_rental",
+      "type": "house",
+      "houseId": "summit_station",
+      "name": {
+        "uk": "Прокат спорядження",
+        "en": "Equipment Rental"
+      },
+      "description": {
+        "uk": "<p>Прокат лиж та сноубордів біля верхньої станції крісельного витягу.</p>",
+        "en": "<p>Ski and snowboard rental near the upper chairlift station.</p>"
+      },
+      "badges": [
+        "equipment"
+      ],
+      "maxDistance": 24,
+      "initiallyOpen": false,
+      "avoidLiftIds": [
+        0,
+        8
+      ]
+    },
+    {
+      "id": "three_little_pigs_house_1",
+      "type": "house",
+      "houseId": "three_little_pigs_house_1",
+      "name": {
+        "uk": "Готель \"Троє поросят\": ресторан",
+        "en": "three_little_pigs_house_1"
+      },
+      "description": {
+        "uk": "<p>Колиба, поруч є будівлі в яких можна зняти житло</p>",
+        "en": ""
+      },
+      "badges": [
+        "food"
+      ]
+    },
+    {
+      "id": "three_little_pigs_house_2",
+      "type": "house",
+      "houseId": "three_little_pigs_house_2",
+      "name": {
+        "uk": "Готель \"Троє поросят\": житло",
+        "en": "three_little_pigs_house_2"
+      },
+      "description": {
+        "uk": "<p>Місце де можна заночувати, наче має власну сауну.</p><p><a href=\"https://www.booking.com/hotel/ua/troie-porosiat.uk.html\" rel=\"noopener noreferrer\" target=\"_blank\">https://www.booking.com/hotel/ua/troie-porosiat.uk.html</a></p>",
+        "en": ""
+      },
+      "badges": [
+        "sleep"
+      ]
+    },
+    {
+      "id": "three_little_pigs_house_3",
+      "type": "house",
+      "houseId": "three_little_pigs_house_3",
+      "name": {
+        "uk": "Готель \"Троє поросят\": житло",
+        "en": "three_little_pigs_house_3"
+      },
+      "description": {
+        "uk": "<p>Місце де можна заночувати, наче має власну сауну.</p><p><a href=\"https://www.booking.com/hotel/ua/troie-porosiat.uk.html\" rel=\"noopener noreferrer\" target=\"_blank\">https://www.booking.com/hotel/ua/troie-porosiat.uk.html</a></p>",
+        "en": ""
+      },
+      "badges": [
+        "sleep"
+      ]
+    },
+    {
+      "id": "center_base_hut_3",
+      "type": "house",
+      "houseId": "center_base_hut_3",
+      "name": {
+        "uk": "Прокат Лиж",
+        "en": "Equipment Kiosk"
+      },
+      "description": {
+        "uk": "",
+        "en": ""
+      },
+      "badges": [
+        "equipment"
+      ]
+    },
+    {
+      "id": "center_base_hut_2",
+      "type": "house",
+      "houseId": "center_base_hut_2",
+      "name": {
+        "uk": "Прокат лиж",
+        "en": "Equipment rental"
+      },
+      "description": {
+        "uk": "",
+        "en": ""
+      },
+      "badges": [
+        "equipment"
+      ]
+    },
+    {
+      "id": "summit_hut_1",
+      "type": "house",
+      "houseId": "summit_hut_1",
+      "name": {
+        "uk": "\"У Світлани\"",
+        "en": "\"at Svitlana's\""
+      },
+      "description": {
+        "uk": "<p>У тій же будівлі є прокат лиж</p>",
+        "en": ""
+      },
+      "badges": [
+        "food",
+        "equipment"
+      ],
+      "initiallyOpen": false
+    },
+    {
+      "id": "summit_hut_5",
+      "type": "house",
+      "houseId": "summit_hut_5",
+      "name": {
+        "uk": "Хатинка бугельменів",
+        "en": "Bugel-man hut"
+      },
+      "description": {
+        "uk": "",
+        "en": ""
+      },
+      "initiallyOpen": false
+    },
+    {
+      "id": "below_high_west_hut_1",
+      "type": "house",
+      "houseId": "below_high_west_hut_1",
+      "name": {
+        "uk": "\"У Оксани\"",
+        "en": "\"at Oksana's\""
+      },
+      "description": {
+        "uk": "",
+        "en": ""
+      },
+      "badges": [
+        "food"
+      ],
+      "initiallyOpen": false
+    },
+    {
+      "id": "above_high_west_hut_1",
+      "type": "house",
+      "houseId": "above_high_west_hut_1",
+      "name": {
+        "uk": "\"У Пані Олесі\"",
+        "en": "\"at Olesia's\""
+      },
+      "description": {
+        "uk": "",
+        "en": ""
+      },
+      "badges": [
+        "food"
+      ],
+      "initiallyOpen": false
+    },
+    {
+      "id": "above_high_west_hut_2",
+      "type": "house",
+      "houseId": "above_high_west_hut_2",
+      "name": {
+        "uk": "\"У Пані Еви\"",
+        "en": "\"At Eve's\""
+      },
+      "description": {
+        "uk": "",
+        "en": ""
+      },
+      "badges": [
+        "food"
+      ],
+      "initiallyOpen": false
+    },
+    {
+      "id": "below_high_west_hut_2",
+      "type": "house",
+      "houseId": "below_high_west_hut_2",
+      "name": {
+        "uk": "\"У Пані Світлани\"",
+        "en": "\"at Svitlana's\""
+      },
+      "description": {
+        "uk": "",
+        "en": ""
+      },
+      "badges": [
+        "food"
+      ],
+      "initiallyOpen": false
+    },
+    {
+      "id": "summit_hut_6",
+      "type": "house",
+      "houseId": "summit_hut_6",
+      "name": {
+        "uk": "Прокат",
+        "en": "Rental"
+      },
+      "description": {
+        "uk": "",
+        "en": ""
+      },
+      "badges": [
+        "equipment"
+      ]
+    },
+    {
+      "id": "minihotel_copy",
+      "type": "house",
+      "houseId": "minihotel_copy",
+      "name": {
+        "uk": "Міні-готель \"Домашній затишок\"",
+        "en": "minihotel_copy"
+      },
+      "description": {
+        "uk": "",
+        "en": ""
+      },
+      "badges": [
+        "sleep"
+      ],
+      "initiallyOpen": false
+    },
+    {
+      "id": "minihotel",
+      "type": "house",
+      "houseId": "minihotel",
+      "name": {
+        "uk": "Міні-готель \"Домашній затишок\"",
+        "en": "minihotel"
+      },
+      "description": {
+        "uk": "",
+        "en": ""
+      },
+      "initiallyOpen": false
+    },
+    {
+      "id": "north_hut_5",
+      "type": "house",
+      "houseId": "north_hut_5",
+      "name": {
+        "uk": "\"У Люби\"",
+        "en": "\"at Liuba's\""
+      },
+      "description": {
+        "uk": "",
+        "en": ""
+      },
+      "badges": [
+        "food"
+      ],
+      "initiallyOpen": false
+    },
+    {
+      "id": "summit_hut_4",
+      "type": "house",
+      "houseId": "summit_hut_4",
+      "name": {
+        "uk": "\"У Оксани\"",
+        "en": "\"At Oksana's\""
+      },
+      "description": {
+        "uk": "",
+        "en": ""
+      },
+      "badges": [
+        "food"
+      ]
+    },
+    {
+      "id": "center_slope_chalet_1",
+      "type": "house",
+      "houseId": "center_slope_chalet_1",
+      "name": {
+        "uk": "Котедж \"Куршавель\"",
+        "en": "Cottage Kurshevel"
+      },
+      "description": {
+        "uk": "",
+        "en": ""
+      },
+      "badges": [
+        "sleep"
+      ],
+      "initiallyOpen": false
+    },
+    {
+      "id": "center_slope_chalet_2",
+      "type": "house",
+      "houseId": "center_slope_chalet_2",
+      "name": {
+        "uk": "Котедж \"Куршавель\"",
+        "en": "Cottage Kurshevel"
+      },
+      "description": {
+        "uk": "",
+        "en": ""
+      },
+      "badges": [
+        "sleep"
+      ],
+      "initiallyOpen": false
+    },
+    {
+      "id": "center_base_hut_5",
+      "type": "house",
+      "houseId": "center_base_hut_5",
+      "name": {
+        "uk": "Готель-бар \"Ровінь\"",
+        "en": "Hotel-Bar \"Rovin`\""
+      },
+      "description": {
+        "uk": "",
+        "en": ""
+      },
+      "badges": [
+        "sleep",
+        "food"
+      ],
+      "initiallyOpen": false
+    },
+    {
+      "id": "three_little_pigs_house_1_copy",
+      "type": "house",
+      "houseId": "three_little_pigs_house_1_copy",
+      "name": {
+        "uk": "Готель \"Троє поросят\": житло",
+        "en": "three_little_pigs_house_1_copy"
+      },
+      "description": {
+        "uk": "<p>Місце де можна заночувати, наче має власну сауну.</p><p><a href=\"https://www.booking.com/hotel/ua/troie-porosiat.uk.html\" rel=\"noopener noreferrer\" target=\"_blank\">https://www.booking.com/hotel/ua/troie-porosiat.uk.html</a></p>",
+        "en": ""
+      },
+      "badges": [
+        "sleep"
+      ],
+      "initiallyOpen": false
+    }
   ]
 }
