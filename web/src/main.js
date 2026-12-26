@@ -1304,6 +1304,8 @@ async function init() {
   const flyMove = new THREE.Vector3();
   const flyVel = new THREE.Vector3();
   const flyDelta = new THREE.Vector3();
+  const sFlyShadowFocus = new THREE.Vector3();
+  const sFlyShadowOpts = { halfSizeOverride: 24.0 };
   const FLY_PITCH_LIMIT = 1.48;
   const FLY_LOOK_SMOOTH = 22; // s^-1 exponential decay rate (tau ~45 ms)
   const FLY_VERT_SPEED_MULT = 1 / 1.5;
@@ -3165,7 +3167,22 @@ async function init() {
 
     const tShad0 = profiler ? performance.now() : 0;
     if (!lowGraphics && !mapMode) {
-      shadowCtrl.updateDynamicShadow(camera, controls.target);
+      if (flyMode) {
+        const groundY = sampleTerrainY(camera.position.x, camera.position.z);
+        const agl = Math.max(0, camera.position.y - groundY);
+        const dFocus = THREE.MathUtils.clamp(agl * 1.5, 4.0, 14.0);
+        sFlyShadowFocus
+          .set(0, 0, -1)
+          .applyQuaternion(camera.quaternion)
+          .multiplyScalar(dFocus)
+          .add(camera.position);
+        const focusGroundY = sampleTerrainY(sFlyShadowFocus.x, sFlyShadowFocus.z);
+        if (sFlyShadowFocus.y < focusGroundY) sFlyShadowFocus.y = focusGroundY;
+        sFlyShadowOpts.halfSizeOverride = THREE.MathUtils.clamp(agl * 1.6 + 18.0, 24.0, 160.0);
+        shadowCtrl.updateDynamicShadow(camera, sFlyShadowFocus, sFlyShadowOpts);
+      } else {
+        shadowCtrl.updateDynamicShadow(camera, controls.target);
+      }
     }
     if (profiler) profiler.record('shadowUpdate', performance.now() - tShad0);
 

@@ -353,9 +353,12 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
 
   let stableHalfSize = -1;
 
-  function updateDynamicShadow(camera, focusTarget) {
+  function updateDynamicShadow(camera, focusTarget, opts = null) {
     const camDist = camera.position.distanceTo(focusTarget);
-    const rawHalfSize = THREE.MathUtils.clamp(camDist * 0.72, 22.0, 185.0);
+    const rawHalfSize =
+      opts && Number.isFinite(opts.halfSizeOverride)
+        ? THREE.MathUtils.clamp(opts.halfSizeOverride, 22.0, 185.0)
+        : THREE.MathUtils.clamp(camDist * 0.72, 22.0, 185.0);
     if (stableHalfSize < 0) {
       stableHalfSize = THREE.MathUtils.clamp(Math.round(rawHalfSize / 2.0) * 2.0, 22.0, 185.0);
     } else if (Math.abs(rawHalfSize - stableHalfSize) > 1.5) {
