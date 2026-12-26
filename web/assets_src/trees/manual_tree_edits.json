@@ -1,0 +1,88 @@
+{
+  "version": 2,
+  "description": "Manual tree map additions, removals, and targeted ski-path tweaks in Three.js XZ coordinates (1 unit = 10 m).",
+  "add_trees": [
+    {
+      "id": "center_c1_ch2_small_triangle",
+      "description": "Small 8-tree triangle tapering east from the cut-off grove edge at x≈11.4 between C1 and Ч2 without narrowing the Center slope.",
+      "seed": 4201,
+      "h_m_range": [14.0, 18.0],
+      "coords_xz": [
+        [12.15, 26.85],
+        [12.45, 27.95],
+        [12.20, 29.15],
+        [12.35, 30.25],
+        [13.30, 27.45],
+        [13.55, 28.55],
+        [13.40, 29.55],
+        [14.65, 28.35]
+      ]
+    },
+    {
+      "id": "west_verkhniy_zakhid_east_grove",
+      "description": "9 evenly spaced trees along the east side of Верхній Захід (L6) between L6P5 and L6P4 around existing tree (-110.3, -1.7).",
+      "seed": 4202,
+      "h_m_range": [13.5, 17.5],
+      "coords_xz": [
+        [-109.66, 1.70],
+        [-109.95, 0.60],
+        [-109.14, 0.04],
+        [-110.18, -0.56],
+        [-109.03, -1.17],
+        [-109.65, -3.00],
+        [-108.76, -2.33],
+        [-110.62, -2.84],
+        [-110.80, -3.96]
+      ]
+    }
+  ],
+  "add_zones": [],
+  "remove_points": [
+    {
+      "id": "west_k2_to_k4_red_x_trees",
+      "description": "Remove the 3 specific trees blocking the downhill K2 -> K4 path below K2.",
+      "radius_u": 0.25,
+      "coords_xz": [
+        [-107.02, -4.44],
+        [-106.07, -7.10],
+        [-105.43, -8.18]
+      ]
+    }
+  ],
+  "remove_corridors": [],
+  "remove_zones": [],
+  "ski_route_overrides": [
+    {
+      "id": "west_l2_to_k4_blue_path",
+      "description": "Reroute shared prefix of sg13, sg28, sg29 from L2P8 slightly uphill around L6P5, east of the new L6 grove, across K2, and straight through the 3 cleared trees into the open glade toward K4.",
+      "route_ids": [13, 28, 29],
+      "rejoin_z": -28.96,
+      "step_u": 0.68,
+      "control_xz": [
+        [-112.37, 4.19],
+        [-111.45, 4.35],
+        [-110.45, 4.40],
+        [-109.60, 4.15],
+        [-108.95, 3.35],
+        [-108.45, 2.15],
+        [-108.15, 0.70],
+        [-108.05, -0.65],
+        [-107.75, -2.15],
+        [-107.30, -3.65],
+        [-106.60, -4.70],
+        [-106.05, -5.70],
+        [-105.60, -6.80],
+        [-105.20, -7.95],
+        [-104.80, -9.80],
+        [-105.20, -11.50],
+        [-106.20, -13.60],
+        [-107.30, -15.80],
+        [-108.20, -18.20],
+        [-108.60, -21.00],
+        [-108.50, -24.00],
+        [-108.15, -26.80],
+        [-107.83, -28.96]
+      ]
+    }
+  ]
+}

@@ -160,6 +160,158 @@ function buildMapPathTreeFilter(routesPath) {
   };
 }
 
+function pointInPolygonXZ(x, z, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i][0];
+    const zi = poly[i][1];
+    const xj = poly[j][0];
+    const zj = poly[j][1];
+    const intersect = zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi + 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * Filter trees removed declaratively via web/assets_src/trees/manual_tree_edits.json
+ * (remove_corridors and remove_zones). Keeps base_trees_u16.bin pristine.
+ */
+function buildManualTreeFilter(editsPath) {
+  if (!fs.existsSync(editsPath)) return () => false;
+  const edits = JSON.parse(fs.readFileSync(editsPath, 'utf8'));
+
+  const removePoints = [];
+  for (const g of edits.remove_points || []) {
+    const r = Number(g.radius_u || 0.25);
+    const r2 = r * r;
+    for (const pt of g.coords_xz || []) {
+      if (!Array.isArray(pt) || pt.length < 2) continue;
+      removePoints.push({ x: Number(pt[0]), z: Number(pt[1]), r2 });
+    }
+  }
+
+  const corridors = [];
+  for (const c of edits.remove_corridors || []) {
+    const pts = c.coords_xz;
+    if (!Array.isArray(pts) || pts.length < 2) continue;
+    const clearU = Number(c.clear_u || 0);
+    const padU = clearU + 0.95;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    const segs = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const dx = b[0] - a[0];
+      const dz = b[1] - a[1];
+      const ab2 = Math.max(dx * dx + dz * dz, 1e-8);
+      segs.push({ ax: a[0], az: a[1], dx, dz, invAb2: 1.0 / ab2 });
+      if (a[0] < minX) minX = a[0];
+      if (b[0] < minX) minX = b[0];
+      if (a[0] > maxX) maxX = a[0];
+      if (b[0] > maxX) maxX = b[0];
+      if (a[1] < minZ) minZ = a[1];
+      if (b[1] < minZ) minZ = b[1];
+      if (a[1] > maxZ) maxZ = a[1];
+      if (b[1] > maxZ) maxZ = b[1];
+    }
+    corridors.push({
+      minX: minX - padU,
+      maxX: maxX + padU,
+      minZ: minZ - padU,
+      maxZ: maxZ + padU,
+      clearU,
+      segs,
+    });
+  }
+
+  const zones = [];
+  for (const z of edits.remove_zones || []) {
+    const poly = z.polygon_xz;
+    if (!Array.isArray(poly) || poly.length < 3) continue;
+    const marginU = Number(z.margin_u || 0);
+    const padU = marginU > 0 ? marginU + 0.95 : 0;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    const segs = [];
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      if (a[0] < minX) minX = a[0];
+      if (a[0] > maxX) maxX = a[0];
+      if (a[1] < minZ) minZ = a[1];
+      if (a[1] > maxZ) maxZ = a[1];
+      if (marginU > 0) {
+        const dx = b[0] - a[0];
+        const dz = b[1] - a[1];
+        const ab2 = Math.max(dx * dx + dz * dz, 1e-8);
+        segs.push({ ax: a[0], az: a[1], dx, dz, invAb2: 1.0 / ab2 });
+      }
+    }
+    zones.push({
+      minX: minX - padU,
+      maxX: maxX + padU,
+      minZ: minZ - padU,
+      maxZ: maxZ + padU,
+      marginU,
+      poly,
+      segs,
+    });
+  }
+
+  if (removePoints.length === 0 && corridors.length === 0 && zones.length === 0) return () => false;
+
+  return (x, z, rGnd) => {
+    for (let i = 0; i < removePoints.length; i++) {
+      const p = removePoints[i];
+      const dx = x - p.x;
+      const dz = z - p.z;
+      if (dx * dx + dz * dz <= p.r2) return true;
+    }
+    for (let i = 0; i < corridors.length; i++) {
+      const ent = corridors[i];
+      if (x < ent.minX || x > ent.maxX || z < ent.minZ || z > ent.maxZ) continue;
+      const lim = rGnd + ent.clearU;
+      const lim2 = lim * lim;
+      const segs = ent.segs;
+      for (let k = 0; k < segs.length; k++) {
+        const s = segs[k];
+        let t = ((x - s.ax) * s.dx + (z - s.az) * s.dz) * s.invAb2;
+        if (t < 0) t = 0;
+        else if (t > 1) t = 1;
+        const rx = x - (s.ax + t * s.dx);
+        const rz = z - (s.az + t * s.dz);
+        if (rx * rx + rz * rz < lim2) return true;
+      }
+    }
+    for (let i = 0; i < zones.length; i++) {
+      const ent = zones[i];
+      if (x < ent.minX || x > ent.maxX || z < ent.minZ || z > ent.maxZ) continue;
+      if (pointInPolygonXZ(x, z, ent.poly)) return true;
+      if (ent.marginU > 0) {
+        const lim = rGnd + ent.marginU;
+        const lim2 = lim * lim;
+        const segs = ent.segs;
+        for (let k = 0; k < segs.length; k++) {
+          const s = segs[k];
+          let t = ((x - s.ax) * s.dx + (z - s.az) * s.dz) * s.invAb2;
+          if (t < 0) t = 0;
+          else if (t > 1) t = 1;
+          const rx = x - (s.ax + t * s.dx);
+          const rz = z - (s.az + t * s.dz);
+          if (rx * rx + rz * rz < lim2) return true;
+        }
+      }
+    }
+    return false;
+  };
+}
+
 function readUint16File(filePath) {
   const buf = fs.readFileSync(filePath);
   return new Uint16Array(buf.buffer, buf.byteOffset, buf.byteLength / 2);
@@ -203,6 +355,7 @@ function main() {
 
   const shouldFilterGreenLift = buildGreenLiftTreeFilter(path.join(OUT_DIR, 'lifts_sim.json'));
   const shouldFilterMapPath = buildMapPathTreeFilter(path.join(OUT_DIR, 'paths__fused', 'routes.json'));
+  const shouldFilterManual = buildManualTreeFilter(path.join(SRC_DIR, 'manual_tree_edits.json'));
 
   const buckets = Array.from({ length: GRID_COLS * GRID_ROWS }, (_, idx) => ({
     gx: idx % GRID_COLS,
@@ -214,6 +367,7 @@ function main() {
   let filteredBase = 0;
   let filteredExtra = 0;
   let pathClearedCount = 0;
+  let manualClearedCount = 0;
   const assignBucket = (arr, count, isExtra) => {
     for (let i = 0; i < count; i++) {
       const b = i * 6;
@@ -225,8 +379,10 @@ function main() {
       const rGnd = computeTreeGroundRadius(x, z, h, r, seed);
       const hitLift = shouldFilterGreenLift(x, z, rGnd);
       const hitPath = !hitLift && shouldFilterMapPath(x, z, rGnd);
-      if (hitLift || hitPath) {
+      const hitManual = !hitLift && !hitPath && shouldFilterManual(x, z, rGnd);
+      if (hitLift || hitPath || hitManual) {
         if (hitPath) pathClearedCount += 1;
+        if (hitManual) manualClearedCount += 1;
         if (isExtra) filteredExtra += 1;
         else filteredBase += 1;
         continue;
@@ -368,7 +524,7 @@ function main() {
   const kb = (packedU16.byteLength / 1024).toFixed(0);
   console.log(
     `[CHUNK-TREES] ${GRID_COLS}x${GRID_ROWS} grid -> ${chunks.length} active chunks | ` +
-      `base=${baseCountTotal.toLocaleString()} (-${filteredBase}) + extra=${extraCountTotal.toLocaleString()} (-${filteredExtra}, pathCleared=${pathClearedCount}) = ` +
+      `base=${baseCountTotal.toLocaleString()} (-${filteredBase}) + extra=${extraCountTotal.toLocaleString()} (-${filteredExtra}, pathCleared=${pathClearedCount}, manualCleared=${manualClearedCount}) = ` +
       `${totalTrees.toLocaleString()} trees (${kb} KB)`
   );
 }
