@@ -44,6 +44,7 @@ import {
   sampleMapExitTransition,
 } from './mapTransition.js';
 import { createStreamField, prepareSpringCarveData, buildStreamsWaterMesh } from './springs.js';
+import { createBlurredCarveMaskTexture, configureCarveSdfTexture } from './snowCarveShader.js';
 import { buildChunkedTerrain } from './terrain.js';
 import { createPerfProfiler } from './perf.js';
 import { createFramePacer } from './framePacer.js';
@@ -534,10 +535,41 @@ async function init() {
   let effectiveGraphicsQuality = startInMapMode ? 'low' : userGraphicsQuality;
   let lowGraphics = effectiveGraphicsQuality === 'low';
   let snowCarveStrengthOverride = null;
+  let snowCarveAssetsLoaded = false;
+  let snowCarveAssetsPromise = null;
+  function loadSnowCarveAssets() {
+    if (snowCarveAssetsLoaded) return Promise.resolve();
+    if (snowCarveAssetsPromise) return snowCarveAssetsPromise;
+    snowCarveAssetsPromise = Promise.all([
+      texLoader.loadAsync(assetUrl(resolveTextureAsset('terrain_carve_mask.png'))),
+      texLoader.loadAsync(assetUrl(resolveTextureAsset('terrain_carve_sdf.png'))),
+    ])
+      .then(([rawMaskTex, rawSdfTex]) => {
+        const maskTex = createBlurredCarveMaskTexture(rawMaskTex.image, { passes: 2, radius: 2 });
+        rawMaskTex.dispose();
+        const sdfTex = configureCarveSdfTexture(
+          rawSdfTex,
+          renderer.capabilities.getMaxAnisotropy()
+        );
+        terrMat.userData.setSnowCarveTextures({ maskTex, sdfTex });
+        renderer.initTexture(maskTex);
+        renderer.initTexture(sdfTex);
+        snowCarveAssetsLoaded = true;
+        wakeMapRender();
+      })
+      .catch((err) => {
+        snowCarveAssetsPromise = null;
+        throw err;
+      });
+    return snowCarveAssetsPromise;
+  }
   function syncSnowCarveState(highActive) {
     const effStrength = snowCarveStrengthOverride !== null ? snowCarveStrengthOverride : highActive ? 1.0 : 0.0;
     terrMat.userData.setSnowCarveEnabled(effStrength > 0.005);
     terrMat.userData.setSnowCarveConfig({ strength: effStrength });
+    if (effStrength > 0.005) {
+      loadSnowCarveAssets().catch((err) => console.warn('[CARVE] Failed to load assets:', err));
+    }
   }
   syncSnowCarveState(effectiveGraphicsQuality === 'high');
   let dofEnabled = false;
@@ -697,8 +729,10 @@ async function init() {
       if (!skiGraph) {
         skiGraph = await fetch(assetUrl('ski_graph.json')).then((r) => r.json());
       }
-      trailsCtrl = buildSkiTrails(isMobile, sampleTerrainY);
+      trailsCtrl = buildSkiTrails(isMobile, sampleTerrainY, sampleTerrainNormal);
       scene.add(trailsCtrl.mesh);
+      shadowCtrl.attachToMaterial(trailsCtrl.highMaterial);
+      trailsCtrl.setHighGraphics(effectiveGraphicsQuality === 'high');
       sprayCtrl = buildSnowSpray(isMobile);
       scene.add(sprayCtrl.points);
       skiersCtrl = buildSkiersSimulation(
@@ -1973,6 +2007,7 @@ async function init() {
     sun.castShadow = !lowGraphics;
     hud.setGraphicsQuality(effectiveGraphicsQuality, { locked: mapMode });
     syncSnowCarveState(highGraphics);
+    if (trailsCtrl) trailsCtrl.setHighGraphics(highGraphics);
     // High graphics currently only enables horizon trees; keep shadow quality at 'normal'.
     // Re-enable high-tier shadows via shadowCtrl.setQuality() in web/src/shadows.js when ready:
     // shadowCtrl.setQuality(userGraphicsQuality === 'high' ? 'high' : 'normal', {

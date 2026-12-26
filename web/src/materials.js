@@ -131,6 +131,10 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
       snowCarveUniforms.uSnowCarveScale.value = THREE.MathUtils.clamp(scale, 0.25, 4.0);
     }
   };
+  mat.userData.setSnowCarveTextures = ({ maskTex, sdfTex } = {}) => {
+    if (maskTex) snowCarveUniforms.uCarveMaskMap.value = maskTex;
+    if (sdfTex) snowCarveUniforms.uCarveSdfMap.value = sdfTex;
+  };
   mat.userData.setSummerTexture = (tex) => {
     if (!tex) return;
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -157,6 +161,8 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
       shader.uniforms.uSnowCarveStrength = snowCarveUniforms.uSnowCarveStrength;
       shader.uniforms.uSnowCarveHills = snowCarveUniforms.uSnowCarveHills;
       shader.uniforms.uSnowCarveScale = snowCarveUniforms.uSnowCarveScale;
+      shader.uniforms.uCarveMaskMap = snowCarveUniforms.uCarveMaskMap;
+      shader.uniforms.uCarveSdfMap = snowCarveUniforms.uCarveSdfMap;
     }
 
     shader.vertexShader = shader.vertexShader
@@ -193,7 +199,9 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
             ? `
         uniform float uSnowCarveStrength;
         uniform float uSnowCarveHills;
-        uniform float uSnowCarveScale;`
+        uniform float uSnowCarveScale;
+        uniform sampler2D uCarveMaskMap;
+        uniform sampler2D uCarveSdfMap;`
             : ''
         }
         ${useValleyNormalBlend ? 'varying float vValleyBlend;\nvarying vec3 vValleyObjNormal;' : ''}
@@ -346,15 +354,13 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
           winterCol = mix(winterCol, rockTint, cliff * 0.55);${
             enableCarve
               ? `
-          // High-graphics-only medium/short-range wavy ski tracks & broad snow hills
+          // High-graphics-only broad snow hills (everywhere equally) + masked SDF crossing ski/snowboard tracks
           if (uSnowCarveStrength > 0.005) {
             float snowViewDist = length(vViewPosition);
             if (snowViewDist < 68.0) {
-              float openSlope = 1.0 - smoothstep(0.08, 0.72, forestFloor);
-              float mtnZone = smoothstep(9.0, 18.0, vSnowWorldPos.y) * (1.0 - smoothstep(55.0, 115.0, vSnowWorldPos.x));
-              float carveMask = clamp(max(pisteMask * 1.15, openSlope * mtnZone * 0.92), 0.0, 1.0);
-              carveMask *= (1.0 - anyRoadMask) * (1.0 - cliff * 0.85);
-              if (carveMask > 0.005) {
+              float snowSurfMask = (1.0 - anyRoadMask) * (1.0 - cliff * 0.85);
+              if (snowSurfMask > 0.005) {
+                float trackZoneMask = texture2D(uCarveMaskMap, vSurfUv).r;
                 #ifdef USE_NORMALMAP
                   vec3 terrObjN = texture2D(normalMap, vSurfUv).xyz * 2.0 - 1.0;
                 #else
@@ -367,6 +373,7 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
                   fallDir,
                   slopeLen,
                   snowViewDist,
+                  trackZoneMask,
                   uSnowCarveStrength,
                   uSnowCarveHills,
                   uSnowCarveScale
@@ -374,11 +381,11 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
                 snowCarveH = carveRes.x;
                 snowCarveGrad = carveRes.yz;
                 snowCarveGroove = carveRes.w;
-                snowCarveWeight = carveMask * snowCoverage;
-                float grooveShade = clamp(snowCarveGroove * 0.65 + max(-snowCarveH, 0.0) * 0.42, 0.0, 1.0) * carveMask;
-                float crownBright = clamp(max(snowCarveH, 0.0), 0.0, 1.0) * carveMask;
-                winterCol *= mix(vec3(1.0), vec3(0.89, 0.925, 0.975), grooveShade * 0.72);
-                winterCol *= (1.0 + crownBright * 0.032);
+                snowCarveWeight = snowSurfMask * snowCoverage;
+                float grooveShade = clamp(snowCarveGroove * 0.65 + max(-snowCarveH, 0.0) * 0.42, 0.0, 1.0) * snowSurfMask;
+                float crownBright = clamp(max(snowCarveH, 0.0), 0.0, 1.0) * snowSurfMask;
+                winterCol *= mix(vec3(1.0), vec3(0.92, 0.945, 0.985), grooveShade * 0.45);
+                winterCol *= (1.0 + crownBright * 0.022);
               }
             }
           }`

@@ -34,6 +34,16 @@ export default {
     lossless: true,
     quality: 100,
   },
+  'terrain_carve_mask.png': {
+    webp: true,
+    lossless: true,
+    quality: 100,
+  },
+  'terrain_carve_sdf.png': {
+    webp: true,
+    lossless: true,
+    quality: 100,
+  },
   'terrain_summer_1_5m.jpg': {
     webp: true,
     lossless: false,
