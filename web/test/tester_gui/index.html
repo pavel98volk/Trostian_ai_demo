@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Trostian Regression Tester</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot"></span>
+      <h1>Trostian Regression Tester</h1>
+      <span class="subtitle">web/test/logs</span>
+    </div>
+    <div class="topbar-actions">
+      <span id="status-pill" class="pill pill-idle">idle</span>
+      <button id="btn-refresh" class="btn btn-ghost" title="Reload commits and logs">Refresh</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <section class="panel">
+        <div class="panel-head">
+          <h2>Commits</h2>
+          <span id="selected-count" class="muted">0 selected</span>
+        </div>
+
+        <div class="range-row">
+          <select id="range-from" title="Older commit"></select>
+          <span class="muted">→</span>
+          <select id="range-to" title="Newer commit"></select>
+          <button id="btn-select-range" class="btn btn-sm">Range</button>
+        </div>
+
+        <div class="quick-row">
+          <button id="btn-sel-logged" class="btn btn-sm btn-ghost">Logged</button>
+          <button id="btn-sel-5" class="btn btn-sm btn-ghost">Last 5</button>
+          <button id="btn-sel-10" class="btn btn-sm btn-ghost">Last 10</button>
+          <button id="btn-sel-clear" class="btn btn-sm btn-ghost">Clear</button>
+        </div>
+
+        <input id="commit-filter" class="input" type="search" placeholder="Filter hash or message..." />
+
+        <div id="commit-list" class="commit-list"></div>
+      </section>
+
+      <section class="panel runner-panel">
+        <div class="panel-head">
+          <h2>Run Tests</h2>
+        </div>
+
+        <div class="suite-checks">
+          <label><input type="checkbox" id="chk-val" checked /> Validation</label>
+          <label><input type="checkbox" id="chk-eq" checked /> Equilibrium</label>
+          <label><input type="checkbox" id="chk-health" checked /> Health</label>
+          <label><input type="checkbox" id="chk-perf" /> Performance</label>
+        </div>
+
+        <div id="perf-options" class="perf-options hidden">
+          <p class="warn-note">Close background apps before running Performance tests for reproducible GPU timings.</p>
+          <div class="opt-grid">
+            <label>GPU
+              <select id="opt-gpu">
+                <option value="integrated">integrated</option>
+                <option value="discrete">discrete</option>
+                <option value="both">both</option>
+              </select>
+            </label>
+            <label>Profile
+              <select id="opt-profile">
+                <option value="desktop">desktop</option>
+                <option value="mobile">mobile</option>
+                <option value="both">both</option>
+              </select>
+            </label>
+            <label style="grid-column: span 2">Sec / scene (default 3s)
+              <input type="number" id="opt-sample-seconds" value="3" min="0.5" max="60" step="0.5" title="Seconds sampled per camera preset (higher reduces run-to-run variance)" />
+            </label>
+          </div>
+          <div class="inline-checks">
+            <label><input type="checkbox" class="opt-mode" value="low" checked /> low</label>
+            <label><input type="checkbox" class="opt-mode" value="mid" checked /> mid</label>
+            <label><input type="checkbox" class="opt-mode" value="high" checked /> high</label>
+            <label><input type="checkbox" id="opt-headless" /> headless</label>
+          </div>
+        </div>
+
+        <label class="skip-row">
+          <input type="checkbox" id="opt-skip-existing" checked /> Skip commits already logged
+        </label>
+
+        <div class="btn-row">
+          <button id="btn-run" class="btn btn-primary">Run Selected Tests</button>
+          <button id="btn-cancel" class="btn btn-danger hidden">Cancel</button>
+        </div>
+
+        <div class="progress-wrap">
+          <div id="progress-bar" class="progress-bar"></div>
+        </div>
+        <div id="job-meta" class="muted tiny"></div>
+        <pre id="job-log" class="job-log"></pre>
+      </section>
+    </aside>
+
+    <main class="main">
+      <nav class="tabs">
+        <button class="tab active" data-tab="overview">Overview</button>
+        <button class="tab" data-tab="validation">Validation</button>
+        <button class="tab" data-tab="health">Health</button>
+        <button class="tab" data-tab="performance">Performance</button>
+      </nav>
+
+      <div id="tab-overview" class="tab-pane active"></div>
+      <div id="tab-validation" class="tab-pane"></div>
+      <div id="tab-health" class="tab-pane"></div>
+      <div id="tab-performance" class="tab-pane"></div>
+    </main>
+  </div>
+
+  <div id="tooltip" class="tooltip hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

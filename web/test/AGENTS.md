@@ -41,6 +41,7 @@ python3 web/test/run.py --performance --confirm-perf --gpu both --profile both
 - `--gpu integrated|discrete|both` — selects GPU via `switcherooctl list` env vars (verified against `UNMASKED_RENDERER_WEBGL`).
 - `--modes low,mid,high` — graphics quality modes (`mid` maps to runtime `'normal'`).
 - `--profile desktop|mobile|both` — viewport/mobile query preset (`1280x720` vs `390x844` + `?mobile=1`).
+- `--sample-seconds <N>` — seconds sampled per camera preset (default `3.0`; `--warmup-seconds` default `1.0`). Auto-sizes the profiler ring buffer via `?perf_window=N` on current commits and falls back to 1.4 s merged chunks on older commits capped at 240 frames.
 - `--headless` / `--channel chrome|chromium` — browser launch options.
 - `--commit <hash>` — uses `prepare_env.py` to create a detached worktree under `web/test/.worktree/` (auto-removed in `finally`), leaving your working tree untouched.
 - `--build` — runs `npm run build` before suites (auto-enabled for `--performance`).
@@ -61,6 +62,15 @@ web/test/logs/<run_id>/
 └── performance/
     ├── <gpu>.json                # GPU metadata + verified flag, config, viewports, constant shadow props, errors
     └── <gpu>.csv                 # Self-describing flat table (1 header + preset rows for low-token LLM/script analysis)
+```
+
+## Regression GUI (`tester_gui/`)
+
+Zero-dependency local Python web app to select commit ranges, launch `run.py`, and inspect red/green pass-fail matrices and SVG line charts across `web/test/logs/`:
+
+```bash
+python3 web/test/tester_gui/server.py              # opens http://127.0.0.1:8765
+python3 web/test/tester_gui/server.py --port 9000 --no-browser
 ```
 
 ## Where to Add Tests

@@ -111,6 +111,11 @@ async function init() {
   const riversParam = (params.get('rivers') || 'flat').toLowerCase();
   const riversMode = riversParam === 'nowater' || riversParam === 'off' ? riversParam : 'flat';
   const perfEnabled = params.get('perf') === '1';
+  const rawPerfWindow = Number(params.get('perf_window'));
+  const perfWindow =
+    Number.isFinite(rawPerfWindow) && rawPerfWindow > 0
+      ? Math.min(10000, Math.max(240, Math.round(rawPerfWindow)))
+      : 240;
 
   const container = document.getElementById('app');
 
@@ -125,7 +130,7 @@ async function init() {
   renderer.shadowMap.enabled = !startInMapMode;
   renderer.shadowMap.type = THREE.VSMShadowMap;
   container.appendChild(renderer.domElement);
-  const profiler = perfEnabled ? createPerfProfiler(renderer) : null;
+  const profiler = perfEnabled ? createPerfProfiler(renderer, { windowSize: perfWindow }) : null;
   const framePacer = createFramePacer({ enabled: false });
   const macroDof = createMacroDofEffect({ renderer, isMobile });
 
@@ -2562,6 +2567,7 @@ async function init() {
     resetPerfSamples: () => {
       if (profiler) profiler.reset();
     },
+    getPerfWindowSize: () => perfWindow,
     getFramePacerState: () => framePacer.getState(),
     getMapIdleState: () => ({ enabled: mapIdleSleepEnabled, sleeping: mapIdleSleeping, renderedFramesTotal }),
     setMapIdleSleepEnabled: (enabled) => {

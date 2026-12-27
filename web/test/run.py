@@ -74,8 +74,10 @@ def main() -> None:
     parser.add_argument("--gpu", type=str, default="integrated", choices=("integrated", "discrete", "both"))
     parser.add_argument("--headless", action="store_true", help="Run Chromium in headless mode (default: visible window).")
     parser.add_argument("--channel", type=str, default="chrome", choices=("chrome", "chromium"))
-    parser.add_argument("--warmup-frames", type=int, default=45)
-    parser.add_argument("--sample-frames", type=int, default=120)
+    parser.add_argument("--sample-seconds", type=float, default=3.0, help="Seconds sampled per camera preset (default: 3.0).")
+    parser.add_argument("--warmup-seconds", type=float, default=1.0, help="Warmup seconds before sampling each preset (default: 1.0).")
+    parser.add_argument("--warmup-frames", type=int, default=None, help="Optional fixed warmup frame count override.")
+    parser.add_argument("--sample-frames", type=int, default=None, help="Optional fixed sample frame count override.")
     args = parser.parse_args()
 
     want_validation = args.validation or args.equilibrium or args.all
@@ -193,13 +195,17 @@ def main() -> None:
                 args.gpu,
                 "--channel",
                 args.channel,
-                "--warmup-frames",
-                str(args.warmup_frames),
-                "--sample-frames",
-                str(args.sample_frames),
+                "--sample-seconds",
+                str(args.sample_seconds),
+                "--warmup-seconds",
+                str(args.warmup_seconds),
                 "--commit",
                 str(env_ctx["commit_short"]),
             ]
+            if args.warmup_frames is not None:
+                cmd.extend(["--warmup-frames", str(args.warmup_frames)])
+            if args.sample_frames is not None:
+                cmd.extend(["--sample-frames", str(args.sample_frames)])
             if args.headless:
                 cmd.append("--headless")
             rc = _run_cmd(cmd, cwd=WEB_DIR)
@@ -223,6 +229,7 @@ def main() -> None:
                     "gpu": gpu_meta,
                     "modes": [m.strip() for m in args.modes.split(",") if m.strip()],
                     "profile": args.profile,
+                    "sampleSeconds": args.sample_seconds,
                     "artifacts": [json_rel, csv_rel],
                 }
                 if rc != 0:

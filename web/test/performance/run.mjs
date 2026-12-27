@@ -3,7 +3,7 @@
  * Deterministic Playwright + Chromium WebGL performance harness for Mount Trostian.
  *
  * Writes hybrid outputs into `--out` (e.g. `web/test/logs/<run_id>/performance/`):
- *   - `<gpu>.json`  compact metadata, GPU verification, config, viewports, constant shadow props, errors (if any)
+ *   - `<gpu>.json`  compact metadata, GPU verification, config (incl. sampleSeconds), viewports, shadow props, errors
  *   - `<gpu>.csv`   flat self-describing table (1 header + N preset rows) for low-token LLM/script analysis
  *
  * NOTE: Only run after explicit user approval so background apps can be closed first.
@@ -18,6 +18,8 @@ import { chromium } from 'playwright';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_WEB_DIR = path.resolve(__dirname, '..', '..');
+const DEFAULT_SAMPLE_SECONDS = 3.0;
+const DEFAULT_WARMUP_SECONDS = 1.0;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -124,6 +126,12 @@ function roundNum(v, digits = 3) {
   return Math.round(v * p) / p;
 }
 
+function medianOf(arr) {
+  if (!arr.length) return 0;
+  const s = [...arr].sort((a, b) => a - b);
+  return s[Math.floor(s.length / 2)];
+}
+
 function parseArgs(argv) {
   const args = {
     webDir: DEFAULT_WEB_DIR,
@@ -133,8 +141,10 @@ function parseArgs(argv) {
     gpu: 'integrated',
     headless: false,
     channel: 'chrome',
-    warmupFrames: 45,
-    sampleFrames: 120,
+    sampleSeconds: DEFAULT_SAMPLE_SECONDS,
+    warmupSeconds: DEFAULT_WARMUP_SECONDS,
+    warmupFrames: null,
+    sampleFrames: null,
     commit: null,
   };
 
@@ -147,6 +157,8 @@ function parseArgs(argv) {
     else if (a === '--gpu' && argv[i + 1]) args.gpu = argv[++i].trim();
     else if (a === '--headless') args.headless = true;
     else if (a === '--channel' && argv[i + 1]) args.channel = argv[++i].trim();
+    else if (a === '--sample-seconds' && argv[i + 1]) args.sampleSeconds = Number(argv[++i]);
+    else if (a === '--warmup-seconds' && argv[i + 1]) args.warmupSeconds = Number(argv[++i]);
     else if (a === '--warmup-frames' && argv[i + 1]) args.warmupFrames = Math.max(1, Number(argv[++i]));
     else if (a === '--sample-frames' && argv[i + 1]) args.sampleFrames = Math.max(5, Number(argv[++i]));
     else if (a === '--commit' && argv[i + 1]) args.commit = argv[++i].trim();
@@ -154,7 +166,8 @@ function parseArgs(argv) {
       console.log(
         'Usage: node run.mjs --out <dir> [--web-dir <dir>] [--modes low,mid,high] ' +
           '[--profile desktop|mobile|both] [--gpu integrated|discrete|both] ' +
-          '[--headless] [--channel chrome|chromium] [--warmup-frames 45] [--sample-frames 120]'
+          '[--sample-seconds 3.0] [--warmup-seconds 1.0] [--headless] [--channel chrome|chromium] ' +
+          '[--warmup-frames N] [--sample-frames N]'
       );
       process.exit(0);
     }
@@ -162,6 +175,12 @@ function parseArgs(argv) {
 
   if (!args.out) {
     throw new Error('Missing required --out <perf_log_dir> argument.');
+  }
+  if (!Number.isFinite(args.sampleSeconds) || args.sampleSeconds < 0.5 || args.sampleSeconds > 120) {
+    throw new Error(`Invalid --sample-seconds '${args.sampleSeconds}'. Expected 0.5..120.`);
+  }
+  if (!Number.isFinite(args.warmupSeconds) || args.warmupSeconds < 0.1 || args.warmupSeconds > 30) {
+    throw new Error(`Invalid --warmup-seconds '${args.warmupSeconds}'. Expected 0.1..30.`);
   }
   for (const m of args.modes) {
     if (!MODE_TO_QUALITY[m]) {
@@ -290,19 +309,61 @@ function startStaticServer(distDir) {
 }
 
 async function waitFrames(page, n) {
-  await page.evaluate(
+  return page.evaluate(
     (count) =>
       new Promise((resolve) => {
+        const start = performance.now();
         let i = 0;
         const step = () => {
           i++;
-          if (i >= count) resolve();
+          if (i >= count) resolve({ elapsedMs: performance.now() - start, frames: i });
           else requestAnimationFrame(step);
         };
         requestAnimationFrame(step);
       }),
     n
   );
+}
+
+async function waitDuration(page, durationMs) {
+  return page.evaluate(
+    (ms) =>
+      new Promise((resolve) => {
+        const start = performance.now();
+        let frames = 0;
+        const step = () => {
+          frames++;
+          const elapsedMs = performance.now() - start;
+          if (elapsedMs >= ms) resolve({ elapsedMs, frames });
+          else requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      }),
+    durationMs
+  );
+}
+
+function mergeChunkSamples(chunks) {
+  const last = chunks[chunks.length - 1];
+  const perf = { ...last.perf };
+  const metricKeys = Object.keys(last.perf?.metrics || {});
+  const mergedMetrics = {};
+  for (const k of metricKeys) {
+    const meds = chunks.map((c) => c.perf?.metrics?.[k]?.med).filter((v) => Number.isFinite(v));
+    const p95s = chunks.map((c) => c.perf?.metrics?.[k]?.p95).filter((v) => Number.isFinite(v));
+    mergedMetrics[k] = {
+      med: roundNum(medianOf(meds), 3),
+      p95: roundNum(medianOf(p95s), 3),
+    };
+  }
+  perf.metrics = mergedMetrics;
+  const cpuMed = mergedMetrics.totalCpu?.med || 0;
+  const gpuMed = mergedMetrics.gpuMs?.med || 0;
+  const bottleneck = Math.max(cpuMed, gpuMed, 0.001);
+  const intMed = mergedMetrics.frameInterval?.med || 0;
+  perf.impliedFps = roundNum(1000 / bottleneck, 1);
+  perf.measuredDisplayFps = intMed > 0 ? roundNum(1000 / intMed, 1) : 0;
+  return { perf, shadow: last.shadow };
 }
 
 async function launchBrowser({ headless, channel, env }) {
@@ -346,9 +407,11 @@ function extractConstantShadow(shadow) {
 async function runForGpu(gpuKey, args, baseUrl) {
   const gpuSpec = buildGpuLaunchSpec(gpuKey);
   const profiles = args.profile === 'both' ? ['desktop', 'mobile'] : [args.profile];
+  const neededWindow = Math.min(10000, Math.max(240, Math.ceil(args.sampleSeconds * 180) + 120));
   const consoleErrors = [];
   const pageErrors = [];
   const csvRows = [];
+  const sampledFrameCounts = [];
   const viewports = {};
   let glRenderer = null;
   let hasTimerQuery = false;
@@ -375,13 +438,15 @@ async function runForGpu(gpuKey, args, baseUrl) {
         pageErrors.push({ profile: profileName, text: err.message });
       });
 
-      const url = isMobile ? `${baseUrl}/?perf=1&mobile=1` : `${baseUrl}/?perf=1`;
-      await page.goto(url, { waitUntil: 'domcontentloaded' });
+      const qParts = [`perf=1`, `perf_window=${neededWindow}`];
+      if (isMobile) qParts.push('mobile=1');
+      await page.goto(`${baseUrl}/?${qParts.join('&')}`, { waitUntil: 'domcontentloaded' });
       await page.waitForFunction(() => Boolean(window.__TROSTIAN_SIM__?.isSimInitialized?.()), null, {
         timeout: 60000,
       });
-      await page.evaluate(() => {
+      const windowSize = await page.evaluate(() => {
         window.__TROSTIAN_SIM__.setMapIdleSleepEnabled(false);
+        return window.__TROSTIAN_SIM__.getPerfWindowSize?.() || 240;
       });
 
       for (const mode of args.modes) {
@@ -399,19 +464,50 @@ async function runForGpu(gpuKey, args, baseUrl) {
             }
           }, preset);
 
-          await waitFrames(page, args.warmupFrames);
-          await page.evaluate(() => {
-            window.__TROSTIAN_SIM__.resetPerfSamples();
-          });
-          await waitFrames(page, args.sampleFrames);
+          if (args.warmupFrames !== null) {
+            await waitFrames(page, args.warmupFrames);
+          } else {
+            await waitDuration(page, args.warmupSeconds * 1000);
+          }
 
-          const sample = await page.evaluate(() => {
-            const sim = window.__TROSTIAN_SIM__;
-            return {
-              perf: sim.getPerfSnapshot(),
-              shadow: sim.getShadowStats(),
-            };
-          });
+          let sample;
+          let sampledFrames = 0;
+          if (args.sampleFrames !== null) {
+            await page.evaluate(() => window.__TROSTIAN_SIM__.resetPerfSamples());
+            const timing = await waitFrames(page, args.sampleFrames);
+            sampledFrames = timing.frames;
+            sample = await page.evaluate(() => ({
+              perf: window.__TROSTIAN_SIM__.getPerfSnapshot(),
+              shadow: window.__TROSTIAN_SIM__.getShadowStats(),
+            }));
+          } else if (windowSize >= neededWindow || args.sampleSeconds <= 1.5) {
+            await page.evaluate(() => window.__TROSTIAN_SIM__.resetPerfSamples());
+            const timing = await waitDuration(page, args.sampleSeconds * 1000);
+            sampledFrames = timing.frames;
+            sample = await page.evaluate(() => ({
+              perf: window.__TROSTIAN_SIM__.getPerfSnapshot(),
+              shadow: window.__TROSTIAN_SIM__.getShadowStats(),
+            }));
+          } else {
+            // Legacy commit capped at 240-frame ring: collect 1.4s chunks and merge medians
+            const chunks = [];
+            let remainingMs = args.sampleSeconds * 1000;
+            while (remainingMs > 50) {
+              const chunkMs = Math.min(1400, remainingMs);
+              await page.evaluate(() => window.__TROSTIAN_SIM__.resetPerfSamples());
+              const timing = await waitDuration(page, chunkMs);
+              sampledFrames += timing.frames;
+              chunks.push(
+                await page.evaluate(() => ({
+                  perf: window.__TROSTIAN_SIM__.getPerfSnapshot(),
+                  shadow: window.__TROSTIAN_SIM__.getShadowStats(),
+                }))
+              );
+              remainingMs -= chunkMs;
+            }
+            sample = mergeChunkSamples(chunks);
+          }
+          sampledFrameCounts.push(sampledFrames);
 
           const snap = sample.perf || {};
           const m = snap.metrics || {};
@@ -485,6 +581,9 @@ async function runForGpu(gpuKey, args, baseUrl) {
     await browser.close();
   }
 
+  const avgSampledFrames = sampledFrameCounts.length
+    ? Math.round(sampledFrameCounts.reduce((a, b) => a + b, 0) / sampledFrameCounts.length)
+    : 0;
   const detected = classifyGlRenderer(glRenderer);
   const verified = detected === gpuKey;
   const gpuInfo = {
@@ -499,25 +598,28 @@ async function runForGpu(gpuKey, args, baseUrl) {
   }
 
   const ok = consoleErrors.length === 0 && pageErrors.length === 0;
-  const report = {
-    ok,
-    commit: args.commit,
-    gpu: gpuInfo,
-    config: {
-      headless: args.headless,
-      channel: args.channel,
-      warmupFrames: args.warmupFrames,
-      sampleFrames: args.sampleFrames,
-      modes: args.modes,
-      profiles,
-      hasTimerQuery,
-      gpuDisjointCount,
-    },
-    viewports,
+  const config = {
+    headless: args.headless,
+    channel: args.channel,
+    modes: args.modes,
+    profiles,
+    hasTimerQuery,
+    gpuDisjointCount,
+    avgSampledFrames,
   };
-  if (constantShadow) {
-    report.shadow = constantShadow;
+  if (args.sampleFrames !== null) {
+    config.sampleFrames = args.sampleFrames;
+  } else {
+    config.sampleSeconds = args.sampleSeconds;
   }
+  if (args.warmupFrames !== null) {
+    config.warmupFrames = args.warmupFrames;
+  } else {
+    config.warmupSeconds = args.warmupSeconds;
+  }
+
+  const report = { ok, commit: args.commit, gpu: gpuInfo, config, viewports };
+  if (constantShadow) report.shadow = constantShadow;
   if (!ok) {
     const errors = {};
     if (consoleErrors.length > 0) errors.console = consoleErrors;
@@ -532,8 +634,9 @@ async function runForGpu(gpuKey, args, baseUrl) {
 
   fs.writeFileSync(jsonFile, JSON.stringify(report, null, 2) + '\n', 'utf8');
   fs.writeFileSync(csvFile, csvText, 'utf8');
+  const durTag = args.sampleFrames !== null ? `${args.sampleFrames}f/scene` : `${args.sampleSeconds}s/scene (~${avgSampledFrames}f)`;
   console.log(
-    `[perf:${gpuKey}] saved ${jsonFile} + ${csvFile} | glRenderer="${glRenderer}" | verified=${verified} | errors=${consoleErrors.length + pageErrors.length}`
+    `[perf:${gpuKey}] saved ${jsonFile} + ${csvFile} | ${durTag} | glRenderer="${glRenderer}" | verified=${verified} | errors=${consoleErrors.length + pageErrors.length}`
   );
   return { gpuKey, jsonFile, csvFile, verified, errorCount: consoleErrors.length + pageErrors.length };
 }
