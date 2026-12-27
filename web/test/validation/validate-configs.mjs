@@ -3,9 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const WEB_DIR = path.resolve(__dirname, '..');
-const SCHEMAS_DIR = path.join(WEB_DIR, 'schemas');
-const ASSETS_DIR = path.join(WEB_DIR, 'public', 'assets');
+const WEB_DIR = path.resolve(__dirname, '..', '..');
 
 function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, 'utf8'));
@@ -312,13 +310,25 @@ export function validateConfigs({
   return errors;
 }
 
+function parseWebDirArg(argv) {
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--web-dir' && argv[i + 1]) {
+      return path.resolve(argv[i + 1]);
+    }
+  }
+  return WEB_DIR;
+}
+
 function main() {
-  const manifest = readJson(path.join(SCHEMAS_DIR, 'configs.manifest.json'));
+  const targetWebDir = parseWebDirArg(process.argv.slice(2));
+  const schemasDir = path.join(targetWebDir, 'schemas');
+  const assetsDir = path.join(targetWebDir, 'public', 'assets');
+  const manifest = readJson(path.join(schemasDir, 'configs.manifest.json'));
   const loaded = {};
   const schemas = {};
 
   for (const src of manifest.sources || []) {
-    const dataPath = path.join(ASSETS_DIR, src.path);
+    const dataPath = path.join(assetsDir, src.path);
     if (!fs.existsSync(dataPath)) {
       if (src.required) {
         console.error(`[validate-configs] Missing required config file: ${src.path}`);
@@ -328,14 +338,14 @@ function main() {
     }
     loaded[src.key] = readJson(dataPath);
     if (src.schema) {
-      schemas[src.key] = readJson(path.join(SCHEMAS_DIR, src.schema));
+      schemas[src.key] = readJson(path.join(schemasDir, src.schema));
     }
   }
 
   const housesConfig = loaded.houses;
   const bubblesConfig = loaded.infoBubbles;
-  const liftsData = readJson(path.join(ASSETS_DIR, 'lifts_sim.json'));
-  const landmarksData = readJson(path.join(ASSETS_DIR, 'landmarks.json'));
+  const liftsData = readJson(path.join(assetsDir, 'lifts_sim.json'));
+  const landmarksData = readJson(path.join(assetsDir, 'landmarks.json'));
 
   const errors = validateConfigs({
     housesConfig,

@@ -80,7 +80,8 @@ def format_routes_json(features: list[dict[str, Any]]) -> str:
 
 
 def main() -> None:
-    root = Path(__file__).resolve().parent
+    root = Path(__file__).resolve().parents[2]
+    terrain_data_dir = root / "terrain_builder" / "data"
     orig_path = root / "web" / "public" / "assets" / "paths__original" / "routes.json"
     fused_path = root / "web" / "public" / "assets" / "paths__fused" / "routes.json"
     lifts_sim_path = root / "web" / "public" / "assets" / "lifts_sim.json"
@@ -88,12 +89,12 @@ def main() -> None:
     orig_data = json.loads(orig_path.read_text(encoding="utf-8"))
     lifts_sim = {int(l["id"]): l for l in json.loads(lifts_sim_path.read_text(encoding="utf-8"))}
 
-    with rasterio.open(root / "data" / "processed" / "tree_mask_3m.tif") as ds:
+    with rasterio.open(terrain_data_dir / "processed" / "tree_mask_3m.tif") as ds:
         tree_mask = ds.read(1) > 0
         tf = ds.transform
         bounds = ds.bounds
         R, C = tree_mask.shape
-    with rasterio.open(root / "data" / "processed" / "dtm_3m.tif") as ds_dtm:
+    with rasterio.open(terrain_data_dir / "processed" / "dtm_3m.tif") as ds_dtm:
         dem = ds_dtm.read(1).astype(np.float32)
         tf_dtm = ds_dtm.transform
 
@@ -118,9 +119,10 @@ def main() -> None:
         return round((elev_m - Z_REF_M) * UNIT_PER_M, 2)
 
     # Load OSM Trostian pistes as Three.js XZ LineStrings + precomputed segments
-    pistes = gpd.read_file(root / "data" / "raw" / "osm" / "pistes.geojson")
+    pistes = gpd.read_file(terrain_data_dir / "raw" / "osm" / "pistes.geojson")
+    piste_col = "is_in_resort" if "is_in_resort" in pistes.columns else "is_trostian"
     pistes_t = pistes[
-        (pistes["is_trostian"] == True)
+        (pistes[piste_col] == True)
         & (pistes["osm_id"] != 757457627)
         & (pistes["difficulty"] != "freeride")
     ].copy()

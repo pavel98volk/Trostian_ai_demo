@@ -3,7 +3,9 @@ __pycache__/
 *.pyc
 web/node_modules/
 web/dist/
-data/_tmp_build/
+terrain_builder/data/
+web/test/logs/
+web/test/.worktree/
 web/public/assets/trees_chunks_u16.bin
 .DS_Store
 TODO.txt

@@ -4,13 +4,15 @@ Real-time Three.js WebGL diorama of Mount Trostian (Slavsko, Ukraine) with Pytho
 
 ## Commands
 
-- **Dev server:** `cd web && npm run dev` (`predev` runs `npm run chunk-trees`)
-- **Production build:** `cd web && npm run build` (`prebuild` runs `npm run chunk-trees`, outputs `web/dist/`)
+- **Dev server:** `cd web && npm run dev` (`predev` runs `validate-configs` + `chunk-trees`)
+- **Production build:** `cd web && npm run build` (`prebuild` runs `validate-configs` + `chunk-trees`, outputs `web/dist/`)
 - **Deploy (GitHub Pages):** `cd web && npm run deploy` (manual `gh-pages` CLI deploy to `gh-pages` branch)
-- **Rebuild web sim assets:** `.venv/bin/python prepare_web_sim.py` (writes `web/public/assets/` terrain, lifts, ski graph, meta)
-- **Rebuild trees:** `.venv/bin/python generate_tree_layers.py && cd web && npm run chunk-trees`
+- **Rebuild terrain & stage into `web/`:** `.venv/bin/python build_terrain.py` (uses `config.yaml` + location-agnostic `terrain_builder/`; pass `--rebuild-sim` to also run `web/sim_builder/` + `chunk-trees`)
+- **Rebuild terrain stages directly:** `.venv/bin/python terrain_builder/build.py --config config.yaml --stages heightmaps,horizon,summer,trees`
+- **Rebuild web sim assets:** `.venv/bin/python web/sim_builder/prepare_web_sim.py` (writes `web/public/assets/` terrain, lifts, ski graph, meta)
+- **Rebuild trees:** `.venv/bin/python web/sim_builder/generate_tree_layers.py && cd web && npm run chunk-trees`
 - **Re-apply path tree clearing after map path edits:** `cd web && npm run chunk-trees` (filters pristine `web/assets_src/trees/` against `paths__fused/routes.json`, skipping `freeride`; also runs automatically on `predev`/`prebuild`)
-- **Rebuild summer texture:** `.venv/bin/python generate_summer_assets.py`
+- **Validation & health tests:** `python3 web/test/run.py --validation` (`success` on pass) | `python3 web/test/run.py --health` (see [web/AGENTS.md](web/AGENTS.md) and [web/test/AGENTS.md](web/test/AGENTS.md); **never run `--performance` without explicit user OK**)
 
 ## Performance KPIs & Optimization
 
@@ -34,13 +36,14 @@ Real-time Three.js WebGL diorama of Mount Trostian (Slavsko, Ukraine) with Pytho
 - **Escalate cleanly:** Hand off specific manual tests, unexpected trade-off decisions, missing external data, or tasks stuck after 2–3 attempts / excessive complexity. Always ask before adding npm/Python dependencies or making broad out-of-scope refactors.
 - **Visual/3D verification & rapid iteration:** Default to handing visual, camera, and feel tweaks back to the user right after `npm run build` (skip heavy simulations and browser runs unless explicitly requested or diagnosing a complex/multi-fix visual bug). Note: the built-in browser subagent has no `page.evaluate` access to `window.__TROSTIAN_SIM__`.
 
-## Coordinate System (`prepare_web_sim.py`)
+## Coordinate System (`config.yaml` / `terrain_builder/` / `web/sim_builder/`)
 
-- **GIS CRS:** `EPSG:32634` (UTM Zone 34N, meters); ROI center `xc, yc = [676125.0, 5414857.5]` from `data/processed/dtm_3m.tif`.
+- **GIS CRS:** `EPSG:32634` (UTM Zone 34N, meters); ROI center `xc, yc = [676125.0, 5414857.5]` from `terrain_builder/data/processed/dtm_3m.tif`.
 - **Three.js units:** `UNIT_PER_M = 0.1` (1 unit = 10 m), `Z_REF_M = 630.0` (`Y = 0` at 630 m a.s.l.).
 - **Transform:** `x = (easting_m - xc) * 0.1`, `y = (elevation_m - 630.0) * 0.1`, `z = -(northing_m - yc) * 0.1`.
 
 ## Project Quirks & Reference Data
 
 - Lift `id: 7` (`"Мультиліфт 2"`, type `rope_tow`) is modeled as the **Південний baby lift** (`isBabyLift`) in `web/src/lifts.js` and `web/src/skiers.js`.
-- Extracted Google My Maps route/lift data (50 Trostian features, CRS, URLs, and folder metadata) lives in `data/raw/mymaps/trostian_routes.json` and `trostian_routes.geojson` — read on demand rather than duplicating in context.
+- Extracted Google My Maps route/lift data (50 Trostian features, CRS, URLs, and folder metadata) lives in `web/assets_src/mymaps/trostian_routes.json` and `trostian_routes.geojson` — read on demand rather than duplicating in context.
+- Raw/processed GIS data in `terrain_builder/data/` and test logs in `web/test/logs/` are gitignored.

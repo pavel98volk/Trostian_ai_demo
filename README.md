@@ -20,21 +20,23 @@ Real-time Three.js WebGL simulation of **Mount Trostian (1,232 m)** near Slavsko
 Trostian/
 ├── README.md
 ├── GET_HEIGHTMAPS.md          # Heightmap & forest raster pipeline documentation
-├── config.yaml                # Shared ROI bounds, CRS (EPSG:32634), & dataset URLs
+├── config.yaml                # Top-level Trostian terrain, surroundings, summer, tree & handoff config
+├── build_terrain.py           # Top-level orchestrator calling terrain_builder/ and staging into web/
 ├── requirements.txt           # Python dependencies for terrain & asset scripts
-├── get_heightmaps.py          # Consolidated GIS fetch, 3 m DTM upscaling & forest mask script
-├── generate_tree_layers.py    # Generates base & gap-filling extra tree layers in web/assets_src/trees/
-├── prepare_web_sim.py         # Exports Three.js binary/JSON/PNG assets to web/public/assets/
-├── data/
-│   ├── raw/osm/               # OpenStreetMap GeoJSON layers & Overpass cache
-│   └── processed/             # Required 3 m inputs (dtm_3m, tree_mask, canopy_height/density)
+├── terrain_builder/           # Location-agnostic GIS/DEM/horizon/summer/base-tree builder
+│   └── data/                  # Gitignored raw OSM, processed 3 m GeoTIFFs, _tmp_build & outputs
 └── web/
+    ├── AGENTS.md              # Web simulator commands & testing rules
     ├── index.html             # Responsive HUD, DoF & Time-of-Day controls, camera switcher, & options menu
     ├── package.json
-    ├── assets_src/trees/      # Quantized base + extra tree layers chunked during predev/prebuild
-    ├── scripts/               # Build-time spatial tree chunker (chunk-trees.mjs)
+    ├── schemas/               # Shared runtime/build/validation config manifest & JSON schemas
+    ├── assets_src/            # Hand-curated mymaps/, manual_tree_edits.json, & staged tree layers
+    ├── scripts/               # Build-time tree chunker (chunk-trees.mjs) & Vite plugins
+    ├── sim_builder/           # Trostian-specific Python sim asset prep scripts
     ├── public/assets/         # Runtime terrain, horizon, lift, trail, landmark, & chunked tree assets
-    └── src/                   # Three.js scene, shaders, lifts, skiers, dog, trails, & landmarks
+    ├── src/                   # Three.js scene, shaders, lifts, skiers, dog, trails, & landmarks
+    └── test/                  # Standardized test suite (run.py, validation, health, performance, unit)
+        └── logs/              # Gitignored test run outputs
 ```
 
 ---
@@ -79,10 +81,21 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
 
-- **Rebuild web simulation assets** (`web/public/assets/` and `web/assets_src/trees/`) from `data/`:
+- **Rebuild terrain via `terrain_builder/`** and stage outputs into `web/`:
   ```bash
-  .venv/bin/python prepare_web_sim.py
-  .venv/bin/python generate_tree_layers.py
+  .venv/bin/python build_terrain.py
+  # or include Trostian sim prep + tree chunking:
+  .venv/bin/python build_terrain.py --rebuild-sim
+  ```
+- **Rebuild web simulation assets only** (`web/public/assets/` and `web/assets_src/trees/`):
+  ```bash
+  .venv/bin/python web/sim_builder/prepare_web_sim.py
+  .venv/bin/python web/sim_builder/generate_tree_layers.py
   cd web && npm run chunk-trees
   ```
-- **Regenerate heightmap & forest GeoTIFFs** (`data/processed/*.tif`) from GEM-15, Sentinel-2, Esri imagery, and OSM: see [GET_HEIGHTMAPS.md](GET_HEIGHTMAPS.md).
+- **Run web tests** (see [web/test/AGENTS.md](web/test/AGENTS.md)):
+  ```bash
+  python3 web/test/run.py --validation --equilibrium
+  python3 web/test/run.py --health
+  ```
+- **Regenerate heightmap & forest GeoTIFFs** (`terrain_builder/data/processed/*.tif`): see [GET_HEIGHTMAPS.md](GET_HEIGHTMAPS.md).

@@ -23,7 +23,7 @@ from typing import Any
 
 import numpy as np
 
-ASSETS_DIR = Path(__file__).resolve().parent / "web" / "public" / "assets"
+ASSETS_DIR = Path(__file__).resolve().parents[2] / "public" / "assets"
 
 
 def lift_kinematics(lift: dict[str, Any]) -> dict[str, float]:
@@ -503,11 +503,12 @@ def main() -> None:
     parser.add_argument("--mobile", action="store_true", help="Use mobile population parameters (N_MAIN=144)")
     parser.add_argument("--n-main", type=int, default=None, help="Override N_MAIN total main+ghost people")
     parser.add_argument("--center-both", action="store_true", help="Model both Center L1 and Center-2 L8 active")
+    parser.add_argument("--assets-dir", type=Path, default=ASSETS_DIR, help="Directory containing ski_graph.json and lifts_sim.json")
     parser.add_argument("--json", action="store_true", help="Print JSON instead of text tables")
     args = parser.parse_args()
 
-    ski_graph = json.loads((ASSETS_DIR / "ski_graph.json").read_text(encoding="utf-8"))
-    lifts_data = json.loads((ASSETS_DIR / "lifts_sim.json").read_text(encoding="utf-8"))
+    ski_graph = json.loads((args.assets_dir / "ski_graph.json").read_text(encoding="utf-8"))
+    lifts_data = json.loads((args.assets_dir / "lifts_sim.json").read_text(encoding="utf-8"))
     res = solve_equilibrium(
         ski_graph,
         lifts_data,

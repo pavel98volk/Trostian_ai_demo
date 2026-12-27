@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "landmarks.json",
+  "type": "object",
+  "required": ["radio_tower", "mid_station", "bridge", "cars", "slavsko_road"],
+  "properties": {
+    "radio_tower": {
+      "type": "object",
+      "required": ["name", "pos", "height_u", "base_half_u"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "pos": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+        "height_u": { "type": "number", "exclusiveMinimum": 0 },
+        "base_half_u": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "mid_station": {
+      "type": "object",
+      "required": ["name", "u", "platform_pos", "board_pos"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "u": { "type": "number", "minimum": 0, "maximum": 1 },
+        "platform_pos": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+        "platform_yaw": { "type": "number" },
+        "platform_width_u": { "type": "number", "exclusiveMinimum": 0 },
+        "platform_depth_u": { "type": "number", "exclusiveMinimum": 0 },
+        "board_pos": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } }
+      }
+    },
+    "bridge": {
+      "type": "object",
+      "required": ["p0", "p1", "width_u"],
+      "properties": {
+        "osm_id": { "type": "integer" },
+        "p0": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+        "p1": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+        "width_u": { "type": "number", "exclusiveMinimum": 0 },
+        "arch_u": { "type": "number" }
+      }
+    },
+    "cars": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["pos", "yaw", "model"],
+        "properties": {
+          "pos": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+          "yaw": { "type": "number" },
+          "model": { "type": "string", "minLength": 1 },
+          "color": { "type": "string" },
+          "length_u": { "type": "number", "exclusiveMinimum": 0 },
+          "width_u": { "type": "number", "exclusiveMinimum": 0 },
+          "height_u": { "type": "number", "exclusiveMinimum": 0 },
+          "winter_only": { "type": "boolean" }
+        }
+      }
+    },
+    "slavsko_road": {
+      "type": "object",
+      "required": ["name", "length_m"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "length_m": { "type": "number", "exclusiveMinimum": 0 },
+        "max_dist_m": { "type": "number", "minimum": 0 }
+      }
+    },
+    "arhangelskiy_monument": {
+      "type": "object",
+      "required": ["name", "pos", "yaw", "width_u", "height_u", "depth_u"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "pos": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+        "yaw": { "type": "number" },
+        "width_u": { "type": "number", "exclusiveMinimum": 0 },
+        "height_u": { "type": "number", "exclusiveMinimum": 0 },
+        "depth_u": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    }
+  }
+}

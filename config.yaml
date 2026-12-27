@@ -1,6 +1,8 @@
 project:
   name: Trostian_3m
   crs: EPSG:32634
+  unit_per_m: 0.1
+  z_ref_m: 630.0
   target_resolution_m: 3.0
   gem15_resolution_m: 15.0
   buffer_m: 450.0
@@ -15,6 +17,15 @@ osm:
   - 23.3909
   roi_margin_m: 250.0
   max_lift_dist_from_summit_m: 1500.0
+  sculpt_traverses: true
+  exclude_piste_ids:
+  - 757457627
+  force_traverse_piste_ids:
+  - 667441494
+  - 761914589
+  force_traverse_road_ids:
+  - 187785546
+  - 190913108
 roi:
   utm_bbox:
   - 674355.0
@@ -35,3 +46,29 @@ gem15:
   tile: w23s48
   dtm_url: https://storage.googleapis.com/climate-and-sustainability/gem-15_v1.1.0/p40_p20/w23s48/dtm/zall/mosaic.tif
   dsm_url: https://storage.googleapis.com/climate-and-sustainability/gem-15_v1.1.0/p40_p20/w23s48/dsm/zall/mosaic.tif
+surroundings:
+  enabled: true
+  half_span_m: 13000.0
+  grid_size: 161
+  inner_margin_m: 80.0
+  blend_band_m: 140.0
+  blend_drop_m: 3.0
+summer:
+  enabled: true
+  resolution_m: 1.5
+  jpeg_quality: 84
+trees:
+  enabled: true
+  clear_osm_tracks: true
+  clear_osm_lifts: true
+  skip_freeride: true
+  piste_buffer_m: 12.0
+  lift_buffer_m: 14.0
+  building_buffer_m: 4.0
+  exclude_osm_piste_ids:
+  - 757457627
+  seed: 42
+handoff:
+  terrain_builder_data_dir: terrain_builder/data
+  web_assets_src_dir: web/assets_src
+  web_public_assets_dir: web/public/assets

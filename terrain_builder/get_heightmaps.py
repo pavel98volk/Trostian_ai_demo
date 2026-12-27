@@ -1,17 +1,12 @@
 #!/usr/bin/env python3
-"""Consolidated pipeline to generate the 3 m terrain heightmap and 3 m forest rasters
-for the Mount Trostian 3D web simulation:
-  1. OpenStreetMap vector layers & UTM Zone 34N ROI -> data/raw/osm/
-  2. GEM-15 v1.1.0 DTM + 5-band DSM COG stream-crop (15 m) -> temporary build dir
-  3. Esri World Imagery (1 m / 3 m) + Sentinel-2 L2A Summer (NDVI) & Winter Snow (SfS)
+"""Location-agnostic pipeline to build 3 m terrain heightmap and forest rasters:
+  1. OpenStreetMap vector layers & UTM ROI -> <data-dir>/raw/osm/
+  2. GEM-15 v1.1.0 DTM + 5-band DSM COG stream-crop (15 m) -> <data-dir>/_tmp_build/
+  3. Esri World Imagery + Sentinel-2 L2A Summer (NDVI) & Winter Snow (SfS)
   4. Mass-conserving 15 m -> 3 m DTM upscaling (Bicubic -> Guided -> Open-Snow SfS)
-     + contour-following traverse ('Труба') U-bench sculpting -> data/processed/dtm_3m.tif
+     + optional contour-following traverse U-bench sculpting -> <data-dir>/processed/dtm_3m.tif
   5. Slope-corrected vegetation roughness + multi-cue 3 m tree mask, canopy height,
-     and canopy density -> data/processed/{tree_mask,canopy_height,canopy_density}_3m.tif
-
-Intermediate imagery, masks, and uncropped GEM-15 tiles are placed in a temporary build
-directory (data/_tmp_build/) and deleted automatically once the processed 3 m GeoTIFFs
-are written (pass --keep-interim to retain them).
+     and canopy density -> <data-dir>/processed/{tree_mask,canopy_height,canopy_density}_3m.tif
 """
 
 from __future__ import annotations
@@ -23,8 +18,6 @@ import json
 import math
 from pathlib import Path
 import shutil
-import subprocess
-import sys
 import time
 from typing import Any
 
@@ -52,6 +45,7 @@ from shapely.ops import unary_union
 import yaml
 
 
+DEFAULT_DATA_DIR = Path(__file__).resolve().parent / "data"
 OVERPASS_ENDPOINTS = [
     "https://overpass-api.de/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
@@ -63,7 +57,6 @@ ESRI_TILE_URL = (
 )
 WEBMERCATOR_HALF_CIRCUMFERENCE = 20037508.342789244
 EARTH_SEARCH_URL = "https://earth-search.aws.element84.com/v1"
-EXCLUDED_PISTE_IDS = {757457627}
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -136,7 +129,11 @@ def rasterize_geoms(
 ) -> np.ndarray:
     if gdf.empty:
         return np.zeros(shape, dtype=bool)
-    geoms = [g.buffer(buffer_m) if buffer_m > 0 else g for g in gdf.geometry if g is not None and not g.is_empty]
+    geoms = [
+        g.buffer(buffer_m) if buffer_m > 0 else g
+        for g in gdf.geometry
+        if g is not None and not g.is_empty
+    ]
     if not geoms:
         return np.zeros(shape, dtype=bool)
     return (
@@ -152,11 +149,12 @@ def rasterize_geoms(
     )
 
 
-# ---------------------------------------------------------------------------
-# Stage 1: OpenStreetMap Vector Extraction & Trostian ROI Definition
-# ---------------------------------------------------------------------------
-
-def fetch_overpass(bbox_swne: list[float], cache_path: Path, refresh: bool = False) -> dict[str, Any]:
+def fetch_overpass(
+    bbox_swne: list[float],
+    cache_path: Path,
+    user_agent: str = "TerrainBuilder/1.0",
+    refresh: bool = False,
+) -> dict[str, Any]:
     if cache_path.exists() and not refresh:
         print(f"[OSM] Using cached Overpass JSON: {cache_path}")
         return json.loads(cache_path.read_text(encoding="utf-8"))
@@ -186,7 +184,7 @@ def fetch_overpass(bbox_swne: list[float], cache_path: Path, refresh: bool = Fal
             resp = requests.post(
                 endpoint,
                 data={"data": query},
-                headers={"User-Agent": "Trostian3DSim/1.0"},
+                headers={"User-Agent": user_agent},
                 timeout=95,
             )
             resp.raise_for_status()
@@ -202,15 +200,26 @@ def fetch_overpass(bbox_swne: list[float], cache_path: Path, refresh: bool = Fal
     raise RuntimeError(f"All Overpass endpoints failed: {last_err}")
 
 
-def step1_osm_roi(cfg: dict[str, Any], cfg_path: Path, refresh_osm: bool) -> dict[str, gpd.GeoDataFrame]:
+def step1_osm_roi(
+    cfg: dict[str, Any],
+    cfg_path: Path | None,
+    data_dir: Path,
+    refresh_osm: bool,
+) -> dict[str, gpd.GeoDataFrame]:
     target_crs = cfg["project"]["crs"]
     gem_res = float(cfg["project"]["gem15_resolution_m"])
     target_res = float(cfg["project"]["target_resolution_m"])
     margin_m = float(cfg["osm"]["roi_margin_m"])
     max_lift_dist = float(cfg["osm"]["max_lift_dist_from_summit_m"])
+    user_agent = f"{cfg['project'].get('name', 'TerrainBuilder')}/1.0"
 
-    osm_dir = Path("data/raw/osm")
-    raw = fetch_overpass(cfg["osm"]["search_bbox_wgs84"], osm_dir / "overpass_raw.json", refresh=refresh_osm)
+    osm_dir = data_dir / "raw" / "osm"
+    raw = fetch_overpass(
+        cfg["osm"]["search_bbox_wgs84"],
+        osm_dir / "overpass_raw.json",
+        user_agent=user_agent,
+        refresh=refresh_osm,
+    )
 
     nodes: dict[int, tuple[float, float, dict[str, Any]]] = {}
     ways: dict[int, dict[str, Any]] = {}
@@ -237,7 +246,12 @@ def step1_osm_roi(cfg: dict[str, Any], cfg_path: Path, refresh_osm: bool) -> dic
 
     for nid, (lon, lat, tags) in nodes.items():
         if tags.get("natural") == "peak":
-            peaks.append({"osm_id": nid, "name": tags.get("name", tags.get("name:en", "")), "ele": tags.get("ele", ""), "geometry": Point(lon, lat)})
+            peaks.append({
+                "osm_id": nid,
+                "name": tags.get("name", tags.get("name:en", "")),
+                "ele": tags.get("ele", ""),
+                "geometry": Point(lon, lat),
+            })
 
     for wid, way_el in ways.items():
         tags = way_el.get("tags", {})
@@ -257,14 +271,37 @@ def step1_osm_roi(cfg: dict[str, Any], cfg_path: Path, refresh_osm: bool) -> dic
             })
         if "piste:type" in tags:
             geom = Polygon(coords) if (is_closed and tags.get("area") == "yes") else LineString(coords)
-            pistes.append({"osm_id": wid, "piste_type": tags["piste:type"], "difficulty": tags.get("piste:difficulty", ""), "name": tags.get("name", tags.get("piste:name", "")), "ref": tags.get("ref", ""), "geometry": geom})
+            pistes.append({
+                "osm_id": wid,
+                "piste_type": tags["piste:type"],
+                "difficulty": tags.get("piste:difficulty", ""),
+                "name": tags.get("name", tags.get("piste:name", "")),
+                "ref": tags.get("ref", ""),
+                "geometry": geom,
+            })
             piste_ids_seen.add(wid)
         if "building" in tags and is_closed:
-            buildings.append({"osm_id": wid, "building": tags["building"], "name": tags.get("name", ""), "geometry": Polygon(coords)})
+            buildings.append({
+                "osm_id": wid,
+                "building": tags["building"],
+                "name": tags.get("name", ""),
+                "geometry": Polygon(coords),
+            })
         if "highway" in tags:
-            roads.append({"osm_id": wid, "highway": tags["highway"], "name": tags.get("name", ""), "surface": tags.get("surface", ""), "geometry": LineString(coords)})
+            roads.append({
+                "osm_id": wid,
+                "highway": tags["highway"],
+                "name": tags.get("name", ""),
+                "surface": tags.get("surface", ""),
+                "geometry": LineString(coords),
+            })
         if "waterway" in tags:
-            waterways.append({"osm_id": wid, "waterway": tags["waterway"], "name": tags.get("name", ""), "geometry": LineString(coords)})
+            waterways.append({
+                "osm_id": wid,
+                "waterway": tags["waterway"],
+                "name": tags.get("name", ""),
+                "geometry": LineString(coords),
+            })
 
     for rel in relations:
         tags = rel.get("tags", {})
@@ -278,7 +315,14 @@ def step1_osm_roi(cfg: dict[str, Any], cfg_path: Path, refresh_osm: bool) -> dic
                     mlines.append(LineString(c))
                     piste_ids_seen.add(m["ref"])
         if mlines:
-            pistes.append({"osm_id": rel["id"], "piste_type": tags["piste:type"], "difficulty": tags.get("piste:difficulty", ""), "name": tags.get("name", tags.get("piste:name", "")), "ref": tags.get("ref", ""), "geometry": mlines[0] if len(mlines) == 1 else MultiLineString(mlines)})
+            pistes.append({
+                "osm_id": rel["id"],
+                "piste_type": tags["piste:type"],
+                "difficulty": tags.get("piste:difficulty", ""),
+                "name": tags.get("name", tags.get("piste:name", "")),
+                "ref": tags.get("ref", ""),
+                "geometry": mlines[0] if len(mlines) == 1 else MultiLineString(mlines),
+            })
 
     g_lifts = make_gdf(lift_lines)
     g_pistes = make_gdf(pistes)
@@ -296,16 +340,26 @@ def step1_osm_roi(cfg: dict[str, Any], cfg_path: Path, refresh_osm: bool) -> dic
             summit_pt = g_peaks.loc[d_pk.idxmin()].geometry
 
     g_lifts["min_dist_summit_m"] = g_lifts.geometry.distance(summit_pt)
-    lifts_trostian = g_lifts[g_lifts["min_dist_summit_m"] <= max_lift_dist].copy()
-    lifts_union = unary_union(lifts_trostian.geometry.values)
-    g_pistes["is_trostian"] = (g_pistes.geometry.distance(lifts_union) <= 400.0) | (g_pistes.geometry.distance(summit_pt) <= 1800.0)
-    pistes_trostian = g_pistes[g_pistes["is_trostian"]]
+    lifts_resort = g_lifts[g_lifts["min_dist_summit_m"] <= max_lift_dist].copy()
+    if not lifts_resort.empty:
+        lifts_union = unary_union(lifts_resort.geometry.values)
+        g_pistes["is_in_resort"] = (
+            (g_pistes.geometry.distance(lifts_union) <= 400.0)
+            | (g_pistes.geometry.distance(summit_pt) <= 1800.0)
+        )
+    else:
+        g_pistes["is_in_resort"] = g_pistes.geometry.distance(summit_pt) <= 1800.0
+    pistes_resort = g_pistes[g_pistes["is_in_resort"]]
 
-    b = unary_union(list(lifts_trostian.geometry.values) + [summit_pt] + list(pistes_trostian.geometry.values)).bounds
-    rminx = math.floor((b[0] - margin_m) / gem_res) * gem_res
-    rminy = math.floor((b[1] - margin_m) / gem_res) * gem_res
-    rmaxx = math.ceil((b[2] + margin_m) / gem_res) * gem_res
-    rmaxy = math.ceil((b[3] + margin_m) / gem_res) * gem_res
+    geom_pool = list(lifts_resort.geometry.values) + [summit_pt] + list(pistes_resort.geometry.values)
+    if cfg.get("roi", {}).get("utm_bbox") and cfg["osm"].get("use_fixed_roi_bbox", False):
+        rminx, rminy, rmaxx, rmaxy = [float(v) for v in cfg["roi"]["utm_bbox"]]
+    else:
+        b = unary_union(geom_pool).bounds
+        rminx = math.floor((b[0] - margin_m) / gem_res) * gem_res
+        rminy = math.floor((b[1] - margin_m) / gem_res) * gem_res
+        rmaxx = math.ceil((b[2] + margin_m) / gem_res) * gem_res
+        rmaxy = math.ceil((b[3] + margin_m) / gem_res) * gem_res
     w_m, h_m = rmaxx - rminx, rmaxy - rminy
 
     to_wgs = Transformer.from_crs(target_crs, "EPSG:4326", always_xy=True)
@@ -318,25 +372,32 @@ def step1_osm_roi(cfg: dict[str, Any], cfg_path: Path, refresh_osm: bool) -> dic
         "height_m": float(h_m),
         "grid_3m_shape": [int(round(h_m / target_res)), int(round(w_m / target_res))],
     }
-    save_config(cfg, cfg_path)
+    if cfg_path is not None:
+        save_config(cfg, cfg_path)
 
     osm_dir.mkdir(parents=True, exist_ok=True)
-    lifts_trostian.to_file(osm_dir / "lifts_trostian.geojson", driver="GeoJSON")
+    roi_name = f"{cfg['project'].get('name', 'terrain').lower()}_roi"
+    lifts_resort.to_file(osm_dir / "lifts.geojson", driver="GeoJSON")
     g_pistes.to_file(osm_dir / "pistes.geojson", driver="GeoJSON")
     g_peaks.to_file(osm_dir / "peaks.geojson", driver="GeoJSON")
     g_blds.to_file(osm_dir / "buildings.geojson", driver="GeoJSON")
     g_roads.to_file(osm_dir / "roads.geojson", driver="GeoJSON")
     g_water.to_file(osm_dir / "waterways.geojson", driver="GeoJSON")
-    g_roi = gpd.GeoDataFrame([{"name": "trostian_roi", "width_m": w_m, "height_m": h_m, "geometry": box(rminx, rminy, rmaxx, rmaxy)}], crs=target_crs)
+    g_roi = gpd.GeoDataFrame(
+        [{"name": roi_name, "width_m": w_m, "height_m": h_m, "geometry": box(rminx, rminy, rmaxx, rmaxy)}],
+        crs=target_crs,
+    )
     g_roi.to_file(osm_dir / "roi.geojson", driver="GeoJSON")
 
-    print(f"[OSM] ROI {w_m:.0f}x{h_m:.0f} m ({cfg['roi']['grid_3m_shape'][1]}x{cfg['roi']['grid_3m_shape'][0]} px @ 3m), {len(lifts_trostian)} lifts")
-    return {"lifts": lifts_trostian, "pistes": pistes_trostian, "buildings": g_blds, "roads": g_roads, "waterways": g_water}
+    print(f"[OSM] ROI {w_m:.0f}x{h_m:.0f} m ({cfg['roi']['grid_3m_shape'][1]}x{cfg['roi']['grid_3m_shape'][0]} px @ 3m), {len(lifts_resort)} lifts")
+    return {
+        "lifts": lifts_resort,
+        "pistes": pistes_resort,
+        "buildings": g_blds,
+        "roads": g_roads,
+        "waterways": g_water,
+    }
 
-
-# ---------------------------------------------------------------------------
-# Stage 2 & 3: GEM-15 Stream-Crop + Esri & Sentinel-2 Imagery
-# ---------------------------------------------------------------------------
 
 def fetch_gem15_buffered(cfg: dict[str, Any]) -> dict[str, Any]:
     rminx, rminy, rmaxx, rmaxy = [float(v) for v in cfg["roi"]["utm_bbox"]]
@@ -396,7 +457,12 @@ def _tile_bounds_3857(xtile: int, ytile: int, zoom: int) -> tuple[float, float, 
     return minx, maxy - ts, minx + ts, maxy
 
 
-def fetch_esri_mosaic_3857(utm_bounds: tuple[float, float, float, float], crs: Any, zoom: int = 16) -> tuple[np.ndarray, rasterio.Affine]:
+def fetch_esri_mosaic_3857(
+    utm_bounds: tuple[float, float, float, float],
+    crs: Any,
+    zoom: int = 16,
+    user_agent: str = "TerrainBuilder/1.0",
+) -> tuple[np.ndarray, rasterio.Affine]:
     to_wgs = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
     minx, miny, maxx, maxy = utm_bounds
     corners = [to_wgs.transform(x, y) for x in (minx, maxx) for y in (miny, maxy)]
@@ -408,7 +474,7 @@ def fetch_esri_mosaic_3857(utm_bounds: tuple[float, float, float, float], crs: A
 
     canvas = np.zeros((ny * 256, nx * 256, 3), dtype=np.uint8)
     sess = requests.Session()
-    sess.headers.update({"User-Agent": "Trostian3DSim/1.0"})
+    sess.headers.update({"User-Agent": user_agent})
 
     def get_tile(ix: int, iy: int, tx: int, ty: int) -> tuple[int, int, np.ndarray]:
         for att in range(3):
@@ -422,7 +488,11 @@ def fetch_esri_mosaic_3857(utm_bounds: tuple[float, float, float, float], crs: A
         raise RuntimeError("Unreachable")
 
     with ThreadPoolExecutor(max_workers=8) as ex:
-        futs = [ex.submit(get_tile, ix, iy, tx, ty) for ix, tx in enumerate(range(x_min, x_max + 1)) for iy, ty in enumerate(range(y_min, y_max + 1))]
+        futs = [
+            ex.submit(get_tile, ix, iy, tx, ty)
+            for ix, tx in enumerate(range(x_min, x_max + 1))
+            for iy, ty in enumerate(range(y_min, y_max + 1))
+        ]
         for fut in as_completed(futs):
             ix, iy, arr = fut.result()
             canvas[iy * 256:(iy + 1) * 256, ix * 256:(ix + 1) * 256] = arr
@@ -432,7 +502,14 @@ def fetch_esri_mosaic_3857(utm_bounds: tuple[float, float, float, float], crs: A
     return np.moveaxis(canvas, -1, 0), from_bounds(sminx, sminy, smaxx, smaxy, nx * 256, ny * 256)
 
 
-def _read_s2_asset(href: str, dst_shape: tuple[int, int], dst_tf: rasterio.Affine, dst_crs: Any, resampling: Resampling, asset_obj: Any = None) -> np.ndarray:
+def _read_s2_asset(
+    href: str,
+    dst_shape: tuple[int, int],
+    dst_tf: rasterio.Affine,
+    dst_crs: Any,
+    resampling: Resampling,
+    asset_obj: Any = None,
+) -> np.ndarray:
     url = f"/vsicurl/{href}" if not href.startswith("/vsicurl/") else href
     scale, offset = 0.0001, 0.0
     if asset_obj is not None:
@@ -454,17 +531,39 @@ def _read_s2_asset(href: str, dst_shape: tuple[int, int], dst_tf: rasterio.Affin
         refl = np.where(raw == 0, np.nan, raw.astype(np.float32) * scale)
     refl = np.clip(refl, 0.0, 1.5)
     out = np.full(dst_shape, np.nan, dtype=np.float32)
-    reproject(refl, out, src_transform=src_tf, src_crs=src_crs, dst_transform=dst_tf, dst_crs=dst_crs, resampling=resampling, src_nodata=np.nan, dst_nodata=np.nan)
+    reproject(
+        refl,
+        out,
+        src_transform=src_tf,
+        src_crs=src_crs,
+        dst_transform=dst_tf,
+        dst_crs=dst_crs,
+        resampling=resampling,
+        src_nodata=np.nan,
+        dst_nodata=np.nan,
+    )
     return out
 
 
-def fetch_sentinel2_cues(wgs_bbox: list[float], shape_3_buf: tuple[int, int], tf_3_buf: rasterio.Affine, crs: Any) -> dict[str, Any]:
+def fetch_sentinel2_cues(
+    wgs_bbox: list[float],
+    shape_3_buf: tuple[int, int],
+    tf_3_buf: rasterio.Affine,
+    crs: Any,
+) -> dict[str, Any]:
     s, w, n, e = wgs_bbox
     cat = Client.open(EARTH_SEARCH_URL)
     with rasterio.Env(GDAL_DISABLE_READDIR_ON_OPEN="EMPTY_DIR", CPL_VSIL_CURL_ALLOWED_EXTENSIONS=".tif", GDAL_HTTP_MULTIRANGE="YES"):
-        # Summer scene -> NDVI
-        q_sum = cat.search(collections=["sentinel-2-l2a"], bbox=[w, s, e, n], datetime="2024-06-01/2025-09-30", query={"eo:cloud_cover": {"lt": 12}})
-        sum_items = sorted([it for it in q_sum.items() if it.datetime.month in (6, 7, 8, 9)], key=lambda it: (0 if it.datetime.month in (7, 8) else 1, it.properties.get("eo:cloud_cover", 100)))
+        q_sum = cat.search(
+            collections=["sentinel-2-l2a"],
+            bbox=[w, s, e, n],
+            datetime="2024-06-01/2025-09-30",
+            query={"eo:cloud_cover": {"lt": 12}},
+        )
+        sum_items = sorted(
+            [it for it in q_sum.items() if it.datetime.month in (6, 7, 8, 9)],
+            key=lambda it: (0 if it.datetime.month in (7, 8) else 1, it.properties.get("eo:cloud_cover", 100)),
+        )
         sum_item = sum_items[0]
         for it in sum_items[:8]:
             scl = _read_s2_asset(it.assets["scl"].href, shape_3_buf, tf_3_buf, crs, Resampling.nearest)
@@ -475,9 +574,19 @@ def fetch_sentinel2_cues(wgs_bbox: list[float], shape_3_buf: tuple[int, int], tf
         s2_nir = _read_s2_asset(sum_item.assets["nir"].href, shape_3_buf, tf_3_buf, crs, Resampling.bilinear, sum_item.assets["nir"])
         ndvi_sum = np.nan_to_num((s2_nir - s2_red) / (s2_nir + s2_red + 1e-6), nan=0.0).clip(-1.0, 1.0).astype(np.float32)
 
-        # Winter scene -> open-slope snow luminance + sun geometry for Shape-from-Shading
-        q_win = cat.search(collections=["sentinel-2-l2a"], bbox=[w, s, e, n], datetime="2022-12-01/2026-03-20", query={"eo:cloud_cover": {"lt": 20}})
-        win_items = sorted([it for it in q_win.items() if it.datetime.month in (12, 1, 2, 3)], key=lambda it: (round(it.properties.get("eo:cloud_cover", 100) / 3.0), -float(it.properties.get("s2:snow_ice_percentage", 0.0))))
+        q_win = cat.search(
+            collections=["sentinel-2-l2a"],
+            bbox=[w, s, e, n],
+            datetime="2022-12-01/2026-03-20",
+            query={"eo:cloud_cover": {"lt": 20}},
+        )
+        win_items = sorted(
+            [it for it in q_win.items() if it.datetime.month in (12, 1, 2, 3)],
+            key=lambda it: (
+                round(it.properties.get("eo:cloud_cover", 100) / 3.0),
+                -float(it.properties.get("s2:snow_ice_percentage", 0.0)),
+            ),
+        )
         best_win, best_score = win_items[0], -1.0
         for it in win_items[:12]:
             scl = _read_s2_asset(it.assets["scl"].href, shape_3_buf, tf_3_buf, crs, Resampling.nearest)
@@ -505,11 +614,14 @@ def fetch_sentinel2_cues(wgs_bbox: list[float], shape_3_buf: tuple[int, int], tf
     }
 
 
-# ---------------------------------------------------------------------------
-# Stage 4: Mass-Conserving 15m -> 3m DTM Upscaling & Traverse Sculpting
-# ---------------------------------------------------------------------------
-
-def project_mass_conserving(dtm_3m: np.ndarray, dtm_15m: np.ndarray, tf15: rasterio.Affine, tf3: rasterio.Affine, crs: Any, passes: int = 3) -> np.ndarray:
+def project_mass_conserving(
+    dtm_3m: np.ndarray,
+    dtm_15m: np.ndarray,
+    tf15: rasterio.Affine,
+    tf3: rasterio.Affine,
+    crs: Any,
+    passes: int = 3,
+) -> np.ndarray:
     out = dtm_3m.astype(np.float32).copy()
     h15, w15 = dtm_15m.shape
     for _ in range(passes):
@@ -519,7 +631,13 @@ def project_mass_conserving(dtm_3m: np.ndarray, dtm_15m: np.ndarray, tf15: raste
     return out
 
 
-def joint_bilateral_filter(guide: np.ndarray, src: np.ndarray, radius: int = 3, sigma_s: float = 2.5, sigma_r: float = 0.07) -> np.ndarray:
+def joint_bilateral_filter(
+    guide: np.ndarray,
+    src: np.ndarray,
+    radius: int = 3,
+    sigma_s: float = 2.5,
+    sigma_r: float = 0.07,
+) -> np.ndarray:
     h, w = src.shape
     g_pad, s_pad = np.pad(guide, radius, mode="edge"), np.pad(src, radius, mode="edge")
     num, den = np.zeros((h, w), dtype=np.float32), np.zeros((h, w), dtype=np.float32)
@@ -535,18 +653,34 @@ def joint_bilateral_filter(guide: np.ndarray, src: np.ndarray, radius: int = 3, 
     return num / np.maximum(den, 1e-6)
 
 
-def frankot_chellappa(dx_east: np.ndarray, dy_south: np.ndarray, res: float = 3.0, reg: float = 2e-3) -> np.ndarray:
+def frankot_chellappa(
+    dx_east: np.ndarray,
+    dy_south: np.ndarray,
+    res: float = 3.0,
+    reg: float = 2e-3,
+) -> np.ndarray:
     h, w = dx_east.shape
     pdx, pdy = np.pad(dx_east, ((0, h), (0, w)), mode="reflect"), np.pad(dy_south, ((0, h), (0, w)), mode="reflect")
     ph, pw = pdx.shape
     wx, wy = 2.0 * np.pi * np.fft.fftfreq(pw, d=res)[None, :], 2.0 * np.pi * np.fft.fftfreq(ph, d=res)[:, None]
-    F_z = (-1j * wx * np.fft.fft2(pdx) - 1j * wy * np.fft.fft2(pdy)) / (wx ** 2 + wy ** 2 + reg)
-    F_z[0, 0] = 0.0
-    return np.real(np.fft.ifft2(F_z))[:h, :w].astype(np.float32)
+    f_z = (-1j * wx * np.fft.fft2(pdx) - 1j * wy * np.fft.fft2(pdy)) / (wx ** 2 + wy ** 2 + reg)
+    f_z[0, 0] = 0.0
+    return np.real(np.fft.ifft2(f_z))[:h, :w].astype(np.float32)
 
 
-def sculpt_traverses(dem: np.ndarray, tf: rasterio.Affine, pistes: gpd.GeoDataFrame, roads: gpd.GeoDataFrame) -> np.ndarray:
-    """Identify contour-following horizontal ski traverses (incl. 'Труба') and sculpt clean U-benches."""
+def sculpt_traverses(
+    dem: np.ndarray,
+    tf: rasterio.Affine,
+    pistes: gpd.GeoDataFrame,
+    roads: gpd.GeoDataFrame,
+    exclude_piste_ids: set[int] | None = None,
+    force_piste_ids: set[int] | None = None,
+    force_road_ids: set[int] | None = None,
+) -> np.ndarray:
+    """Identify contour-following horizontal ski traverses and sculpt clean U-benches."""
+    excl = exclude_piste_ids or set()
+    f_pistes = force_piste_ids or set()
+    f_roads = force_road_ids or set()
     h, w = dem.shape
     dy, dx = np.gradient(dem, 3.0, 3.0)
     slope_mag = np.hypot(dx, dy)
@@ -555,13 +689,11 @@ def sculpt_traverses(dem: np.ndarray, tf: rasterio.Affine, pistes: gpd.GeoDataFr
     for _, r in pistes.iterrows():
         if r.geometry.geom_type == "LineString":
             oid = int(r["osm_id"])
-            if oid in EXCLUDED_PISTE_IDS or str(r.get("difficulty", "") or "") == "freeride":
+            if oid in excl or str(r.get("difficulty", "") or "") == "freeride":
                 continue
-            name = str(r.get("name", "") or "")
-            force = ("Чайник" in name) or (oid in {667441494, 761914589})
-            cand_lines.append((r.geometry, force))
+            cand_lines.append((r.geometry, oid in f_pistes))
     for _, r in roads.iterrows():
-        if r.geometry.geom_type == "LineString" and int(r["osm_id"]) in {187785546, 190913108}:
+        if r.geometry.geom_type == "LineString" and int(r["osm_id"]) in f_roads:
             cand_lines.append((r.geometry, True))
 
     pts_x, pts_y, pts_z, pts_w = [], [], [], []
@@ -625,37 +757,37 @@ def sculpt_traverses(dem: np.ndarray, tf: rasterio.Affine, pistes: gpd.GeoDataFr
     return ((1.0 - bw) * dem + bw * z_bench).astype(np.float32)
 
 
-# ---------------------------------------------------------------------------
-# End-to-End Orchestration
-# ---------------------------------------------------------------------------
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description="Build 3 m heightmap and forest rasters for Trostian Web Sim.")
-    parser.add_argument("--config", type=Path, default=Path("config.yaml"))
-    parser.add_argument("--refresh-osm", action="store_true", help="Re-query Overpass API even if cached JSON exists.")
-    parser.add_argument("--keep-interim", action="store_true", help="Keep temporary intermediate files in data/_tmp_build/.")
-    parser.add_argument("--export-web", action="store_true", help="Also run prepare_web_sim.py after generating heightmaps.")
-    args = parser.parse_args()
-
-    cfg = load_config(args.config)
+def run_heightmaps(
+    cfg: dict[str, Any],
+    cfg_path: Path | None,
+    data_dir: Path,
+    refresh_osm: bool = False,
+    keep_interim: bool = False,
+) -> dict[str, Path]:
     gem_res = float(cfg["project"]["gem15_resolution_m"])
     target_res = float(cfg["project"]["target_resolution_m"])
     buf_m = float(cfg["project"]["buffer_m"])
-    tmp_dir = Path("data/_tmp_build")
-    proc_dir = Path("data/processed")
+    osm_cfg = cfg.get("osm", {})
+    exclude_piste_ids = {int(x) for x in osm_cfg.get("exclude_piste_ids", [])}
+    force_piste_ids = {int(x) for x in osm_cfg.get("force_traverse_piste_ids", [])}
+    force_road_ids = {int(x) for x in osm_cfg.get("force_traverse_road_ids", [])}
+    do_sculpt = bool(osm_cfg.get("sculpt_traverses", True))
+    user_agent = f"{cfg['project'].get('name', 'TerrainBuilder')}/1.0"
+
+    tmp_dir = data_dir / "_tmp_build"
+    proc_dir = data_dir / "processed"
     tmp_dir.mkdir(parents=True, exist_ok=True)
     proc_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        # 1. OSM & ROI
-        osm = step1_osm_roi(cfg, args.config, args.refresh_osm)
-        osm["pistes"] = osm["pistes"][~osm["pistes"]["osm_id"].isin(EXCLUDED_PISTE_IDS)].copy()
+        osm = step1_osm_roi(cfg, cfg_path, data_dir, refresh_osm)
+        if exclude_piste_ids:
+            osm["pistes"] = osm["pistes"][~osm["pistes"]["osm_id"].isin(exclude_piste_ids)].copy()
         pistes_cleared = osm["pistes"][osm["pistes"]["difficulty"] != "freeride"].copy()
 
-        # 2. GEM-15 stream crop
         gem = fetch_gem15_buffered(cfg)
         crs = gem["crs"]
-        scale_r = int(round(gem_res / target_res))  # 5
+        scale_r = int(round(gem_res / target_res))
         h15_b, w15_b = gem["dtm_b"].shape
         h3_b, w3_b = h15_b * scale_r, w15_b * scale_r
         tf_3_buf = from_bounds(*gem["buf_bounds"], w3_b, h3_b)
@@ -665,16 +797,16 @@ def main() -> None:
         h1_r, w1_r = gem["h15_roi"] * 15, gem["w15_roi"] * 15
         tf_1_roi = from_bounds(*gem["roi_bounds"], w1_r, h1_r)
 
-        # 3. Esri RGB + Sentinel-2 cues
-        esri_src, esri_tf = fetch_esri_mosaic_3857(gem["buf_bounds"], crs, zoom=16)
+        esri_src, esri_tf = fetch_esri_mosaic_3857(gem["buf_bounds"], crs, zoom=16, user_agent=user_agent)
         esri_3_buf = warp_grid(esri_src, esri_tf, "EPSG:3857", (h3_b, w3_b), tf_3_buf, crs, Resampling.bilinear)
         esri_1_roi = warp_grid(esri_src, esri_tf, "EPSG:3857", (h1_r, w1_r), tf_1_roi, crs, Resampling.lanczos)
         write_tif(tmp_dir / "esri_rgb_3m_buf.tif", esri_3_buf, tf_3_buf, crs, "uint8")
         s2 = fetch_sentinel2_cues(cfg["roi"]["wgs84_bbox"], (h3_b, w3_b), tf_3_buf, crs)
 
-        # Preliminary bare-ground vs forest masks on buffered 3 m grid
         dy15, dx15 = np.gradient(gem["dtm_b"], gem_res, gem_res)
-        sig_veg_15 = np.sqrt(np.maximum(0.0, gem["std_b"] ** 2 - ((gem_res / math.sqrt(12.0)) * np.hypot(dx15, dy15)) ** 2)).astype(np.float32)
+        sig_veg_15 = np.sqrt(
+            np.maximum(0.0, gem["std_b"] ** 2 - ((gem_res / math.sqrt(12.0)) * np.hypot(dx15, dy15)) ** 2)
+        ).astype(np.float32)
         chm95_15 = np.clip(gem["p95_b"] - gem["dtm_b"], 0.0, 40.0).astype(np.float32)
         chm_m_15 = np.clip(gem["dsm_b"] - gem["dtm_b"], 0.0, 35.0).astype(np.float32)
         chm50_15 = np.clip(gem["p50_b"] - gem["dtm_b"], 0.0, 35.0).astype(np.float32)
@@ -685,7 +817,11 @@ def main() -> None:
 
         rgb_f = esri_3_buf.astype(np.float32) / 255.0
         esri_lum = 0.299 * rgb_f[0] + 0.587 * rgb_f[1] + 0.114 * rgb_f[2]
-        esri_tex = np.clip(np.sqrt(np.maximum(0.0, uniform_filter(esri_lum ** 2, 5) - uniform_filter(esri_lum, 5) ** 2)) / 0.07, 0.0, 1.0)
+        esri_tex = np.clip(
+            np.sqrt(np.maximum(0.0, uniform_filter(esri_lum ** 2, 5) - uniform_filter(esri_lum, 5) ** 2)) / 0.07,
+            0.0,
+            1.0,
+        )
         s_esri_pre = 0.6 * np.clip((0.46 - esri_lum) / 0.24, 0.0, 1.0) + 0.4 * esri_tex
 
         m_blds_b = rasterize_geoms(osm["buildings"], 5.0, (h3_b, w3_b), tf_3_buf)
@@ -703,12 +839,17 @@ def main() -> None:
             + 0.10 * s_esri_pre
         )
         excl_b = m_blds_b | m_lifts_b | m_pistes_b | m_roads_b
-        fm_pre = ((fp_pre >= 0.42) & (chm95_3b >= 2.5) & (~excl_b))
+        fm_pre = (fp_pre >= 0.42) & (chm95_3b >= 2.5) & (~excl_b)
         fm_pre = (binary_closing(binary_opening(fm_pre, structure=np.ones((3, 3))), structure=np.ones((3, 3))) & (~excl_b)).astype(np.float32)
 
-        # 4. Mass-conserving DTM Upscaling (Tier 1 -> Tier 2 -> Tier 3 SfS) + Traverse Sculpting
         print("[DTM] Running mass-conserving 15m -> 3m upscaling...")
-        t1_b = project_mass_conserving(warp_grid(gem["dtm_b"], gem["tf_buf"], crs, (h3_b, w3_b), tf_3_buf, crs, Resampling.cubic), gem["dtm_b"], gem["tf_buf"], tf_3_buf, crs)
+        t1_b = project_mass_conserving(
+            warp_grid(gem["dtm_b"], gem["tf_buf"], crs, (h3_b, w3_b), tf_3_buf, crs, Resampling.cubic),
+            gem["dtm_b"],
+            gem["tf_buf"],
+            tf_3_buf,
+            crs,
+        )
         open_smooth = gaussian_filter(1.0 - fm_pre, sigma=2.0)
         hp1 = t1_b - gaussian_filter(t1_b, sigma=4.0)
         delta_g = (joint_bilateral_filter(esri_lum, hp1) - hp1) * open_smooth * 0.75
@@ -723,22 +864,47 @@ def main() -> None:
         i_obs = np.clip(s2["snow_lum"] + 0.15 * (esri_lum - gaussian_filter(esri_lum, sigma=4.0)), 0.0, 1.2)
         snow_mask = gaussian_filter(open_smooth * np.clip((s2["snow_lum"] - 0.30) / 0.25, 0.0, 1.0), sigma=1.5)
         fit = snow_mask > 0.65
-        a_alb, b_alb = np.linalg.lstsq(np.vstack([i_sim[fit], np.ones(fit.sum())]).T, i_obs[fit], rcond=None)[0] if fit.sum() > 500 else (0.6, 0.1)
+        a_alb, b_alb = (
+            np.linalg.lstsq(np.vstack([i_sim[fit], np.ones(fit.sum())]).T, i_obs[fit], rcond=None)[0]
+            if fit.sum() > 500
+            else (0.6, 0.1)
+        )
         a_alb = float(np.clip(a_alb, 0.25, 1.5))
-        di_hp = np.clip(((i_obs - (a_alb * i_sim + b_alb)) / a_alb) - gaussian_filter((i_obs - (a_alb * i_sim + b_alb)) / a_alb, sigma=6.0), -0.35, 0.35) * snow_mask
+        di_hp = (
+            np.clip(
+                ((i_obs - (a_alb * i_sim + b_alb)) / a_alb)
+                - gaussian_filter((i_obs - (a_alb * i_sim + b_alb)) / a_alb, sigma=6.0),
+                -0.35,
+                0.35,
+            )
+            * snow_mask
+        )
         dz_sfs = frankot_chellappa(0.85 * di_hp * sx_s, -0.85 * di_hp * sy_s, res=3.0, reg=2e-3)
         dz_sfs = np.clip(dz_sfs - gaussian_filter(dz_sfs, sigma=6.0), -2.0, 2.0) * snow_mask
         t3_b = project_mass_conserving(t2_b + dz_sfs, gem["dtm_b"], gem["tf_buf"], tf_3_buf, crs)
 
         sl_r = slice(pad_3, h3_b - pad_3)
         sl_c = slice(pad_3, w3_b - pad_3)
-        dtm_3_roi = sculpt_traverses(t3_b[sl_r, sl_c], tf_3_roi, osm["pistes"], osm["roads"])
-        write_tif(proc_dir / "dtm_3m.tif", dtm_3_roi, tf_3_roi, crs, "float32", nodata=np.nan)
+        dtm_roi_raw = t3_b[sl_r, sl_c]
+        dtm_3_roi = (
+            sculpt_traverses(
+                dtm_roi_raw,
+                tf_3_roi,
+                osm["pistes"],
+                osm["roads"],
+                exclude_piste_ids=exclude_piste_ids,
+                force_piste_ids=force_piste_ids,
+                force_road_ids=force_road_ids,
+            )
+            if do_sculpt
+            else dtm_roi_raw.astype(np.float32)
+        )
+        dtm_out = proc_dir / "dtm_3m.tif"
+        write_tif(dtm_out, dtm_3_roi, tf_3_roi, crs, "float32", nodata=np.nan)
         blk = dtm_3_roi.reshape(gem["h15_roi"], 5, gem["w15_roi"], 5).mean(axis=(1, 3))
         rmse = float(np.sqrt(np.mean((blk - gem["dtm_roi"]) ** 2)))
-        print(f"[DTM] Saved data/processed/dtm_3m.tif | range={dtm_3_roi.min():.1f}..{dtm_3_roi.max():.1f}m | mass_RMSE={rmse:.4f}m")
+        print(f"[DTM] Saved {dtm_out} | range={dtm_3_roi.min():.1f}..{dtm_3_roi.max():.1f}m | mass_RMSE={rmse:.4f}m")
 
-        # 5. Forest Input Rasters (3 m)
         print("[FOREST] Computing 3 m tree_mask, canopy_height, canopy_density...")
         chm95_r = warp_grid(chm95_15, gem["tf_buf"], crs, (h3_r, w3_r), tf_3_roi, crs)
         chm_m_r = warp_grid(chm_m_15, gem["tf_buf"], crs, (h3_r, w3_r), tf_3_roi, crs)
@@ -763,7 +929,11 @@ def main() -> None:
             1.0,
         ).astype(np.float32)
 
-        ski_tracks = osm["roads"][osm["roads"]["osm_id"].isin([187785546, 190913108])]
+        ski_tracks = (
+            osm["roads"][osm["roads"]["osm_id"].isin(force_road_ids)]
+            if force_road_ids
+            else osm["roads"].iloc[0:0]
+        )
         excl_r = (
             rasterize_geoms(osm["buildings"], 4.0, (h3_r, w3_r), tf_3_roi)
             | rasterize_geoms(osm["lifts"], 5.0, (h3_r, w3_r), tf_3_roi)
@@ -778,18 +948,42 @@ def main() -> None:
         dark_dens = np.clip(1.0 - s_snow_open, 0.25, 1.0)
         canopy_density = np.where(tree_mask > 0, np.clip(0.55 * fill_ratio + 0.45 * dark_dens, 0.15, 1.0), 0.0).astype(np.float32)
 
-        write_tif(proc_dir / "tree_mask_3m.tif", tree_mask, tf_3_roi, crs, "uint8")
-        write_tif(proc_dir / "canopy_height_3m.tif", canopy_height, tf_3_roi, crs, "float32")
-        write_tif(proc_dir / "canopy_density_3m.tif", canopy_density, tf_3_roi, crs, "float32")
+        tm_out = proc_dir / "tree_mask_3m.tif"
+        ch_out = proc_dir / "canopy_height_3m.tif"
+        cd_out = proc_dir / "canopy_density_3m.tif"
+        write_tif(tm_out, tree_mask, tf_3_roi, crs, "uint8")
+        write_tif(ch_out, canopy_height, tf_3_roi, crs, "float32")
+        write_tif(cd_out, canopy_density, tf_3_roi, crs, "float32")
         print(f"[FOREST] Forest cover={tree_mask.mean()*100:.1f}% ({int(tree_mask.sum()):,} px @ 3m)")
-    finally:
-        if not args.keep_interim and tmp_dir.exists():
-            shutil.rmtree(tmp_dir, ignore_errors=True)
-            print("[CLEAN] Removed temporary build directory data/_tmp_build/")
 
-    if args.export_web:
-        print("\n[WEB] Running prepare_web_sim.py...")
-        subprocess.run([sys.executable, "prepare_web_sim.py"], check=True)
+        return {
+            "dtm_3m": dtm_out,
+            "tree_mask_3m": tm_out,
+            "canopy_height_3m": ch_out,
+            "canopy_density_3m": cd_out,
+        }
+    finally:
+        if not keep_interim and tmp_dir.exists():
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            print(f"[CLEAN] Removed temporary build directory {tmp_dir}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Build 3 m heightmap and forest rasters from GEM-15 + OSM + imagery.")
+    parser.add_argument("--config", type=Path, required=True, help="Path to location YAML config.")
+    parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR, help="Working/output directory for terrain_builder data.")
+    parser.add_argument("--refresh-osm", action="store_true", help="Re-query Overpass API even if cached JSON exists.")
+    parser.add_argument("--keep-interim", action="store_true", help="Keep temporary files in <data-dir>/_tmp_build/.")
+    args = parser.parse_args()
+
+    cfg = load_config(args.config)
+    run_heightmaps(
+        cfg=cfg,
+        cfg_path=args.config,
+        data_dir=args.data_dir,
+        refresh_osm=args.refresh_osm,
+        keep_interim=args.keep_interim,
+    )
 
 
 if __name__ == "__main__":

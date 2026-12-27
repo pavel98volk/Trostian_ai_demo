@@ -18,6 +18,7 @@ import json
 import math
 from pathlib import Path
 import re
+import sys
 from typing import Any
 
 import geopandas as gpd
@@ -34,12 +35,35 @@ from shapely.ops import split
 from pyproj import Transformer
 import yaml
 
+_SIM_BUILDER_DIR = Path(__file__).resolve().parent
+REPO_ROOT = _SIM_BUILDER_DIR.parents[1]
+if str(_SIM_BUILDER_DIR) not in sys.path:
+    sys.path.insert(0, str(_SIM_BUILDER_DIR))
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
 from springs_pipeline import (
     build_stream_exclusion_geoms,
     build_stream_sdf_texture,
     build_unified_streams,
     eval_streams_carve_pts,
 )
+from terrain_builder.build_horizon import run_horizon as _tb_run_horizon
+
+
+def _resolve_terrain_data_dir(cfg: dict[str, Any]) -> Path:
+    rel = cfg.get("handoff", {}).get("terrain_builder_data_dir", "terrain_builder/data")
+    return (REPO_ROOT / rel).resolve()
+
+
+def _resolve_lifts_geojson(osm_dir: Path) -> Path:
+    canonical = osm_dir / "lifts.geojson"
+    return canonical if canonical.exists() else (osm_dir / "lifts_trostian.geojson")
+
+
+def _filter_resort_pistes(pistes: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    col = "is_in_resort" if "is_in_resort" in pistes.columns else "is_trostian"
+    return pistes[pistes[col] == True]
 
 
 UNIT_PER_M = 0.1  # 1 Three.js unit = 10 meters
@@ -948,11 +972,14 @@ def load_houses_for_sim(houses_path: Path) -> list[dict[str, Any]]:
 
 
 def main() -> None:
-    cfg = load_config(Path("config.yaml"))
-    out_dir = Path("web/public/assets")
+    cfg = load_config(REPO_ROOT / "config.yaml")
+    terrain_data_dir = _resolve_terrain_data_dir(cfg)
+    osm_dir = terrain_data_dir / "raw" / "osm"
+    proc_dir = terrain_data_dir / "processed"
+    out_dir = REPO_ROOT / cfg.get("handoff", {}).get("web_public_assets_dir", "web/public/assets")
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    with rasterio.open("data/processed/dtm_3m.tif") as ds:
+    with rasterio.open(proc_dir / "dtm_3m.tif") as ds:
         dem_3_pre = ds.read(1).astype(np.float32)
         tf_3 = ds.transform
         bounds = ds.bounds
@@ -961,15 +988,16 @@ def main() -> None:
     dem_3 = dem_3_pre.copy()
 
     # Load OSM layers early so we can carve the spring gully before computing terrain & normals
-    pistes = gpd.read_file("data/raw/osm/pistes.geojson")
-    pistes_t = pistes[(pistes["is_trostian"] == True) & (~pistes["osm_id"].isin(EXCLUDED_PISTE_IDS))].copy()
+    pistes = gpd.read_file(osm_dir / "pistes.geojson")
+    pistes_t = _filter_resort_pistes(pistes).copy()
+    pistes_t = pistes_t[~pistes_t["osm_id"].isin(EXCLUDED_PISTE_IDS)].copy()
     pistes_cleared = pistes_t[pistes_t["difficulty"] != "freeride"].copy()
-    roads = gpd.read_file("data/raw/osm/roads.geojson")
+    roads = gpd.read_file(osm_dir / "roads.geojson")
     ski_tracks = roads[roads["osm_id"].isin([187785546, 190913108])].copy()
-    lifts_gdf = gpd.read_file("data/raw/osm/lifts_trostian.geojson")
-    buildings = gpd.read_file("data/raw/osm/buildings.geojson")
-    waterways = gpd.read_file("data/raw/osm/waterways.geojson")
-    overpass_raw = json.loads(Path("data/raw/osm/overpass_raw.json").read_text(encoding="utf-8"))
+    lifts_gdf = gpd.read_file(_resolve_lifts_geojson(osm_dir))
+    buildings = gpd.read_file(osm_dir / "buildings.geojson")
+    waterways = gpd.read_file(osm_dir / "waterways.geojson")
+    overpass_raw = json.loads((osm_dir / "overpass_raw.json").read_text(encoding="utf-8"))
 
     roi_w_m = bounds.right - bounds.left
     roi_h_m = bounds.top - bounds.bottom
@@ -1002,11 +1030,11 @@ def main() -> None:
         f"carve_depth={streams_info['carve']['depth_m']:.2f}m max_width={streams_info['carve']['max_width_u']:.3f}u"
     )
 
-    with rasterio.open("data/processed/tree_mask_3m.tif") as ds:
+    with rasterio.open(proc_dir / "tree_mask_3m.tif") as ds:
         tree_mask = ds.read(1).astype(np.uint8)
-    with rasterio.open("data/processed/canopy_height_3m.tif") as ds:
+    with rasterio.open(proc_dir / "canopy_height_3m.tif") as ds:
         chm_3 = ds.read(1).astype(np.float32)
-    with rasterio.open("data/processed/canopy_density_3m.tif") as ds:
+    with rasterio.open(proc_dir / "canopy_density_3m.tif") as ds:
         dens_3 = ds.read(1).astype(np.float32)
 
     # 1. Quantized Uint16 513x590 Heightfield (pre-carve so runtime high-LOD valley chunks carve cleanly once)
@@ -1162,7 +1190,8 @@ def main() -> None:
         hor_info = json.loads((out_dir / "sim_meta.json").read_text(encoding="utf-8"))["horizon"]
         print(f"[WEB-PREP] Reusing cached Horizon 26x26 km: {hor_info['n_verts']:,} verts")
     else:
-        hor_info = build_horizon(cfg, xc, yc, roi_w_m, roi_h_m, out_dir)
+        hor_meta = _tb_run_horizon(cfg, terrain_data_dir, out_dir=out_dir)
+        hor_info = {"n_verts": hor_meta["n_verts"], "n_indices": hor_meta["n_indices"]}
 
     # 3b. Extract Landmarks: Summit Huts, Grey Radio Tower, 12-та станція Mid-Station, Wooden Bridge & Spring
     to_utm = Transformer.from_crs("EPSG:4326", "EPSG:32634", always_xy=True)
@@ -1554,7 +1583,7 @@ def main() -> None:
     (out_dir / "ski_graph.json").write_text(json.dumps(ski_graph, ensure_ascii=False), encoding="utf-8")
 
     # 7. Exact Summit-Below Camera Target at Median Slope Elevation
-    peaks = gpd.read_file("data/raw/osm/peaks.geojson")
+    peaks = gpd.read_file(osm_dir / "peaks.geojson")
     sx_m, sy_m = 675372.0, 5414271.2
     if not peaks.empty:
         tr = peaks[peaks["name"].astype(str).str.contains("Тростян|Trost", case=False, na=False)]
@@ -1595,7 +1624,7 @@ def main() -> None:
         },
     }
     (out_dir / "sim_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    export_map_routes(Path(__file__).resolve().parent, out_dir)
+    export_map_routes(REPO_ROOT, out_dir)
     print(f"[WEB-PREP] Complete -> {out_dir}")
 
 
@@ -1695,7 +1724,7 @@ def _format_routes_json(features: list[dict[str, Any]]) -> str:
 
 def export_map_routes(root_dir: Path, out_dir: Path) -> None:
     """Export decoupled map route data into paths__original/ and paths__fused/."""
-    src_path = root_dir / "data" / "raw" / "mymaps" / "trostian_routes.json"
+    src_path = root_dir / "web" / "assets_src" / "mymaps" / "trostian_routes.json"
     if not src_path.exists():
         print(f"[WEB-PREP] Skipping map routes (missing {src_path})")
         return

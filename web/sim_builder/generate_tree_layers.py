@@ -11,6 +11,7 @@ from collections import defaultdict
 import json
 import math
 from pathlib import Path
+import sys
 from typing import Any
 
 import geopandas as gpd
@@ -21,6 +22,10 @@ from rasterio.features import rasterize
 from scipy.ndimage import distance_transform_edt, gaussian_filter, gaussian_filter1d, minimum_filter1d
 from shapely.geometry import LineString, Point, Polygon
 
+_SIM_BUILDER_DIR = Path(__file__).resolve().parent
+if str(_SIM_BUILDER_DIR) not in sys.path:
+    sys.path.insert(0, str(_SIM_BUILDER_DIR))
+
 from springs_pipeline import (
     build_stream_exclusion_geoms,
     eval_streams_carve_pts,
@@ -29,9 +34,15 @@ from springs_pipeline import (
 
 
 UNIT_PER_M = 0.1
-ROOT = Path(__file__).resolve().parent
+ROOT = _SIM_BUILDER_DIR.parents[1]
+TERRAIN_DATA_DIR = ROOT / "terrain_builder" / "data"
 ASSETS_DIR = ROOT / "web" / "public" / "assets"
 OUT_DIR = ROOT / "web" / "assets_src" / "trees"
+
+
+def _resolve_lifts_geojson(osm_dir: Path) -> Path:
+    canonical = osm_dir / "lifts.geojson"
+    return canonical if canonical.exists() else (osm_dir / "lifts_trostian.geojson")
 
 
 def rasterize_bool(geoms: list[Any], buf_m: float, shape: tuple[int, int], tf: rasterio.Affine) -> np.ndarray:
@@ -275,7 +286,7 @@ def refresh_ski_graph_widths() -> None:
     """Apply ski_route_overrides and surgically recompute lw/rw corridor widths for affected routes only."""
     edits = load_manual_tree_edits()
 
-    with rasterio.open(ROOT / "data" / "processed" / "dtm_3m.tif") as ds:
+    with rasterio.open(TERRAIN_DATA_DIR / "processed" / "dtm_3m.tif") as ds:
         r3, c3 = ds.read(1).shape
         tf_3 = ds.transform
         bounds = ds.bounds
@@ -539,15 +550,15 @@ def main() -> None:
     bx_3, by_3, bz_3, bh_3, br_3, bseed = base_cols
     n_base = len(bx_3)
 
-    with rasterio.open(ROOT / "data" / "processed" / "dtm_3m.tif") as ds:
+    with rasterio.open(TERRAIN_DATA_DIR / "processed" / "dtm_3m.tif") as ds:
         dem_shape = ds.read(1).shape
         tf_3 = ds.transform
         bounds = ds.bounds
-    with rasterio.open(ROOT / "data" / "processed" / "tree_mask_3m.tif") as ds:
+    with rasterio.open(TERRAIN_DATA_DIR / "processed" / "tree_mask_3m.tif") as ds:
         tree_mask = ds.read(1).astype(np.uint8)
-    with rasterio.open(ROOT / "data" / "processed" / "canopy_height_3m.tif") as ds:
+    with rasterio.open(TERRAIN_DATA_DIR / "processed" / "canopy_height_3m.tif") as ds:
         chm_3 = ds.read(1).astype(np.float32)
-    with rasterio.open(ROOT / "data" / "processed" / "canopy_density_3m.tif") as ds:
+    with rasterio.open(TERRAIN_DATA_DIR / "processed" / "canopy_density_3m.tif") as ds:
         dens_3 = ds.read(1).astype(np.float32)
 
     xc = 0.5 * (bounds.left + bounds.right)
@@ -557,12 +568,14 @@ def main() -> None:
     by_m = yc - bz_3.astype(np.float64) / UNIT_PER_M
     br_m = br_3.astype(np.float64) / UNIT_PER_M
 
-    pistes = gpd.read_file(ROOT / "data" / "raw" / "osm" / "pistes.geojson")
-    pistes_t = pistes[(pistes["is_trostian"] == True) & (pistes["osm_id"] != 757457627) & (pistes["difficulty"] != "freeride")].copy()
-    roads = gpd.read_file(ROOT / "data" / "raw" / "osm" / "roads.geojson")
+    osm_dir = TERRAIN_DATA_DIR / "raw" / "osm"
+    pistes = gpd.read_file(osm_dir / "pistes.geojson")
+    piste_col = "is_in_resort" if "is_in_resort" in pistes.columns else "is_trostian"
+    pistes_t = pistes[(pistes[piste_col] == True) & (pistes["osm_id"] != 757457627) & (pistes["difficulty"] != "freeride")].copy()
+    roads = gpd.read_file(osm_dir / "roads.geojson")
     ski_tracks = roads[roads["osm_id"].isin([187785546, 190913108])].copy()
-    lifts_gdf = gpd.read_file(ROOT / "data" / "raw" / "osm" / "lifts_trostian.geojson")
-    buildings = gpd.read_file(ROOT / "data" / "raw" / "osm" / "buildings.geojson")
+    lifts_gdf = gpd.read_file(_resolve_lifts_geojson(osm_dir))
+    buildings = gpd.read_file(osm_dir / "buildings.geojson")
 
     landmarks = json.loads((ASSETS_DIR / "landmarks.json").read_text(encoding="utf-8"))
     houses_path = ASSETS_DIR / "houses.json"

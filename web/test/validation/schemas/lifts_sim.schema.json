@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "lifts_sim.json",
+  "type": "array",
+  "minItems": 1,
+  "items": {
+    "type": "object",
+    "required": ["id", "name", "type", "length_m", "bot_m", "top_m", "bot_3", "top_3", "pylons"],
+    "properties": {
+      "id": { "type": "integer", "minimum": 0 },
+      "name": { "type": "string", "minLength": 1 },
+      "type": { "type": "string", "enum": ["chair_lift", "t-bar", "rope_tow"] },
+      "style": { "type": "string" },
+      "length_m": { "type": "number", "exclusiveMinimum": 0 },
+      "bot_m": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } },
+      "top_m": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "number" } },
+      "bot_3": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+      "top_3": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+      "mid_station": { "type": ["object", "null"] },
+      "exit_ramp": { "type": ["object", "null"] },
+      "pylons": {
+        "type": "array",
+        "minItems": 2,
+        "items": {
+          "type": "object",
+          "required": ["pos"],
+          "properties": {
+            "pos": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
+            "is_station": { "type": "boolean" },
+            "is_mid_station": { "type": "boolean" },
+            "is_entry": { "type": "boolean" },
+            "station_type": { "type": "string" },
+            "height": { "type": "number", "exclusiveMinimum": 0 },
+            "u": { "type": "number", "minimum": 0, "maximum": 1 },
+            "lat": { "type": "number" }
+          }
+        }
+      }
+    }
+  }
+}

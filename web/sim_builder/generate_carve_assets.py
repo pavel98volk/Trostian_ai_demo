@@ -20,7 +20,8 @@ import numpy as np
 from PIL import Image
 from scipy.ndimage import distance_transform_edt, map_coordinates
 
-OUT_DIR = Path("web/public/assets")
+REPO_ROOT = Path(__file__).resolve().parents[2]
+OUT_DIR = REPO_ROOT / "web" / "public" / "assets"
 
 # Mask parameters
 MASK_W = 1770

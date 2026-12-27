@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "sim_meta.json",
+  "type": "object",
+  "required": [
+    "unit_per_m",
+    "z_ref_m",
+    "camera_target_3",
+    "summit_top_3",
+    "terrain",
+    "horizon",
+    "trees"
+  ],
+  "properties": {
+    "unit_per_m": { "type": "number", "exclusiveMinimum": 0 },
+    "z_ref_m": { "type": "number" },
+    "camera_target_3": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": { "type": "number" }
+    },
+    "summit_top_3": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": { "type": "number" }
+    },
+    "terrain": {
+      "type": "object",
+      "required": ["width_u", "height_u", "rows", "cols", "z_min_u", "z_max_u"],
+      "properties": {
+        "width_u": { "type": "number", "exclusiveMinimum": 0 },
+        "height_u": { "type": "number", "exclusiveMinimum": 0 },
+        "rows": { "type": "integer", "minimum": 2 },
+        "cols": { "type": "integer", "minimum": 2 },
+        "z_min_u": { "type": "number" },
+        "z_max_u": { "type": "number" }
+      }
+    },
+    "horizon": {
+      "type": "object",
+      "required": ["n_verts", "n_indices"],
+      "properties": {
+        "n_verts": { "type": "integer", "minimum": 1 },
+        "n_indices": { "type": "integer", "minimum": 3 }
+      }
+    },
+    "trees": {
+      "type": "object",
+      "required": ["n_trees", "ranges"],
+      "properties": {
+        "n_trees": { "type": "integer", "minimum": 0 },
+        "ranges": {
+          "type": "array",
+          "minItems": 6,
+          "maxItems": 6,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": { "type": "number" }
+          }
+        }
+      }
+    }
+  }
+}
