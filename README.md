@@ -1,15 +1,16 @@
 # Mount Trostian — Interactive 3D Ski Diorama
 
-Real-time Three.js WebGL simulation of **Mount Trostian (1,232 m)** near Slavsko, Ukraine, built from 3 m upscaled elevation data, satellite-derived spruce forests, and OpenStreetMap lift/piste geometry.
+Real-time Three.js WebGL simulation of **Mount Trostian (1,232 m)** near Slavsko, Ukraine.
 
 ---
 
 ## Features
 
-- **3 m Alpine Terrain & 26 × 26 km Horizon:** GEM-15 terrain upscaled to 3 m (`terrain_hi_u16.bin`, world-space normals, compacted T-bar uptracks, and the Slavsko gravel road `вулиця Августина Волошина` with waiting cars).
+- **3 m Trostian Terrain ** GEM-15 terrain upscaled to 3 m (`terrain_hi_u16.bin`, world-space normals). Upscaling process can be used on other terrain chunks. After it was upscaled, additional fixes were applied using OpenStreetData, forestation map was extracted from both terrain and sattelite images (with optional manual additions).
 - **Lifts & Landmarks:** Single-chair lift (*Динамо-Тростян*, S-bar yellow/blue/red chairs, blue/red towers, `12-та станція` mid-station, mountain spring & snow bridge), 4-leg snow-roofed T-bar stations with spinning bullwheels and trapezoidal blue П-pillars, summit huts with chimney smoke, and 50 m radio tower.
-- **67,000+ Snow-Dotted Spruces:** Spatially chunked `base` + `extra` instanced spruce layers with procedural branch snow and semi-baked static tree shadows.
-- **Live Skier, Snowboarder & Dog Simulation:** Carving trails, dynamic chair/T-bar boarding & queues, wide-slope line selection, braking/resting behavior, a mountain dog patrolling and chasing skiers (selectable via the HUD menu), Time-of-Day lighting (`06:00`–`21:00`), optional Macro DoF mode, and click-to-follow / 7-mode camera switcher (`mount`, `top`, `seat`, `center`, `north`, `west`, `follow`).
+- ** Lots of trees:** Spatially chunked `base` + `extra` instanced spruce layers with procedural branch snow and semi-baked static tree shadows.
+- **Live Simulation:** Skiers, snowboarders, tourists, sleighers, dynamic chair/T-bar boarding & queues, and a dog.
+- **Additional quirks** Time-of-Day lighting (`06:00`–`21:00`), Macro DoF mode, lots of camera modes.
 
 ---
 
