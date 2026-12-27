@@ -356,6 +356,12 @@ function main() {
     landmarksData,
   });
 
+  if (loaded.sim && schemas.sim) {
+    for (const err of validateAgainstSchema(loaded.sim, schemas.sim)) {
+      errors.push(`sim_config.json ${err}`);
+    }
+  }
+
   if (errors.length > 0) {
     console.error(`[validate-configs] Validation failed with ${errors.length} error(s):`);
     for (const err of errors) {

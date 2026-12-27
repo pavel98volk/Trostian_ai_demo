@@ -117,7 +117,7 @@ export function createBlurredCarveMaskTexture(image, { passes = 2, radius = 2 } 
 
   const tex = new THREE.DataTexture(src, w, h, THREE.RedFormat, THREE.UnsignedByteType);
   tex.flipY = true;
-  tex.unpackAlignment = 1; // Critical: 1770 % 4 != 0 for 1-byte RedFormat
+  tex.unpackAlignment = 1; // Critical: 1-byte RedFormat texture width may not be a multiple of 4
   tex.colorSpace = THREE.NoColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;

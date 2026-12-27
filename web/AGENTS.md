@@ -19,7 +19,8 @@ Mount Trostian Three.js WebGL simulator (`src/`), runtime assets (`public/assets
 
 ## Schemas & Assets
 
-- `schemas/` (`configs.manifest.json`, `houses.schema.json`, `info_bubbles.schema.json`) is the shared runtime/build/validation source of truth — keep it in `web/schemas/`.
+- `schemas/` (`configs.manifest.json`, `houses.schema.json`, `info_bubbles.schema.json`, `sim_config.schema.json`) is the shared runtime/build/validation source of truth — keep it in `web/schemas/`.
 - `assets_src/mymaps/` holds curated Google My Maps routes (tracked in git).
-- `assets_src/trees/manual_tree_edits.json` is hand-maintained (never overwritten by `build_terrain.py`).
+- Canonical resort configs live in `config/<resort>/` (`terrain.yaml`, `tree_edits.json`, `sim.json`) and are staged into `assets_src/trees/manual_tree_edits.json` and `public/assets/sim_config.json` (both gitignored) by `build_terrain.py`.
 - `sim_builder/` contains Trostian-specific Python asset prep scripts consuming `terrain_builder/data/`.
+- `sim_builder/prepare_web_sim.py` writes raw OSM lifts to `terrain_builder/data/output/lifts_raw.json` (never overwrites `public/assets/lifts_sim.json` or `public/assets/houses.json`); run `sim_builder/convert_lifts.py` to convert `lifts_raw.json` → `public/assets/lifts_sim.json` (fails with exit code `2` if `lifts_sim.json` already exists unless `--force` is passed).

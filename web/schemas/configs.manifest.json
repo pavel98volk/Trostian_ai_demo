@@ -30,6 +30,15 @@
         },
         "dropDisabledIn": ["bubbles"]
       }
+    },
+    {
+      "key": "sim",
+      "path": "sim_config.json",
+      "schema": "sim_config.schema.json",
+      "required": false,
+      "devOnly": {
+        "rootFields": ["$schema", "description"]
+      }
     }
   ],
   "directories": [

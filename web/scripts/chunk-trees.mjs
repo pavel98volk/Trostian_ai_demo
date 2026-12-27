@@ -355,7 +355,11 @@ function main() {
 
   const shouldFilterGreenLift = buildGreenLiftTreeFilter(path.join(OUT_DIR, 'lifts_sim.json'));
   const shouldFilterMapPath = buildMapPathTreeFilter(path.join(OUT_DIR, 'paths__fused', 'routes.json'));
-  const shouldFilterManual = buildManualTreeFilter(path.join(SRC_DIR, 'manual_tree_edits.json'));
+  const stagedEditsPath = path.join(SRC_DIR, 'manual_tree_edits.json');
+  const fallbackEditsPath = path.resolve(WEB_DIR, '..', 'config', 'Trostian', 'tree_edits.json');
+  const shouldFilterManual = buildManualTreeFilter(
+    fs.existsSync(stagedEditsPath) ? stagedEditsPath : fallbackEditsPath
+  );
 
   const buckets = Array.from({ length: GRID_COLS * GRID_ROWS }, (_, idx) => ({
     gx: idx % GRID_COLS,

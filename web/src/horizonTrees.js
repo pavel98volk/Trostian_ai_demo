@@ -301,8 +301,8 @@ function computeTileBounds(horizonData, minX, maxX, minZ, maxZ, gridStep, height
 
 /**
  * Builds GPU-procedural super-low-LoD single-triangle horizon trees across the
- * outer Carpathian terrain (`horizon_lo.trb`) with zero extra download bytes and
- * zero per-instance vertex buffers (`gl_InstanceID` + shared 161x161 DataTexture).
+ * outer horizon terrain (`horizon_lo.trb`) with zero extra download bytes and
+ * zero per-instance vertex buffers (`gl_InstanceID` + shared horizon DataTexture).
  */
 export function buildHorizonTrees({
   horizonData,

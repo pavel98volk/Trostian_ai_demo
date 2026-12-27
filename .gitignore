@@ -7,6 +7,8 @@ terrain_builder/data/
 web/test/logs/
 web/test/.worktree/
 web/public/assets/trees_chunks_u16.bin
+web/assets_src/trees/manual_tree_edits.json
+web/public/assets/sim_config.json
 .DS_Store
 TODO.txt
 Examples/

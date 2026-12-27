@@ -193,6 +193,7 @@ export function buildMedicsSimulation({
   skiersCtrl,
   isMobile = false,
   onTeamFinished = null,
+  medicsConfig = null,
 }) {
   const group = new THREE.Group();
   group.name = 'MedicRescueTeams';
@@ -310,68 +311,106 @@ export function buildMedicsSimulation({
     return best;
   }
 
-  const centerHut =
-    huts.find((h) => h.id === 'center_station_house' || Number(h.osm_id) === 194251368) ||
-    findNearestHut(30.1, 35.5);
-  const lowWestLift = getLiftById.get(3);
-  const lowWestHut =
-    huts.find((h) => h.id === 'low_west_hut_4' || Number(h.osm_id) === 1466215050) ||
-    (lowWestLift ? findNearestHut(lowWestLift.upCable.samples[0].x, lowWestLift.upCable.samples[0].z, 0.35) : null);
-  const northLift = getLiftById.get(5);
-  const northHut = northLift
-    ? findNearestHut(northLift.upCable.samples[0].x, northLift.upCable.samples[0].z, 0.35)
-    : null;
+  const DEFAULT_BASES = [
+    {
+      key: 'center',
+      label: 'Каса «Центр»',
+      houseId: 'center_station_house',
+      osmId: 194251368,
+      fallbackXZ: [30.1, 35.5],
+      liftIds: [1, 8],
+      doorOffsetXZ: [-1.15, 0.18],
+      isSpawn: true,
+    },
+    {
+      key: 'low_west',
+      label: 'Нижній Захід',
+      houseId: 'low_west_hut_4',
+      osmId: 1466215050,
+      minHutArea: 0.35,
+      liftIds: [3],
+      doorTowardLiftDist: 0.72,
+      isSpawn: true,
+    },
+    {
+      key: 'north',
+      label: 'Північ',
+      minHutArea: 0.35,
+      liftIds: [5],
+      isSpawn: false,
+    },
+  ];
+  const baseDefs =
+    Array.isArray(medicsConfig?.bases) && medicsConfig.bases.length > 0 ? medicsConfig.bases : DEFAULT_BASES;
+  const defaultExitKey = medicsConfig?.defaultExitKey || baseDefs[0].key;
 
-  const centerLiftId = isActiveTbar(1) ? 1 : isActiveTbar(8) ? 8 : 1;
+  function resolveBaseLiftId(liftIds) {
+    if (!Array.isArray(liftIds) || liftIds.length === 0) return 1;
+    for (let i = 0; i < liftIds.length; i++) {
+      if (isActiveTbar(liftIds[i])) return liftIds[i];
+    }
+    return liftIds[0];
+  }
 
-  function makeBuildingEntry(key, label, hut, liftId) {
+  function resolveBaseHut(def, primaryLiftId) {
+    if (def.houseId || def.osmId !== undefined) {
+      const exact = huts.find(
+        (h) =>
+          (def.houseId && h.id === def.houseId) ||
+          (def.osmId !== undefined && Number(h.osm_id) === Number(def.osmId))
+      );
+      if (exact) return exact;
+    }
+    if (Array.isArray(def.fallbackXZ) && def.fallbackXZ.length === 2) {
+      return findNearestHut(def.fallbackXZ[0], def.fallbackXZ[1], def.minHutArea || 0);
+    }
+    const ls = getLiftById.get(primaryLiftId);
+    return ls ? findNearestHut(ls.upCable.samples[0].x, ls.upCable.samples[0].z, def.minHutArea || 0) : null;
+  }
+
+  function makeBuildingEntry(def) {
+    const liftId = resolveBaseLiftId(def.liftIds);
     const ls = getLiftById.get(liftId);
+    const hut = resolveBaseHut(def, liftId);
     const fallbackPos = ls ? ls.upCable.samples[0] : new THREE.Vector3(0, sampleTerrainY(0, 0), 0);
     const interiorPos = hut
       ? new THREE.Vector3(hut.pos[0], sampleSurfaceY(hut.pos[0], hut.pos[2]), hut.pos[2])
       : fallbackPos.clone();
     let doorPos = hut ? hutDoorFront(hut, 0.42) : fallbackPos.clone();
-    // For Center ticket house, its +Z door sits close to lift 1 pylon; keep clear outside hut footprint
-    if (key === 'center' && hut) {
-      doorPos = new THREE.Vector3(
-        hut.pos[0] - 1.15,
-        sampleSurfaceY(hut.pos[0] - 1.15, hut.pos[2] + 0.18),
-        hut.pos[2] + 0.18
-      );
-    }
-    if (key === 'low_west' && hut && lowWestLift) {
-      const bot = lowWestLift.upCable.samples[0];
+    if (hut && Array.isArray(def.doorOffsetXZ) && def.doorOffsetXZ.length === 2) {
+      const dx = hut.pos[0] + def.doorOffsetXZ[0];
+      const dz = hut.pos[2] + def.doorOffsetXZ[1];
+      doorPos = new THREE.Vector3(dx, sampleSurfaceY(dx, dz), dz);
+    } else if (hut && ls && Number.isFinite(def.doorTowardLiftDist)) {
+      const bot = ls.upCable.samples[0];
       const vx = bot.x - hut.pos[0];
       const vz = bot.z - hut.pos[2];
       const l = Math.hypot(vx, vz) || 1;
-      const dx = hut.pos[0] + (vx / l) * 0.72;
-      const dz = hut.pos[2] + (vz / l) * 0.72;
+      const dx = hut.pos[0] + (vx / l) * def.doorTowardLiftDist;
+      const dz = hut.pos[2] + (vz / l) * def.doorTowardLiftDist;
       doorPos = new THREE.Vector3(dx, sampleSurfaceY(dx, dz), dz);
     }
-    return { key, label, hut, liftId, doorPos, interiorPos };
+    return { key: def.key, label: def.label, hut, liftId, liftIds: def.liftIds || [liftId], doorPos, interiorPos, isSpawn: Boolean(def.isSpawn) };
   }
 
-  const exitBuildings = [
-    makeBuildingEntry('center', 'Каса «Центр»', centerHut, centerLiftId),
-    makeBuildingEntry('low_west', 'Нижній Захід', lowWestHut, 3),
-    makeBuildingEntry('north', 'Північ', northHut, 5),
-  ];
+  const exitBuildings = baseDefs.map((def) => makeBuildingEntry(def));
   const exitByKey = new Map(exitBuildings.map((b) => [b.key, b]));
+  const defaultExit = exitByKey.get(defaultExitKey) || exitBuildings[0];
+  const centerLiftId = defaultExit.liftId;
+  const exitLiftMap = new Map();
+  for (const eb of exitBuildings) {
+    for (const lid of eb.liftIds) {
+      if (!exitLiftMap.has(lid)) exitLiftMap.set(lid, eb);
+    }
+  }
 
-  const spawns = [
-    {
-      key: 'center',
-      label: 'Каса «Центр»',
-      liftId: centerLiftId,
-      pos: exitByKey.get('center').doorPos.clone(),
-    },
-    {
-      key: 'low_west',
-      label: 'Нижній Захід',
-      liftId: 3,
-      pos: exitByKey.get('low_west').doorPos.clone(),
-    },
-  ];
+  const spawnEntries = exitBuildings.filter((b) => b.isSpawn);
+  const spawns = (spawnEntries.length > 0 ? spawnEntries : [defaultExit]).map((eb) => ({
+    key: eb.key,
+    label: eb.label,
+    liftId: eb.liftId,
+    pos: eb.doorPos.clone(),
+  }));
 
   // --- Lift Gate & Top Exit Helpers ---
   function getLiftGatePos(ls) {
@@ -572,7 +611,7 @@ export function buildMedicsSimulation({
       : new THREE.Vector3(53.3, 13.3, 97.3);
     endP.y = sampleSurfaceY(endP.x, endP.z);
     chairTrackJunctionPt = endP.clone();
-    doPidsadkyUpPts = [endP, exitByKey.get('center').doorPos.clone()];
+    doPidsadkyUpPts = [endP, defaultExit.doorPos.clone()];
   }
 
   // --- Polyline Obstacle Avoidance & Path Compiler ---
@@ -969,33 +1008,28 @@ export function buildMedicsSimulation({
       return { totalCost: dist.get('TARGET'), chain };
     }
 
-    const r0 = runDijkstra('SPAWN_0');
-    const r1 = runDijkstra('SPAWN_1');
     let bestPlan = null;
     let bestSpawn = spawns[0];
-    if (r0 && r1) {
-      if (r1.totalCost < r0.totalCost) {
-        bestPlan = r1;
-        bestSpawn = spawns[1];
-      } else {
-        bestPlan = r0;
-        bestSpawn = spawns[0];
+    for (let si = 0; si < spawns.length; si++) {
+      const cand = runDijkstra(`SPAWN_${si}`);
+      if (cand && (!bestPlan || cand.totalCost < bestPlan.totalCost)) {
+        bestPlan = cand;
+        bestSpawn = spawns[si];
       }
-    } else if (r0) {
-      bestPlan = r0;
-      bestSpawn = spawns[0];
-    } else if (r1) {
-      bestPlan = r1;
-      bestSpawn = spawns[1];
     }
 
     // Materialize legs
     const legs = [];
     if (!bestPlan) {
       // Fallback direct path from closer spawn
-      const d0 = bestSpawn.pos.distanceTo(targetPos);
-      const d1 = spawns[1].pos.distanceTo(targetPos);
-      bestSpawn = d1 < d0 ? spawns[1] : spawns[0];
+      let bestDist = Infinity;
+      for (let si = 0; si < spawns.length; si++) {
+        const d = spawns[si].pos.distanceTo(targetPos);
+        if (d < bestDist) {
+          bestDist = d;
+          bestSpawn = spawns[si];
+        }
+      }
       const pts = buildConnectorPoints(bestSpawn.pos, targetPos);
       legs.push({
         kind: 'SKI_STRETCHER',
@@ -1152,7 +1186,7 @@ export function buildMedicsSimulation({
         statusLabel: 'Evacuating via bridge',
       };
 
-      const centerExit = exitByKey.get('center');
+      const centerExit = defaultExit;
       const pidEnd = doPidsadkyUpPts[doPidsadkyUpPts.length - 1];
       const toDoorPts = buildConnectorPoints(pidEnd, centerExit.doorPos, {
         ignoreHutIdx: centerExit.hut ? huts.indexOf(centerExit.hut) : -1,
@@ -1195,14 +1229,7 @@ export function buildMedicsSimulation({
       ];
     }
 
-    // 3. Pick best downhill route ending at Lift 1, 3, or 5
-    const exitLiftMap = new Map([
-      [1, exitByKey.get('center')],
-      [8, exitByKey.get('center')],
-      [3, exitByKey.get('low_west')],
-      [5, exitByKey.get('north')],
-    ]);
-
+    // 3. Pick best downhill route ending at a configured exit lift
     let bestScore = Infinity;
     let bestCand = null;
     for (const r of skiRoutes) {
@@ -1219,7 +1246,7 @@ export function buildMedicsSimulation({
     }
 
     if (!bestCand) {
-      const fallbackExit = exitByKey.get('center');
+      const fallbackExit = defaultExit;
       const pts = buildConnectorPoints(startPos, fallbackExit.doorPos);
       return [
         {
@@ -2214,7 +2241,7 @@ export function buildMedicsSimulation({
       team.stateTimer += dt;
       const t = clamp(team.stateTimer / dur, 0, 1);
       const leg = team.legs[team.legIndex];
-      const eb = leg?.exitBuilding || exitByKey.get('center');
+      const eb = leg?.exitBuilding || defaultExit;
       const dx = eb.interiorPos.x - team.lead.pos.x;
       const dz = eb.interiorPos.z - team.lead.pos.z;
       const d = Math.hypot(dx, dz);

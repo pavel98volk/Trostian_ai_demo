@@ -7,8 +7,8 @@ Real-time Three.js WebGL diorama of Mount Trostian (Slavsko, Ukraine) with Pytho
 - **Dev server:** `cd web && npm run dev` (`predev` runs `validate-configs` + `chunk-trees`)
 - **Production build:** `cd web && npm run build` (`prebuild` runs `validate-configs` + `chunk-trees`, outputs `web/dist/`)
 - **Deploy (GitHub Pages):** `cd web && npm run deploy` (manual `gh-pages` CLI deploy to `gh-pages` branch)
-- **Rebuild terrain & stage into `web/`:** `.venv/bin/python build_terrain.py` (uses `config.yaml` + location-agnostic `terrain_builder/`; pass `--rebuild-sim` to also run `web/sim_builder/` + `chunk-trees`)
-- **Rebuild terrain stages directly:** `.venv/bin/python terrain_builder/build.py --config config.yaml --stages heightmaps,horizon,summer,trees`
+- **Rebuild terrain & stage into `web/`:** `.venv/bin/python build_terrain.py --resort Trostian` (uses `config/Trostian/` + location-agnostic `terrain_builder/`; pass `--rebuild-sim` to also run `web/sim_builder/` + `chunk-trees`)
+- **Rebuild terrain stages directly:** `.venv/bin/python terrain_builder/build.py --config config/Trostian/terrain.yaml --stages heightmaps,horizon,summer,trees`
 - **Rebuild web sim assets:** `.venv/bin/python web/sim_builder/prepare_web_sim.py` (writes `web/public/assets/` terrain, lifts, ski graph, meta)
 - **Rebuild trees:** `.venv/bin/python web/sim_builder/generate_tree_layers.py && cd web && npm run chunk-trees`
 - **Re-apply path tree clearing after map path edits:** `cd web && npm run chunk-trees` (filters pristine `web/assets_src/trees/` against `paths__fused/routes.json`, skipping `freeride`; also runs automatically on `predev`/`prebuild`)
@@ -36,7 +36,7 @@ Real-time Three.js WebGL diorama of Mount Trostian (Slavsko, Ukraine) with Pytho
 - **Escalate cleanly:** Hand off specific manual tests, unexpected trade-off decisions, missing external data, or tasks stuck after 2–3 attempts / excessive complexity. Always ask before adding npm/Python dependencies or making broad out-of-scope refactors.
 - **Visual/3D verification & rapid iteration:** Default to handing visual, camera, and feel tweaks back to the user right after `npm run build` (skip heavy simulations and browser runs unless explicitly requested or diagnosing a complex/multi-fix visual bug). Note: the built-in browser subagent has no `page.evaluate` access to `window.__TROSTIAN_SIM__`.
 
-## Coordinate System (`config.yaml` / `terrain_builder/` / `web/sim_builder/`)
+## Coordinate System (`config/<resort>/terrain.yaml` / `terrain_builder/` / `web/sim_builder/`)
 
 - **GIS CRS:** `EPSG:32634` (UTM Zone 34N, meters); ROI center `xc, yc = [676125.0, 5414857.5]` from `terrain_builder/data/processed/dtm_3m.tif`.
 - **Three.js units:** `UNIT_PER_M = 0.1` (1 unit = 10 m), `Z_REF_M = 630.0` (`Y = 0` at 630 m a.s.l.).

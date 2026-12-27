@@ -163,7 +163,7 @@ def build_unified_streams(
     xc: float,
     yc: float,
 ) -> dict[str, Any]:
-    """Clip, orient, connect, and parameterize all OSM streams inside the Trostian ROI."""
+    """Clip, orient, connect, and parameterize all OSM streams inside the terrain ROI."""
     roi_box = box(bounds.left, bounds.bottom, bounds.right, bounds.top)
     carve_a, uplift_b = compute_valley_basis_constants()
 

@@ -37,24 +37,28 @@
     }
   ],
   "add_zones": [],
-  "remove_points": [
+  "remove_points": [],
+  "remove_corridors": [
     {
-      "id": "west_k2_to_k4_red_x_trees",
-      "description": "Remove the 3 specific trees blocking the downhill K2 -> K4 path below K2.",
-      "radius_u": 0.25,
+      "id": "west_k2_to_k4_glade_corridor",
+      "description": "Rebuild-proof cleared corridor through the trees blocking the downhill K2 -> K4 path below K2.",
+      "clear_u": 0.35,
       "coords_xz": [
-        [-107.02, -4.44],
-        [-106.07, -7.10],
-        [-105.43, -8.18]
+        [-107.45, -3.30],
+        [-107.15, -4.05],
+        [-106.60, -4.70],
+        [-106.05, -5.70],
+        [-105.60, -6.80],
+        [-105.20, -7.95],
+        [-105.00, -9.20]
       ]
     }
   ],
-  "remove_corridors": [],
   "remove_zones": [],
   "ski_route_overrides": [
     {
       "id": "west_l2_to_k4_blue_path",
-      "description": "Reroute shared prefix of sg13, sg28, sg29 from L2P8 slightly uphill around L6P5, east of the new L6 grove, across K2, and straight through the 3 cleared trees into the open glade toward K4.",
+      "description": "Reroute shared prefix of sg13, sg28, sg29 from L2P8 slightly uphill around L6P5, east of the new L6 grove, across K2, and straight through the cleared K2 -> K4 corridor into the open glade toward K4.",
       "route_ids": [13, 28, 29],
       "rejoin_z": -28.96,
       "step_u": 0.68,

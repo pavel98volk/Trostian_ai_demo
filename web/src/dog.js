@@ -244,6 +244,7 @@ export function buildMountainDog({
   sampleTerrainY,
   sampleTerrainNormal,
   sprayController = null,
+  dogConfig = null,
 }) {
   const CELL_SIZE = 2.0;
   const grid = new Map();
@@ -332,14 +333,27 @@ export function buildMountainDog({
     }
   }
 
-  // Build patrol waypoints strictly near the top part of the Center track (avoiding huts/trees)
+  // Build patrol waypoints from dogConfig (with Trostian upper-Center defaults)
+  const patrolCfg = dogConfig?.patrol || {};
+  const patrolLiftIds = new Set(Array.isArray(patrolCfg.liftIds) ? patrolCfg.liftIds : [1]);
+  const patrolMinY = Number.isFinite(patrolCfg.minY) ? patrolCfg.minY : 55.5;
+  const [bMinX, bMaxX, bMinZ, bMaxZ] = Array.isArray(patrolCfg.boundsXZ) && patrolCfg.boundsXZ.length === 4
+    ? patrolCfg.boundsXZ
+    : [-80.5, -60.0, 50.0, 63.0];
+  const [fbX, fbZ] = Array.isArray(patrolCfg.fallbackXZ) && patrolCfg.fallbackXZ.length === 2
+    ? patrolCfg.fallbackXZ
+    : [-69.0, 56.8];
+  const [spawnTgtX, spawnTgtZ] = Array.isArray(dogConfig?.spawnTargetXZ) && dogConfig.spawnTargetXZ.length === 2
+    ? dogConfig.spawnTargetXZ
+    : [-71.5, 57.5];
+
   const patrolPoints = [];
   for (const rt of skiGraph?.routes || []) {
-    if (rt.from_lift !== 1 && rt.to_lift !== 1) continue;
+    if (!patrolLiftIds.has(rt.from_lift) && !patrolLiftIds.has(rt.to_lift)) continue;
     const pts = rt.points || [];
     for (let i = 0; i < pts.length; i += 2) {
       const p = pts[i];
-      if (p[1] >= 55.5 && p[0] >= -80.5 && p[0] <= -60.0 && p[2] >= 50.0 && p[2] <= 63.0) {
+      if (p[1] >= patrolMinY && p[0] >= bMinX && p[0] <= bMaxX && p[2] >= bMinZ && p[2] <= bMaxZ) {
         const prev = i > 0 ? pts[i - 1] : pts[Math.min(pts.length - 1, i + 1)];
         const next = i + 1 < pts.length ? pts[i + 1] : p;
         const tx = next[0] - prev[0];
@@ -349,7 +363,7 @@ export function buildMountainDog({
         const rz = tx / tl;
         const lw = p[3] ?? 0.24;
         const rw = p[4] ?? lw;
-        // Sample center + wider lateral offsets on open Ч2 summit section
+        // Sample center + wider lateral offsets on open sections
         const offsets = [0];
         if (lw > 0.6 || rw > 0.6) {
           offsets.push(-Math.min(lw * 0.55, 1.4), Math.min(rw * 0.55, 1.0));
@@ -358,7 +372,7 @@ export function buildMountainDog({
           const cx = p[0] + rx * lat;
           const cz = p[2] + rz * lat;
           const cy = sampleTerrainY(cx, cz);
-          if (cy >= 55.5 && isClearOfObstacles(cx, cz, 0.25)) {
+          if (cy >= patrolMinY && isClearOfObstacles(cx, cz, 0.25)) {
             patrolPoints.push(new THREE.Vector3(cx, cy, cz));
           }
         }
@@ -366,15 +380,15 @@ export function buildMountainDog({
     }
   }
   if (patrolPoints.length === 0) {
-    const sy = sampleTerrainY(-69.0, 56.8);
-    patrolPoints.push(new THREE.Vector3(-69.0, sy, 56.8));
+    const sy = sampleTerrainY(fbX, fbZ);
+    patrolPoints.push(new THREE.Vector3(fbX, sy, fbZ));
   }
 
-  // Pick initial spawn near top of Center track (closest to open upper Center slope)
+  // Pick initial spawn closest to configured target XZ
   let spawnPt = patrolPoints[0];
   let bestSpawnD2 = Infinity;
   for (const pt of patrolPoints) {
-    const d2 = (pt.x + 71.5) * (pt.x + 71.5) + (pt.z - 57.5) * (pt.z - 57.5);
+    const d2 = (pt.x - spawnTgtX) * (pt.x - spawnTgtX) + (pt.z - spawnTgtZ) * (pt.z - spawnTgtZ);
     if (d2 < bestSpawnD2) {
       bestSpawnD2 = d2;
       spawnPt = pt;

@@ -17,6 +17,7 @@ osm:
   - 23.3909
   roi_margin_m: 250.0
   max_lift_dist_from_summit_m: 1500.0
+  use_fixed_roi_bbox: true
   sculpt_traverses: true
   exclude_piste_ids:
   - 757457627

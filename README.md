@@ -20,7 +20,8 @@ Real-time Three.js WebGL simulation of **Mount Trostian (1,232 m)** near Slavsko
 Trostian/
 ├── README.md
 ├── GET_HEIGHTMAPS.md          # Heightmap & forest raster pipeline documentation
-├── config.yaml                # Top-level Trostian terrain, surroundings, summer, tree & handoff config
+├── config/
+│   └── Trostian/              # Resort config: terrain.yaml, sim.json (dog/medics), tree_edits.json
 ├── build_terrain.py           # Top-level orchestrator calling terrain_builder/ and staging into web/
 ├── requirements.txt           # Python dependencies for terrain & asset scripts
 ├── terrain_builder/           # Location-agnostic GIS/DEM/horizon/summer/base-tree builder
@@ -30,7 +31,7 @@ Trostian/
     ├── index.html             # Responsive HUD, DoF & Time-of-Day controls, camera switcher, & options menu
     ├── package.json
     ├── schemas/               # Shared runtime/build/validation config manifest & JSON schemas
-    ├── assets_src/            # Hand-curated mymaps/, manual_tree_edits.json, & staged tree layers
+    ├── assets_src/            # Hand-curated mymaps/ & staged tree layers/edits
     ├── scripts/               # Build-time tree chunker (chunk-trees.mjs) & Vite plugins
     ├── sim_builder/           # Trostian-specific Python sim asset prep scripts
     ├── public/assets/         # Runtime terrain, horizon, lift, trail, landmark, & chunked tree assets

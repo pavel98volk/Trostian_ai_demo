@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
-"""Step 1 (Web Sim v2): Export mobile-optimized Three.js assets for Mount Trostian:
-  - terrain_hi_u16.bin (513x590 Uint16 quantized heightfield, ~605 KB)
-  - terrain_normal_3m.png (1180x1025 full 3m world-space normal map)
-  - terrain_surface_3m.png (1180x1025 R=piste, G=forest floor, B=slope)
-  - horizon_lo.bin + horizon_lo_idx.bin (161x161 26x26 km GEM-15 Carpathian horizon)
-  - trees_sim_u16.bin (~31-35k uniform non-overlapping trees from tree_mask_3m.tif)
-  - lifts_sim.json (8 lifts bottom->top with ~110m pylon spacing)
-  - ski_graph.json (connected downhill routes linking all lifts including L3 & L6)
+"""Step 1 (Web Sim): Export mobile-optimized Three.js assets from terrain_builder outputs:
+  - terrain_hi_u16.bin (2x-strided Uint16 quantized heightfield)
+  - terrain_normal_3m.png (full 3 m world-space normal map)
+  - terrain_surface_3m.png (R=piste, G=forest floor, B=slope)
+  - horizon_lo.bin + horizon_lo_idx.bin (low-poly surrounding horizon mesh)
+  - trees_sim_u16.bin (uniform non-overlapping trees from tree_mask_3m.tif)
+  - lifts_raw.json (raw bottom->top lifts written to terrain_builder output)
+  - ski_graph.json (connected downhill routes linking all active lifts)
   - sim_meta.json (includes summit-below camera_target_3 & quantization bounds)
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
+import argparse
 import base64
 import json
 import math
@@ -26,9 +27,6 @@ import numpy as np
 from PIL import Image
 import rasterio
 from rasterio.features import rasterize
-from rasterio.fill import fillnodata
-from rasterio.warp import Resampling, reproject
-from rasterio.windows import from_bounds
 from scipy.ndimage import binary_fill_holes, distance_transform_edt, gaussian_filter, gaussian_filter1d, map_coordinates, minimum_filter1d
 from shapely.geometry import LineString, MultiPoint, Point, box
 from shapely.ops import split
@@ -66,9 +64,9 @@ def _filter_resort_pistes(pistes: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
     return pistes[pistes[col] == True]
 
 
-UNIT_PER_M = 0.1  # 1 Three.js unit = 10 meters
-Z_REF_M = 630.0   # Y = 0 at 630m a.s.l.
-EXCLUDED_PISTE_IDS = {757457627}
+UNIT_PER_M = 0.1
+Z_REF_M = 0.0
+EXCLUDED_PISTE_IDS: set[int] = set()
 
 
 def load_config(path: Path) -> dict[str, Any]:
@@ -182,7 +180,7 @@ def sample_dense_web_trees(
     buildings: gpd.GeoDataFrame,
     roads: gpd.GeoDataFrame,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Sample ~2x denser (~32k), more uniform spruce trees directly from tree_mask_3m.tif."""
+    """Sample denser, more uniform spruce trees directly from tree_mask_3m.tif."""
     h3, w3 = dem_3.shape
     excl = (
         rasterize_bool(list(pistes_t.geometry) + list(ski_tracks.geometry), 2.5, (h3, w3), tf_3)
@@ -207,7 +205,7 @@ def sample_dense_web_trees(
     vis_scale = 1.15
     r_vis = r_m * vis_scale
 
-    # Keep tree crowns strictly clear of ski paths & Truba for crisp forest/no-forest contrast
+    # Keep tree crowns strictly clear of ski paths & traverses for crisp forest/no-forest contrast
     valid = d_excl >= (r_vis + 1.8)
     xs = xs[valid]
     ys = ys[valid]
@@ -223,7 +221,7 @@ def sample_dense_web_trees(
     score = dens_v * 0.65 + rng.uniform(0.0, 0.35, size=len(xs))
     order = np.argsort(-score)
 
-    # Space at 1.28 * (r1 + r2) + 1.2m so ~31-35k trees pack crisply with zero clutter
+    # Space at 1.28 * (r1 + r2) + 1.2m so trees pack crisply with zero clutter
     spacing_mult = 1.28
     min_gap = 1.2
     cell_size = float(2.0 * np.max(r_vis) * spacing_mult + min_gap + 0.5)
@@ -265,74 +263,6 @@ def sample_dense_web_trees(
     sel = np.array(keep_idx, dtype=np.int64)
     seeds = rng.random(len(sel), dtype=np.float32)
     return xs[sel], ys[sel], zs[sel], h_m[sel] * vis_scale, r_vis[sel], seeds
-
-
-def build_horizon(cfg: dict[str, Any], xc: float, yc: float, roi_w_m: float, roi_h_m: float, out_dir: Path) -> dict[str, int]:
-    half_span = 13000.0  # 26 km x 26 km
-    h_bounds = (xc - half_span, yc - half_span, xc + half_span, yc + half_span)
-    n_grid = 161  # ~162 m spacing — lean triangle count for smartphones
-
-    env = {
-        "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
-        "CPL_VSIL_CURL_ALLOWED_EXTENSIONS": ".tif",
-        "GDAL_HTTP_MULTIRANGE": "YES",
-    }
-    with rasterio.Env(**env):
-        with rasterio.open(f"/vsicurl/{cfg['gem15']['dtm_url']}") as dtm_ds, \
-             rasterio.open(f"/vsicurl/{cfg['gem15']['dsm_url']}") as dsm_ds:
-            win = from_bounds(*h_bounds, transform=dtm_ds.transform).round_offsets().round_lengths()
-            win_tf = dtm_ds.window_transform(win)
-            dtm_raw = dtm_ds.read(1, window=win).astype(np.float32)
-            p95_raw = dsm_ds.read(4, window=win).astype(np.float32)
-
-    if np.isnan(dtm_raw).any():
-        dtm_raw = fillnodata(dtm_raw, mask=np.isfinite(dtm_raw), max_search_distance=30)
-    if np.isnan(p95_raw).any():
-        p95_raw = fillnodata(p95_raw, mask=np.isfinite(p95_raw), max_search_distance=30)
-
-    dst_tf = rasterio.transform.from_bounds(*h_bounds, n_grid, n_grid)
-    dtm_lo = np.zeros((n_grid, n_grid), dtype=np.float32)
-    p95_lo = np.zeros((n_grid, n_grid), dtype=np.float32)
-    reproject(dtm_raw, dtm_lo, src_transform=win_tf, src_crs=cfg["project"]["crs"], dst_transform=dst_tf, dst_crs=cfg["project"]["crs"], resampling=Resampling.average)
-    reproject(p95_raw, p95_lo, src_transform=win_tf, src_crs=cfg["project"]["crs"], dst_transform=dst_tf, dst_crs=cfg["project"]["crs"], resampling=Resampling.average)
-
-    forest_lo = np.clip((p95_lo - dtm_lo - 2.0) / 14.0, 0.0, 1.0).astype(np.float32)
-
-    xs_m = dst_tf.c + (np.arange(n_grid, dtype=np.float64) + 0.5) * dst_tf.a
-    ys_m = dst_tf.f + (np.arange(n_grid, dtype=np.float64) + 0.5) * dst_tf.e
-    gx, gy = np.meshgrid(xs_m, ys_m)
-
-    dx_c = gx - xc
-    dy_c = gy - yc
-    inner_half_x = 0.5 * roi_w_m - 80.0
-    inner_half_y = 0.5 * roi_h_m - 80.0
-    inside_core = (np.abs(dx_c) < inner_half_x) & (np.abs(dy_c) < inner_half_y)
-    in_roi_band = (np.abs(dx_c) < 0.5 * roi_w_m + 140.0) & (np.abs(dy_c) < 0.5 * roi_h_m + 140.0)
-    z_adj = np.where(in_roi_band, dtm_lo - 3.0, dtm_lo)
-
-    verts = np.column_stack([
-        (dx_c * UNIT_PER_M).astype(np.float32).ravel(),
-        ((z_adj - Z_REF_M) * UNIT_PER_M).astype(np.float32).ravel(),
-        (-dy_c * UNIT_PER_M).astype(np.float32).ravel(),
-        forest_lo.ravel(),
-    ]).astype(np.float32)
-
-    indices: list[int] = []
-    for r in range(n_grid - 1):
-        for c in range(n_grid - 1):
-            i00 = r * n_grid + c
-            i10 = (r + 1) * n_grid + c
-            i11 = (r + 1) * n_grid + c + 1
-            i01 = r * n_grid + c + 1
-            if inside_core[r, c] and inside_core[r + 1, c] and inside_core[r + 1, c + 1] and inside_core[r, c + 1]:
-                continue
-            indices.extend([i00, i10, i11, i00, i11, i01])
-
-    idx_arr = np.array(indices, dtype=np.uint32)
-    verts.tofile(out_dir / "horizon_lo.bin")
-    idx_arr.tofile(out_dir / "horizon_lo_idx.bin")
-    print(f"[WEB-PREP] Horizon 26x26 km: {len(verts):,} verts, {len(idx_arr)//3:,} tris")
-    return {"n_verts": int(len(verts)), "n_indices": int(len(idx_arr))}
 
 
 def build_ski_graph(
@@ -972,7 +902,20 @@ def load_houses_for_sim(houses_path: Path) -> list[dict[str, Any]]:
 
 
 def main() -> None:
-    cfg = load_config(REPO_ROOT / "config.yaml")
+    global UNIT_PER_M, Z_REF_M, EXCLUDED_PISTE_IDS
+    parser = argparse.ArgumentParser(description="Export web simulation assets from terrain_builder outputs.")
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=REPO_ROOT / "config" / "Trostian" / "terrain.yaml",
+        help="Path to resort terrain YAML config.",
+    )
+    args = parser.parse_args()
+    cfg = load_config(args.config.resolve())
+    proj_cfg = cfg.get("project", {})
+    UNIT_PER_M = float(proj_cfg.get("unit_per_m", 0.1))
+    Z_REF_M = float(proj_cfg.get("z_ref_m", 0.0))
+    EXCLUDED_PISTE_IDS = {int(x) for x in cfg.get("osm", {}).get("exclude_piste_ids", [])}
     terrain_data_dir = _resolve_terrain_data_dir(cfg)
     osm_dir = terrain_data_dir / "raw" / "osm"
     proc_dir = terrain_data_dir / "processed"
@@ -1037,10 +980,8 @@ def main() -> None:
     with rasterio.open(proc_dir / "canopy_density_3m.tif") as ds:
         dens_3 = ds.read(1).astype(np.float32)
 
-    # 1. Quantized Uint16 513x590 Heightfield (pre-carve so runtime high-LOD valley chunks carve cleanly once)
+    # 1. Quantized Uint16 Heightfield (2x strided pre-carve grid so runtime high-LOD valley chunks carve cleanly once)
     dem_hi = dem_3_pre[0::2, 0::2].astype(np.float32)
-    if dem_hi.shape[1] < 590:
-        dem_hi = np.pad(dem_hi, ((0, 0), (0, 1)), mode="edge")
     R_hi, C_hi = dem_hi.shape
     y_hi = ((dem_hi - Z_REF_M) * UNIT_PER_M).astype(np.float32)
     y_min_u, y_max_u = float(y_hi.min()), float(y_hi.max())
@@ -1185,16 +1126,24 @@ def main() -> None:
         f"water_px={int((stream_rgb[..., 0] > 8).sum()):,})"
     )
 
-    # 3. Lean Low-Poly Carpathian Horizon (reuse cached GEM-15 binary if already generated)
-    if (out_dir / "horizon_lo.bin").exists() and (out_dir / "horizon_lo_idx.bin").exists() and (out_dir / "sim_meta.json").exists():
-        hor_info = json.loads((out_dir / "sim_meta.json").read_text(encoding="utf-8"))["horizon"]
-        print(f"[WEB-PREP] Reusing cached Horizon 26x26 km: {hor_info['n_verts']:,} verts")
+    # 3. Lean Low-Poly Surrounding Horizon (reuse cached GEM-15 binary if already generated)
+    hor_info: dict[str, int] | None = None
+    if (out_dir / "horizon_lo.bin").exists() and (out_dir / "horizon_lo_idx.bin").exists():
+        sim_meta_path = out_dir / "sim_meta.json"
+        tb_hor_meta_path = terrain_data_dir / "output" / "horizon_meta.json"
+        if sim_meta_path.exists():
+            hor_info = json.loads(sim_meta_path.read_text(encoding="utf-8"))["horizon"]
+        elif tb_hor_meta_path.exists():
+            tb_hm = json.loads(tb_hor_meta_path.read_text(encoding="utf-8"))
+            hor_info = {"n_verts": int(tb_hm["n_verts"]), "n_indices": int(tb_hm["n_indices"])}
+    if hor_info is not None:
+        print(f"[WEB-PREP] Reusing cached Horizon: {hor_info['n_verts']:,} verts")
     else:
         hor_meta = _tb_run_horizon(cfg, terrain_data_dir, out_dir=out_dir)
         hor_info = {"n_verts": hor_meta["n_verts"], "n_indices": hor_meta["n_indices"]}
 
     # 3b. Extract Landmarks: Summit Huts, Grey Radio Tower, 12-та станція Mid-Station, Wooden Bridge & Spring
-    to_utm = Transformer.from_crs("EPSG:4326", "EPSG:32634", always_xy=True)
+    to_utm = Transformer.from_crs("EPSG:4326", proj_cfg["crs"], always_xy=True)
 
     def find_overpass_node(nid: int, fb_lat: float, fb_lon: float) -> tuple[float, float]:
         for el in overpass_raw.get("elements", []):
@@ -1530,7 +1479,10 @@ def main() -> None:
         "pylons": c2_pylons,
     })
 
-    (out_dir / "lifts_sim.json").write_text(json.dumps(lifts_out, indent=2, ensure_ascii=False), encoding="utf-8")
+    lifts_raw_path = terrain_data_dir / "output" / "lifts_raw.json"
+    lifts_raw_path.parent.mkdir(parents=True, exist_ok=True)
+    lifts_raw_path.write_text(json.dumps(lifts_out, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"[WEB-PREP] lifts_raw.json: {len(lifts_out)} lifts -> {lifts_raw_path}")
 
     # 6. Connected Ski Graph with real asymmetric tree-free corridor widths
     fused_routes_path = out_dir / "paths__fused" / "routes.json"
@@ -1584,14 +1536,16 @@ def main() -> None:
 
     # 7. Exact Summit-Below Camera Target at Median Slope Elevation
     peaks = gpd.read_file(osm_dir / "peaks.geojson")
-    sx_m, sy_m = 675372.0, 5414271.2
+    summit_lat, summit_lon = cfg["osm"]["summit_wgs84"]
+    sx_m, sy_m = to_utm.transform(float(summit_lon), float(summit_lat))
     if not peaks.empty:
-        tr = peaks[peaks["name"].astype(str).str.contains("Тростян|Trost", case=False, na=False)]
-        if not tr.empty:
-            sx_m, sy_m = float(tr.iloc[0].geometry.x), float(tr.iloc[0].geometry.y)
+        d_pk = peaks.geometry.distance(Point(sx_m, sy_m))
+        if d_pk.min() < 300.0:
+            near_pk = peaks.loc[d_pk.idxmin()].geometry
+            sx_m, sy_m = float(near_pk.x), float(near_pk.y)
     summit_z_m = float(bilinear_sample(dem_3, tf_3, np.array([sx_m]), np.array([sy_m]))[0])
 
-    # Median elevation across all Trostian ski pistes
+    # Median elevation across all resort ski pistes
     piste_zs = []
     for g in pistes_t.geometry:
         if g.geom_type == "LineString":

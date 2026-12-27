@@ -88,6 +88,14 @@ def main() -> None:
 
     orig_data = json.loads(orig_path.read_text(encoding="utf-8"))
     lifts_sim = {int(l["id"]): l for l in json.loads(lifts_sim_path.read_text(encoding="utf-8"))}
+    sim_meta_path = root / "web" / "public" / "assets" / "sim_meta.json"
+    if sim_meta_path.exists():
+        sim_meta = json.loads(sim_meta_path.read_text(encoding="utf-8"))
+        unit_per_m = float(sim_meta.get("unit_per_m", UNIT_PER_M))
+        z_ref_m = float(sim_meta.get("z_ref_m", Z_REF_M))
+    else:
+        unit_per_m = UNIT_PER_M
+        z_ref_m = Z_REF_M
 
     with rasterio.open(terrain_data_dir / "processed" / "tree_mask_3m.tif") as ds:
         tree_mask = ds.read(1) > 0
@@ -105,7 +113,7 @@ def main() -> None:
     open_clearance_m = distance_transform_edt(~tree_mask) * px_m
 
     def three_to_utm(x: float, z: float) -> tuple[float, float]:
-        return x / UNIT_PER_M + xc, -z / UNIT_PER_M + yc
+        return x / unit_per_m + xc, -z / unit_per_m + yc
 
     def three_to_rc(x: float, z: float) -> tuple[int, int]:
         em, nm = three_to_utm(x, z)
@@ -116,9 +124,9 @@ def main() -> None:
     def sample_y_u(x: float, z: float) -> float:
         em, nm = three_to_utm(x, z)
         elev_m = bilinear_dtm(dem, tf_dtm, em, nm)
-        return round((elev_m - Z_REF_M) * UNIT_PER_M, 2)
+        return round((elev_m - z_ref_m) * unit_per_m, 2)
 
-    # Load OSM Trostian pistes as Three.js XZ LineStrings + precomputed segments
+    # Load OSM resort pistes as Three.js XZ LineStrings + precomputed segments
     pistes = gpd.read_file(terrain_data_dir / "raw" / "osm" / "pistes.geojson")
     piste_col = "is_in_resort" if "is_in_resort" in pistes.columns else "is_trostian"
     pistes_t = pistes[

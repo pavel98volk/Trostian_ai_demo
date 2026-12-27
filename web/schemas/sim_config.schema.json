@@ -1,0 +1,87 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "sim_config.schema.json",
+  "title": "Resort Simulation Runtime Configuration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "resort"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "version": { "type": "integer", "minimum": 1 },
+    "resort": { "type": "string", "minLength": 1 },
+    "description": { "type": "string" },
+    "dog": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "patrol": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "liftIds": { "type": "array", "items": { "type": "integer" } },
+            "minY": { "type": "number" },
+            "boundsXZ": {
+              "type": "array",
+              "items": { "type": "number" },
+              "minItems": 4,
+              "maxItems": 4
+            },
+            "fallbackXZ": {
+              "type": "array",
+              "items": { "type": "number" },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        },
+        "spawnTargetXZ": {
+          "type": "array",
+          "items": { "type": "number" },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      }
+    },
+    "medics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "defaultExitKey": { "type": "string", "minLength": 1 },
+        "bases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key", "label", "liftIds"],
+            "properties": {
+              "key": { "type": "string", "minLength": 1 },
+              "label": { "type": "string", "minLength": 1 },
+              "houseId": { "type": "string" },
+              "osmId": { "type": "integer" },
+              "fallbackXZ": {
+                "type": "array",
+                "items": { "type": "number" },
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "minHutArea": { "type": "number", "minimum": 0 },
+              "liftIds": { "type": "array", "items": { "type": "integer" } },
+              "doorOffsetXZ": {
+                "type": "array",
+                "items": { "type": "number" },
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "doorTowardLiftDist": { "type": "number", "minimum": 0 },
+              "isSpawn": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

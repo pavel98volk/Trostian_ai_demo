@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Generate High-graphics carved snow assets for Mount Trostian:
-  1. web/public/assets/terrain_carve_mask.png (1770x1538, L, strictly {0, 128, 255})
+"""Generate High-graphics carved snow assets:
+  1. web/public/assets/terrain_carve_mask.png (~2.0 m/px, L, strictly {0, 128, 255})
      - 0   (0): invisible (forest/trees, all 7 T-bar tracks, upper/mid C1 & thin connectors, horizontal narrow connectors)
      - 128 (1): partially visible (chairlift corridor, tree-edge halo ring)
      - 255 (2): visible (open alpine slopes & major turning pistes, C1 bottom vertical, C1.2, C1.6, C1.5)
@@ -23,9 +23,8 @@ from scipy.ndimage import distance_transform_edt, map_coordinates
 REPO_ROOT = Path(__file__).resolve().parents[2]
 OUT_DIR = REPO_ROOT / "web" / "public" / "assets"
 
-# Mask parameters
-MASK_W = 1770
-MASK_H = 1538
+# Mask resolution (meters per pixel, derived dynamically from sim_meta.json terrain dimensions)
+MASK_RES_M = 2.0
 
 # SDF tile parameters
 SDF_N = 512
@@ -135,16 +134,19 @@ def generate_carve_mask() -> dict[str, object]:
     cols = int(meta["terrain"]["cols"])
     z_min_u = float(meta["terrain"]["z_min_u"])
     z_max_u = float(meta["terrain"]["z_max_u"])
-    px_m = (width_u * 10.0) / MASK_W  # ~2.0 m/px
+    unit_per_m = float(meta.get("unit_per_m", 0.1))
+    mask_w = int(round(width_u / (MASK_RES_M * unit_per_m)))
+    mask_h = int(round(height_u / (MASK_RES_M * unit_per_m)))
+    px_m = (width_u / unit_per_m) / mask_w
 
     # Terrain elevation
     y_u16 = np.fromfile(OUT_DIR / "terrain_hi_u16.bin", dtype=np.uint16).reshape(rows, cols)
     y_native = z_min_u + (y_u16.astype(np.float32) / 65535.0) * (z_max_u - z_min_u)
-    y_u = bilinear_resample(y_native, MASK_H, MASK_W)
+    y_u = bilinear_resample(y_native, mask_h, mask_w)
 
     # Surface mask (R=piste, G=forest floor, B=slope)
     surf_u8 = np.array(Image.open(OUT_DIR / "terrain_surface_3m.png").convert("RGB"), dtype=np.float32) / 255.0
-    surf = bilinear_resample(surf_u8, MASK_H, MASK_W)
+    surf = bilinear_resample(surf_u8, mask_h, mask_w)
     piste_mask = surf[..., 0]
     forest_floor = surf[..., 1]
     slope_amt = surf[..., 2]
@@ -159,8 +161,8 @@ def generate_carve_mask() -> dict[str, object]:
     lifts_data = json.loads((OUT_DIR / "lifts_sim.json").read_text(encoding="utf-8"))
 
     # 1. Base open slopes & pistes -> 2
-    mask = np.zeros((MASK_H, MASK_W), dtype=np.uint8)
-    x_grid = (np.arange(MASK_W, dtype=np.float32) + 0.5) / MASK_W * width_u - width_u * 0.5
+    mask = np.zeros((mask_h, mask_w), dtype=np.uint8)
+    x_grid = (np.arange(mask_w, dtype=np.float32) + 0.5) / mask_w * width_u - width_u * 0.5
     in_mtn_zone = (y_u >= 11.5) & (x_grid[None, :] <= 85.0)
     not_cliff = ~((slope_amt > 0.78) & (piste_mask < 0.35))
     not_dense_forest = forest_floor < 0.45
@@ -177,7 +179,7 @@ def generate_carve_mask() -> dict[str, object]:
             pts = routes_by_id[rid]["coords"]
             keep_open_polys.append([(p[0], p[2]) for p in pts if p[0] is not None and p[2] is not None])
 
-    keep_open_dist = compute_polylines_dist_m(keep_open_polys, 5.5, MASK_H, MASK_W, width_u, height_u)
+    keep_open_dist = compute_polylines_dist_m(keep_open_polys, 5.5, mask_h, mask_w, width_u, height_u)
     mask[keep_open_dist <= 4.5] = 2
 
     # 2. Chairlift corridor -> 1 (half-width 14.0 m)
@@ -187,7 +189,7 @@ def generate_carve_mask() -> dict[str, object]:
             pts = [(float(p["pos"][0]), float(p["pos"][2])) for p in lift.get("pylons", [])]
             if len(pts) >= 2:
                 chair_polys.append(pts)
-    chair_dist = compute_polylines_dist_m(chair_polys, 15.0, MASK_H, MASK_W, width_u, height_u)
+    chair_dist = compute_polylines_dist_m(chair_polys, 15.0, mask_h, mask_w, width_u, height_u)
     mask[(chair_dist <= 14.0) & (mask == 2)] = 1
 
     # 3. Exact placed trees & tree-edge halo (0 inside crowns + 1.5 m, 1 in 1.5..5.5 m ring)
@@ -216,8 +218,8 @@ def generate_carve_mask() -> dict[str, object]:
     r_gnd_m = np.maximum(1.8, r_var * np.maximum(0.0, 1.0 - 0.16 / np.maximum(0.1, 0.72 * h_var)) * 10.0)
 
     tree_occ = forest_floor >= 0.62
-    px_w_u = width_u / MASK_W
-    px_h_u = height_u / MASK_H
+    px_w_u = width_u / mask_w
+    px_h_u = height_u / mask_h
     half_w = width_u * 0.5
     half_h = height_u * 0.5
 
@@ -236,7 +238,7 @@ def generate_carve_mask() -> dict[str, object]:
         dys, dxs = disk_cache[rad_px]
         rr = ri + dys
         cc = ci + dxs
-        valid = (rr >= 0) & (rr < MASK_H) & (cc >= 0) & (cc < MASK_W)
+        valid = (rr >= 0) & (rr < mask_h) & (cc >= 0) & (cc < mask_w)
         tree_occ[rr[valid], cc[valid]] = True
 
     tree_dist_m = distance_transform_edt(~tree_occ) * px_m
@@ -259,7 +261,7 @@ def generate_carve_mask() -> dict[str, object]:
         cl = [(float(p["pos"][0]), float(p["pos"][2])) for p in pts_raw]
         tbar_polys.append(cl)
         tbar_polys.append(offset_polyline_uphill_right(cl, 1.1))
-    tbar_dist = compute_polylines_dist_m(tbar_polys, 5.5, MASK_H, MASK_W, width_u, height_u)
+    tbar_dist = compute_polylines_dist_m(tbar_polys, 5.5, mask_h, mask_w, width_u, height_u)
     mask[tbar_dist <= 4.5] = 0
 
     # 5. Chainik Shtrasse upper/mid non-vertical part (id=9 segments 0..52, hw 5.5 m) -> 0
@@ -267,7 +269,7 @@ def generate_carve_mask() -> dict[str, object]:
         pts9 = routes_by_id[9]["coords"]
         # Inclusive of vertex 53 so segment 52->53 is covered
         c1_upper = [(p[0], p[2]) for p in pts9[:54] if p[0] is not None and p[2] is not None]
-        c1_dist = compute_polylines_dist_m([c1_upper], 6.5, MASK_H, MASK_W, width_u, height_u)
+        c1_dist = compute_polylines_dist_m([c1_upper], 6.5, mask_h, mask_w, width_u, height_u)
         mask[c1_dist <= 5.5] = 0
 
     # 6. Thin Chainik Shtrasse connectors (С1.1, С1.3, С1.4, С1.7, С1.8) + other narrow/horizontal connectors
@@ -275,7 +277,7 @@ def generate_carve_mask() -> dict[str, object]:
     if 12 in routes_by_id:  # Спуск "До підсадки"
         pts = routes_by_id[12]["coords"]
         excl_hw5_polys.append([(p[0], p[2]) for p in pts if p[0] is not None and p[2] is not None])
-    excl_hw5_dist = compute_polylines_dist_m(excl_hw5_polys, 6.0, MASK_H, MASK_W, width_u, height_u)
+    excl_hw5_dist = compute_polylines_dist_m(excl_hw5_polys, 6.0, mask_h, mask_w, width_u, height_u)
     mask[excl_hw5_dist <= 5.0] = 0
 
     excl_hw45_ids = {14, 16, 17, 20, 21, 13, 27, 29, 37, 38}
@@ -309,7 +311,7 @@ def generate_carve_mask() -> dict[str, object]:
                 excl_hw45_polys.append([(a[0], a[2]), (b[0], b[2])])
                 auto_seg_count += 1
 
-    excl_hw45_dist = compute_polylines_dist_m(excl_hw45_polys, 5.5, MASK_H, MASK_W, width_u, height_u)
+    excl_hw45_dist = compute_polylines_dist_m(excl_hw45_polys, 5.5, mask_h, mask_w, width_u, height_u)
     mask[excl_hw45_dist <= 4.5] = 0
 
     # Map {0, 1, 2} -> {0, 128, 255}
@@ -326,15 +328,15 @@ def generate_carve_mask() -> dict[str, object]:
     c1 = int((mask_u8 == 128).sum())
     c2 = int((mask_u8 == 255).sum())
     print(
-        f"[CARVE-MASK] {out_path} ({MASK_W}x{MASK_H}, {out_path.stat().st_size / 1024:.1f} KB) | "
+        f"[CARVE-MASK] {out_path} ({mask_w}x{mask_h}, {out_path.stat().st_size / 1024:.1f} KB) | "
         f"0={c0 / total_px * 100:.1f}% | 1={c1 / total_px * 100:.1f}% | 2={c2 / total_px * 100:.1f}% | "
         f"tbars={tbar_ids} | auto_horiz_segs={auto_seg_count} | trees={total_trees:,}"
     )
 
     # Spot checks
     def sample_mask(x_u: float, z_u: float) -> int:
-        c = int(np.clip(round((x_u + half_w) / px_w_u - 0.5), 0, MASK_W - 1))
-        r = int(np.clip(round((z_u + half_h) / px_h_u - 0.5), 0, MASK_H - 1))
+        c = int(np.clip(round((x_u + half_w) / px_w_u - 0.5), 0, mask_w - 1))
+        r = int(np.clip(round((z_u + half_h) / px_h_u - 0.5), 0, mask_h - 1))
         return int(mask[r, c])
 
     def mid_of_route(rid: int, idx: int) -> tuple[float, float]:
@@ -379,7 +381,7 @@ def generate_carve_mask() -> dict[str, object]:
     checks.append(("T-bar Far West (ghost)", l4_mid, sample_mask(*l4_mid), 0))
     # Tree interior (sample a tree in dense forest)
     t_idx = int(np.argmax(forest_floor.ravel()))
-    tr_r, tr_c = divmod(t_idx, MASK_W)
+    tr_r, tr_c = divmod(t_idx, mask_w)
     checks.append(("Dense forest interior", (0.0, 0.0), int(mask[tr_r, tr_c]), 0))
     # Tree halo existence
     halo_px = int(((tree_dist_m > 1.5) & (tree_dist_m <= 5.5) & (mask == 1)).sum())

@@ -16,6 +16,6 @@ All raw, temporary, processed, and output files live under `terrain_builder/data
 From the repository root, prefer the top-level orchestrator (`build_terrain.py`), or call directly:
 
 ```bash
-.venv/bin/python terrain_builder/build.py --config config.yaml
-.venv/bin/python terrain_builder/build.py --config config.yaml --stages horizon,trees
+.venv/bin/python terrain_builder/build.py --config config/Trostian/terrain.yaml
+.venv/bin/python terrain_builder/build.py --config config/Trostian/terrain.yaml --stages horizon,trees
 ```

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate separated 'base_trees' (existing ~34k trees) and 'extra_trees' (~34k gap-filling trees)
+"""Generate separated 'base_trees' and 'extra_trees' (gap-filling trees)
 into web/assets_src/trees/ so web builds can spatially chunk and cull them cleanly.
 """
 
@@ -212,6 +212,8 @@ def pack_extra_trees(
 def load_manual_tree_edits() -> dict[str, Any]:
     edits_path = OUT_DIR / "manual_tree_edits.json"
     if not edits_path.exists():
+        edits_path = ROOT / "config" / "Trostian" / "tree_edits.json"
+    if not edits_path.exists():
         return {
             "add_trees": [],
             "add_zones": [],
@@ -282,8 +284,8 @@ def _resample_smoothed_override(
     return xs, zs
 
 
-def refresh_ski_graph_widths() -> None:
-    """Apply ski_route_overrides and surgically recompute lw/rw corridor widths for affected routes only."""
+def refresh_ski_graph_widths(all_routes: bool = False) -> None:
+    """Apply ski_route_overrides and recompute lw/rw corridor widths (affected routes or all routes)."""
     edits = load_manual_tree_edits()
 
     with rasterio.open(TERRAIN_DATA_DIR / "processed" / "dtm_3m.tif") as ds:
@@ -443,7 +445,7 @@ def refresh_ski_graph_widths() -> None:
     changed_routes = 0
     changed_pts = 0
     for route in ski_graph.get("routes", []):
-        if not route_is_affected(route):
+        if not all_routes and not route_is_affected(route):
             continue
         pts = route.get("points") or []
         n_s = len(pts)
@@ -520,8 +522,9 @@ def refresh_ski_graph_widths() -> None:
             changed_routes += 1
 
     ski_graph_path.write_text(json.dumps(ski_graph, ensure_ascii=False), encoding="utf-8")
+    scope_label = "all routes" if all_routes else "affected routes"
     print(
-        f"[SKI-WIDTHS] Updated {changed_routes}/{len(ski_graph.get('routes', []))} affected routes "
+        f"[SKI-WIDTHS] Updated {changed_routes}/{len(ski_graph.get('routes', []))} {scope_label} "
         f"({changed_pts} width points, {len(overridden_ids)} overridden) in {ski_graph_path.relative_to(ROOT)}"
     )
 
@@ -538,10 +541,15 @@ def main() -> None:
         action="store_true",
         help="Recompute only lw/rw corridor widths in ski_graph.json from current trees_chunks.",
     )
+    parser.add_argument(
+        "--all-routes",
+        action="store_true",
+        help="With --refresh-ski-widths, recompute lw/rw for all routes instead of only manually affected ones.",
+    )
     args = parser.parse_args()
 
     if args.refresh_ski_widths:
-        refresh_ski_graph_widths()
+        refresh_ski_graph_widths(all_routes=args.all_routes)
         return
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
