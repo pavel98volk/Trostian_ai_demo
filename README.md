@@ -59,12 +59,14 @@ cd web && npm run build
 
 Built with `base: './'` so the minified production bundle works both at root (`/`) and on any repository subpath (such as `https://pavel98volk.github.io/Trostian_ai_demo/`):
 
-1. **Automatic (GitHub Actions):** Pushing to `main` triggers [deploy-gh-pages.yml](.github/workflows/deploy-gh-pages.yml), which builds `web/dist` and publishes it to the `gh-pages` branch. In repository **Settings → Pages**, set **Source** to *Deploy from a branch* → `gh-pages` / `(root)`.
-2. **Manual (`gh-pages` CLI):**
-   ```bash
-   cd web
-   npm run deploy
-   ```
+In repository **Settings → Pages**, set **Source** to *Deploy from a branch* → `gh-pages` / `(root)`.
+
+Deploy manually via the `gh-pages` CLI (runs `predeploy` → `npm run build` and publishes `web/dist`, including `.nojekyll`, to the `gh-pages` branch):
+
+```bash
+cd web
+npm run deploy
+```
 
 ---
 

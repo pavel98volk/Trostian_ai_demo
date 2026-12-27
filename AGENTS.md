@@ -6,7 +6,7 @@ Real-time Three.js WebGL diorama of Mount Trostian (Slavsko, Ukraine) with Pytho
 
 - **Dev server:** `cd web && npm run dev` (`predev` runs `npm run chunk-trees`)
 - **Production build:** `cd web && npm run build` (`prebuild` runs `npm run chunk-trees`, outputs `web/dist/`)
-- **Deploy (GitHub Pages):** push to `main` (`.github/workflows/deploy-gh-pages.yml`) or `cd web && npm run deploy`
+- **Deploy (GitHub Pages):** `cd web && npm run deploy` (manual `gh-pages` CLI deploy to `gh-pages` branch)
 - **Rebuild web sim assets:** `.venv/bin/python prepare_web_sim.py` (writes `web/public/assets/` terrain, lifts, ski graph, meta)
 - **Rebuild trees:** `.venv/bin/python generate_tree_layers.py && cd web && npm run chunk-trees`
 - **Re-apply path tree clearing after map path edits:** `cd web && npm run chunk-trees` (filters pristine `web/assets_src/trees/` against `paths__fused/routes.json`, skipping `freeride`; also runs automatically on `predev`/`prebuild`)
