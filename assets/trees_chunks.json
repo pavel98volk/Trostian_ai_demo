@@ -6,21 +6,21 @@
     "cellW": 44.25,
     "cellH": 38.4375
   },
-  "totalTrees": 64861,
-  "baseTrees": 32147,
-  "extraTrees": 32714,
+  "totalTrees": 64849,
+  "baseTrees": 32143,
+  "extraTrees": 32706,
   "ranges": [
     [
-      -176.66900634765625,
-      176.66934204101562
+      -176.66909790039062,
+      176.669677734375
     ],
     [
-      0.4876478910446167,
-      60.07293701171875
+      0.4970593750476837,
+      60.06021499633789
     ],
     [
-      -153.41891479492188,
-      153.4182891845703
+      -153.41786193847656,
+      153.4184112548828
     ],
     [
       1.4375,
@@ -41,698 +41,698 @@
       "gx": 0,
       "gz": 0,
       "offset": 0,
-      "count": 1182,
-      "baseCount": 583,
-      "extraCount": 599,
-      "maxTreeH": 3.39,
+      "count": 1194,
+      "baseCount": 592,
+      "extraCount": 602,
+      "maxTreeH": 3.324,
       "boundsMin": [
-        -177.432,
+        -177.341,
         12.854,
-        -153.984
+        -154.051
       ],
       "boundsMax": [
-        -132.237,
-        28.372,
-        -114.723
+        -132.269,
+        28.341,
+        -114.762
       ]
     },
     {
       "id": "chunk_1_0",
       "gx": 1,
       "gz": 0,
-      "offset": 1182,
-      "count": 544,
-      "baseCount": 269,
-      "extraCount": 275,
-      "maxTreeH": 2.745,
+      "offset": 1194,
+      "count": 534,
+      "baseCount": 274,
+      "extraCount": 260,
+      "maxTreeH": 2.916,
       "boundsMin": [
-        -133.239,
+        -133.186,
         10.965,
-        -154.036
+        -154.002
       ],
       "boundsMax": [
-        -87.945,
-        19.334,
-        -114.819
+        -88.048,
+        19.788,
+        -114.668
       ]
     },
     {
       "id": "chunk_2_0",
       "gx": 2,
       "gz": 0,
-      "offset": 1726,
-      "count": 1173,
-      "baseCount": 563,
-      "extraCount": 610,
-      "maxTreeH": 3.297,
+      "offset": 1728,
+      "count": 1196,
+      "baseCount": 570,
+      "extraCount": 626,
+      "maxTreeH": 3.222,
       "boundsMin": [
-        -88.882,
-        13.081,
-        -154.047
+        -89.038,
+        13.016,
+        -154.053
       ],
       "boundsMax": [
-        -43.767,
-        27.314,
-        -114.667
+        -43.699,
+        27.278,
+        -114.806
       ]
     },
     {
       "id": "chunk_3_0",
       "gx": 3,
       "gz": 0,
-      "offset": 2899,
-      "count": 1254,
-      "baseCount": 623,
-      "extraCount": 631,
-      "maxTreeH": 3.259,
+      "offset": 2924,
+      "count": 1252,
+      "baseCount": 618,
+      "extraCount": 634,
+      "maxTreeH": 3.279,
       "boundsMin": [
-        -44.725,
-        19.096,
-        -154.091
+        -44.824,
+        19.068,
+        -154.002
       ],
       "boundsMax": [
-        0.549,
-        36.756,
-        -114.804
+        0.634,
+        36.671,
+        -114.853
       ]
     },
     {
       "id": "chunk_4_0",
       "gx": 4,
       "gz": 0,
-      "offset": 4153,
-      "count": 1087,
+      "offset": 4176,
+      "count": 1095,
       "baseCount": 550,
-      "extraCount": 537,
-      "maxTreeH": 3.39,
+      "extraCount": 545,
+      "maxTreeH": 3.34,
       "boundsMin": [
-        -0.564,
-        25.784,
-        -154.003
+        -0.518,
+        25.693,
+        -154.051
       ],
       "boundsMax": [
-        44.829,
-        41.743,
-        -114.817
+        44.843,
+        41.687,
+        -114.781
       ]
     },
     {
       "id": "chunk_5_0",
       "gx": 5,
       "gz": 0,
-      "offset": 5240,
-      "count": 1062,
-      "baseCount": 542,
-      "extraCount": 520,
-      "maxTreeH": 3.053,
+      "offset": 5271,
+      "count": 1036,
+      "baseCount": 536,
+      "extraCount": 500,
+      "maxTreeH": 3.198,
       "boundsMin": [
-        43.593,
-        34.353,
-        -154.049
+        43.723,
+        34.348,
+        -154.053
       ],
       "boundsMax": [
-        89.082,
-        48.747,
-        -114.914
+        89.005,
+        48.808,
+        -114.907
       ]
     },
     {
       "id": "chunk_6_0",
       "gx": 6,
       "gz": 0,
-      "offset": 6302,
-      "count": 1124,
-      "baseCount": 542,
-      "extraCount": 582,
-      "maxTreeH": 3.334,
+      "offset": 6307,
+      "count": 1105,
+      "baseCount": 556,
+      "extraCount": 549,
+      "maxTreeH": 3.211,
       "boundsMin": [
         87.891,
-        25.344,
-        -154.057
+        25.28,
+        -154.117
       ],
       "boundsMax": [
-        133.445,
-        48.401,
-        -114.724
+        133.43,
+        48.425,
+        -114.825
       ]
     },
     {
       "id": "chunk_7_0",
       "gx": 7,
       "gz": 0,
-      "offset": 7426,
-      "count": 963,
+      "offset": 7412,
+      "count": 948,
       "baseCount": 473,
-      "extraCount": 490,
+      "extraCount": 475,
       "maxTreeH": 3.39,
       "boundsMin": [
-        132.033,
-        17.415,
-        -154.168
+        132.037,
+        17.442,
+        -153.98
       ],
       "boundsMax": [
-        177.322,
-        35.332,
-        -114.755
+        177.312,
+        35.266,
+        -114.57
       ]
     },
     {
       "id": "chunk_0_1",
       "gx": 0,
       "gz": 1,
-      "offset": 8389,
-      "count": 833,
-      "baseCount": 412,
-      "extraCount": 421,
-      "maxTreeH": 3.166,
+      "offset": 8360,
+      "count": 822,
+      "baseCount": 395,
+      "extraCount": 427,
+      "maxTreeH": 3.258,
       "boundsMin": [
-        -177.363,
-        13.723,
-        -116.06
+        -177.424,
+        13.674,
+        -116.007
       ],
       "boundsMax": [
-        -136.474,
-        24.425,
-        -76.371
+        -136.437,
+        24.54,
+        -76.489
       ]
     },
     {
       "id": "chunk_1_1",
       "gx": 1,
       "gz": 1,
-      "offset": 9222,
-      "count": 1227,
-      "baseCount": 625,
-      "extraCount": 602,
-      "maxTreeH": 3.014,
+      "offset": 9182,
+      "count": 1230,
+      "baseCount": 627,
+      "extraCount": 603,
+      "maxTreeH": 3.102,
       "boundsMin": [
-        -129.74,
-        13.676,
-        -115.837
+        -129.707,
+        13.671,
+        -115.862
       ],
       "boundsMax": [
-        -87.934,
-        26.66,
-        -76.362
+        -87.946,
+        26.658,
+        -76.364
       ]
     },
     {
       "id": "chunk_2_1",
       "gx": 2,
       "gz": 1,
-      "offset": 10449,
-      "count": 981,
-      "baseCount": 482,
-      "extraCount": 499,
+      "offset": 10412,
+      "count": 985,
+      "baseCount": 481,
+      "extraCount": 504,
       "maxTreeH": 3.39,
       "boundsMin": [
         -89.177,
-        13.797,
-        -115.916
+        13.792,
+        -115.952
       ],
       "boundsMax": [
-        -43.482,
-        26.4,
-        -76.392
+        -43.576,
+        26.266,
+        -76.46
       ]
     },
     {
       "id": "chunk_3_1",
       "gx": 3,
       "gz": 1,
-      "offset": 11430,
-      "count": 1304,
-      "baseCount": 645,
-      "extraCount": 659,
+      "offset": 11397,
+      "count": 1309,
+      "baseCount": 637,
+      "extraCount": 672,
       "maxTreeH": 3.376,
       "boundsMin": [
-        -44.818,
-        16.258,
-        -115.82
+        -44.666,
+        16.259,
+        -115.852
       ],
       "boundsMax": [
-        0.574,
-        35.566,
-        -76.356
+        0.613,
+        35.457,
+        -76.181
       ]
     },
     {
       "id": "chunk_4_1",
       "gx": 4,
       "gz": 1,
-      "offset": 12734,
-      "count": 1259,
-      "baseCount": 617,
-      "extraCount": 642,
-      "maxTreeH": 3.317,
+      "offset": 12706,
+      "count": 1264,
+      "baseCount": 618,
+      "extraCount": 646,
+      "maxTreeH": 3.305,
       "boundsMin": [
-        -0.554,
-        21.575,
-        -115.909
+        -0.656,
+        21.617,
+        -115.945
       ],
       "boundsMax": [
-        44.771,
-        40.759,
-        -76.134
+        45.005,
+        40.841,
+        -76.313
       ]
     },
     {
       "id": "chunk_5_1",
       "gx": 5,
       "gz": 1,
-      "offset": 13993,
-      "count": 1157,
-      "baseCount": 571,
-      "extraCount": 586,
-      "maxTreeH": 3.126,
+      "offset": 13970,
+      "count": 1101,
+      "baseCount": 572,
+      "extraCount": 529,
+      "maxTreeH": 3.131,
       "boundsMin": [
-        43.674,
-        33.15,
-        -115.695
+        43.645,
+        33.028,
+        -115.843
       ],
       "boundsMax": [
-        89.12,
-        47.461,
-        -76.094
+        89.132,
+        47.493,
+        -76.141
       ]
     },
     {
       "id": "chunk_6_1",
       "gx": 6,
       "gz": 1,
-      "offset": 15150,
-      "count": 1011,
-      "baseCount": 506,
-      "extraCount": 505,
-      "maxTreeH": 3.294,
+      "offset": 15071,
+      "count": 1015,
+      "baseCount": 504,
+      "extraCount": 511,
+      "maxTreeH": 3.326,
       "boundsMin": [
-        87.8,
-        26.282,
-        -115.915
+        87.76,
+        26.187,
+        -115.927
       ],
       "boundsMax": [
-        133.317,
-        41.893,
-        -76.293
+        133.491,
+        42.095,
+        -76.288
       ]
     },
     {
       "id": "chunk_7_1",
       "gx": 7,
       "gz": 1,
-      "offset": 16161,
-      "count": 813,
-      "baseCount": 395,
-      "extraCount": 418,
+      "offset": 16086,
+      "count": 784,
+      "baseCount": 391,
+      "extraCount": 393,
       "maxTreeH": 3.39,
       "boundsMin": [
-        132.155,
-        14.629,
-        -116.127
+        132.083,
+        14.747,
+        -116.026
       ],
       "boundsMax": [
-        177.435,
-        33.456,
-        -76.207
+        177.358,
+        33.424,
+        -76.23
       ]
     },
     {
       "id": "chunk_0_2",
       "gx": 0,
       "gz": 2,
-      "offset": 16974,
-      "count": 1011,
-      "baseCount": 514,
-      "extraCount": 497,
-      "maxTreeH": 3.362,
+      "offset": 16870,
+      "count": 1031,
+      "baseCount": 504,
+      "extraCount": 527,
+      "maxTreeH": 3.388,
       "boundsMin": [
-        -177.465,
-        18.008,
-        -77.386
+        -177.488,
+        17.876,
+        -77.371
       ],
       "boundsMax": [
-        -132.442,
-        32.97,
-        -37.908
+        -132.722,
+        32.845,
+        -38.121
       ]
     },
     {
       "id": "chunk_1_2",
       "gx": 1,
       "gz": 2,
-      "offset": 17985,
-      "count": 1183,
-      "baseCount": 582,
-      "extraCount": 601,
-      "maxTreeH": 2.801,
+      "offset": 17901,
+      "count": 1171,
+      "baseCount": 589,
+      "extraCount": 582,
+      "maxTreeH": 2.735,
       "boundsMin": [
-        -126.465,
-        20.586,
-        -77.317
+        -126.446,
+        20.419,
+        -77.335
       ],
       "boundsMax": [
-        -88.024,
-        37.326,
-        -37.919
+        -87.973,
+        37.332,
+        -38.136
       ]
     },
     {
       "id": "chunk_2_2",
       "gx": 2,
       "gz": 2,
-      "offset": 19168,
-      "count": 1154,
+      "offset": 19072,
+      "count": 1144,
       "baseCount": 577,
-      "extraCount": 577,
-      "maxTreeH": 3.273,
+      "extraCount": 567,
+      "maxTreeH": 3.149,
       "boundsMin": [
-        -89.006,
-        19.028,
-        -77.406
+        -89.024,
+        18.98,
+        -77.343
       ],
       "boundsMax": [
-        -43.724,
-        33.859,
-        -37.826
+        -43.778,
+        33.914,
+        -37.901
       ]
     },
     {
       "id": "chunk_3_2",
       "gx": 3,
       "gz": 2,
-      "offset": 20322,
-      "count": 853,
-      "baseCount": 424,
-      "extraCount": 429,
+      "offset": 20216,
+      "count": 889,
+      "baseCount": 431,
+      "extraCount": 458,
       "maxTreeH": 3.39,
       "boundsMin": [
-        -44.567,
-        18.489,
-        -77.454
+        -44.87,
+        18.475,
+        -77.568
       ],
       "boundsMax": [
-        0.468,
-        28.909,
-        -37.741
+        0.68,
+        29.019,
+        -37.686
       ]
     },
     {
       "id": "chunk_4_2",
       "gx": 4,
       "gz": 2,
-      "offset": 21175,
-      "count": 1202,
-      "baseCount": 582,
-      "extraCount": 620,
-      "maxTreeH": 3.303,
+      "offset": 21105,
+      "count": 1188,
+      "baseCount": 590,
+      "extraCount": 598,
+      "maxTreeH": 3.311,
       "boundsMin": [
-        -0.644,
-        21.093,
-        -77.593
+        -0.516,
+        21.163,
+        -77.525
       ],
       "boundsMax": [
-        44.947,
-        38.743,
-        -37.741
+        45.014,
+        38.762,
+        -37.768
       ]
     },
     {
       "id": "chunk_5_2",
       "gx": 5,
       "gz": 2,
-      "offset": 22377,
-      "count": 1053,
-      "baseCount": 531,
-      "extraCount": 522,
-      "maxTreeH": 3.163,
+      "offset": 22293,
+      "count": 1044,
+      "baseCount": 530,
+      "extraCount": 514,
+      "maxTreeH": 3.202,
       "boundsMin": [
-        43.624,
-        26.75,
-        -77.639
+        43.465,
+        27.006,
+        -77.57
       ],
       "boundsMax": [
-        89.036,
-        42.426,
-        -37.784
+        89.1,
+        42.65,
+        -37.835
       ]
     },
     {
       "id": "chunk_6_2",
       "gx": 6,
       "gz": 2,
-      "offset": 23430,
-      "count": 1041,
-      "baseCount": 516,
-      "extraCount": 525,
-      "maxTreeH": 3.168,
+      "offset": 23337,
+      "count": 1039,
+      "baseCount": 507,
+      "extraCount": 532,
+      "maxTreeH": 3.17,
       "boundsMin": [
-        87.902,
-        18.949,
-        -77.367
+        87.925,
+        18.932,
+        -77.389
       ],
       "boundsMax": [
-        133.312,
-        38.068,
-        -37.757
+        133.423,
+        38.324,
+        -37.915
       ]
     },
     {
       "id": "chunk_7_2",
       "gx": 7,
       "gz": 2,
-      "offset": 24471,
-      "count": 1197,
-      "baseCount": 587,
-      "extraCount": 610,
+      "offset": 24376,
+      "count": 1187,
+      "baseCount": 583,
+      "extraCount": 604,
       "maxTreeH": 3.39,
       "boundsMin": [
-        132.014,
-        13.895,
-        -77.608
+        132.186,
+        13.957,
+        -77.599
       ],
       "boundsMax": [
-        177.405,
-        31.99,
-        -37.708
+        177.427,
+        31.993,
+        -37.767
       ]
     },
     {
       "id": "chunk_0_3",
       "gx": 0,
       "gz": 3,
-      "offset": 25668,
-      "count": 990,
-      "baseCount": 496,
-      "extraCount": 494,
+      "offset": 25563,
+      "count": 999,
+      "baseCount": 494,
+      "extraCount": 505,
       "maxTreeH": 3.39,
       "boundsMin": [
-        -177.408,
-        24.475,
-        -39.157
+        -177.456,
+        24.338,
+        -39.164
       ],
       "boundsMax": [
-        -132.106,
-        49.282,
-        0.711
+        -132.123,
+        49.665,
+        0.679
       ]
     },
     {
       "id": "chunk_1_3",
       "gx": 1,
       "gz": 3,
-      "offset": 26658,
-      "count": 780,
-      "baseCount": 400,
-      "extraCount": 380,
-      "maxTreeH": 3.137,
+      "offset": 26562,
+      "count": 772,
+      "baseCount": 408,
+      "extraCount": 364,
+      "maxTreeH": 3.097,
       "boundsMin": [
-        -133.111,
-        32.523,
-        -38.696
+        -133.437,
+        32.138,
+        -39.004
       ],
       "boundsMax": [
-        -87.829,
-        53.878,
-        0.596
+        -88.004,
+        53.659,
+        0.554
       ]
     },
     {
       "id": "chunk_2_3",
       "gx": 2,
       "gz": 3,
-      "offset": 27438,
-      "count": 1279,
-      "baseCount": 622,
-      "extraCount": 657,
-      "maxTreeH": 3.194,
+      "offset": 27334,
+      "count": 1268,
+      "baseCount": 644,
+      "extraCount": 624,
+      "maxTreeH": 3.39,
       "boundsMin": [
-        -89.173,
-        25.788,
-        -39.058
+        -89.204,
+        25.855,
+        -38.999
       ],
       "boundsMax": [
-        -43.607,
-        47.244,
-        0.66
+        -43.841,
+        47.456,
+        0.531
       ]
     },
     {
       "id": "chunk_3_3",
       "gx": 3,
       "gz": 3,
-      "offset": 28717,
-      "count": 1073,
+      "offset": 28602,
+      "count": 1092,
       "baseCount": 542,
-      "extraCount": 531,
-      "maxTreeH": 3.333,
+      "extraCount": 550,
+      "maxTreeH": 3.163,
       "boundsMin": [
-        -44.816,
-        23.34,
-        -39.027
+        -44.875,
+        23.215,
+        -39.051
       ],
       "boundsMax": [
-        0.423,
-        34.914,
-        0.743
+        0.531,
+        34.89,
+        0.704
       ]
     },
     {
       "id": "chunk_4_3",
       "gx": 4,
       "gz": 3,
-      "offset": 29790,
-      "count": 1204,
-      "baseCount": 590,
-      "extraCount": 614,
-      "maxTreeH": 3.327,
+      "offset": 29694,
+      "count": 1198,
+      "baseCount": 594,
+      "extraCount": 604,
+      "maxTreeH": 3.39,
       "boundsMin": [
-        -0.557,
-        17.601,
-        -39
+        -0.648,
+        17.557,
+        -39.163
       ],
       "boundsMax": [
-        44.84,
-        32.416,
-        0.567
+        44.885,
+        32.593,
+        0.696
       ]
     },
     {
       "id": "chunk_5_3",
       "gx": 5,
       "gz": 3,
-      "offset": 30994,
-      "count": 1139,
-      "baseCount": 569,
+      "offset": 30892,
+      "count": 1150,
+      "baseCount": 580,
       "extraCount": 570,
-      "maxTreeH": 3.212,
+      "maxTreeH": 3.235,
       "boundsMin": [
-        43.721,
-        14.172,
-        -39.066
+        43.675,
+        14.124,
+        -39.081
       ],
       "boundsMax": [
-        89.106,
-        32.859,
-        0.465
+        89.05,
+        32.804,
+        0.528
       ]
     },
     {
       "id": "chunk_6_3",
       "gx": 6,
       "gz": 3,
-      "offset": 32133,
-      "count": 914,
-      "baseCount": 460,
-      "extraCount": 454,
-      "maxTreeH": 3.107,
+      "offset": 32042,
+      "count": 919,
+      "baseCount": 457,
+      "extraCount": 462,
+      "maxTreeH": 3.08,
       "boundsMin": [
-        87.857,
-        13.562,
-        -39.136
+        87.901,
+        13.704,
+        -39.117
       ],
       "boundsMax": [
-        133.445,
-        29.729,
-        0.729
+        133.355,
+        29.606,
+        0.628
       ]
     },
     {
       "id": "chunk_7_3",
       "gx": 7,
       "gz": 3,
-      "offset": 33047,
-      "count": 763,
-      "baseCount": 378,
-      "extraCount": 385,
+      "offset": 32961,
+      "count": 761,
+      "baseCount": 383,
+      "extraCount": 378,
       "maxTreeH": 3.39,
       "boundsMin": [
-        132.284,
-        11.356,
-        -39.158
+        132.075,
+        11.457,
+        -39.197
       ],
       "boundsMax": [
-        177.383,
-        27.38,
-        0.316
+        177.483,
+        27.469,
+        0.312
       ]
     },
     {
       "id": "chunk_0_4",
       "gx": 0,
       "gz": 4,
-      "offset": 33810,
-      "count": 1214,
-      "baseCount": 596,
-      "extraCount": 618,
-      "maxTreeH": 3.223,
+      "offset": 33722,
+      "count": 1232,
+      "baseCount": 601,
+      "extraCount": 631,
+      "maxTreeH": 3.16,
       "boundsMin": [
-        -177.345,
-        38.803,
-        -0.665
+        -177.388,
+        38.558,
+        -0.765
       ],
       "boundsMax": [
-        -132.113,
-        54.091,
-        39.043
+        -132.107,
+        53.993,
+        39.109
       ]
     },
     {
       "id": "chunk_1_4",
       "gx": 1,
       "gz": 4,
-      "offset": 35024,
-      "count": 985,
-      "baseCount": 508,
-      "extraCount": 477,
-      "maxTreeH": 2.839,
+      "offset": 34954,
+      "count": 996,
+      "baseCount": 496,
+      "extraCount": 500,
+      "maxTreeH": 2.799,
       "boundsMin": [
-        -133.397,
-        45.275,
-        -0.607
+        -133.411,
+        45.067,
+        -0.642
       ],
       "boundsMax": [
-        -88.037,
-        59.785,
-        39.02
+        -87.95,
+        59.832,
+        39.019
       ]
     },
     {
       "id": "chunk_2_4",
       "gx": 2,
       "gz": 4,
-      "offset": 36009,
-      "count": 1037,
-      "baseCount": 521,
+      "offset": 35950,
+      "count": 1039,
+      "baseCount": 523,
       "extraCount": 516,
-      "maxTreeH": 3.156,
+      "maxTreeH": 3.226,
       "boundsMin": [
-        -88.968,
-        32.282,
-        -0.536
+        -89.035,
+        32.039,
+        -0.604
       ],
       "boundsMax": [
-        -43.812,
-        57.549,
+        -43.614,
+        57.71,
         39.016
       ]
     },
@@ -740,580 +740,580 @@
       "id": "chunk_3_4",
       "gx": 3,
       "gz": 4,
-      "offset": 37046,
-      "count": 668,
-      "baseCount": 339,
-      "extraCount": 329,
-      "maxTreeH": 3.271,
+      "offset": 36989,
+      "count": 662,
+      "baseCount": 336,
+      "extraCount": 326,
+      "maxTreeH": 3.254,
       "boundsMin": [
-        -44.733,
-        25.228,
-        -0.578
+        -44.693,
+        25.219,
+        -0.713
       ],
       "boundsMax": [
-        0.629,
-        47.802,
-        39.089
+        0.422,
+        47.501,
+        38.965
       ]
     },
     {
       "id": "chunk_4_4",
       "gx": 4,
       "gz": 4,
-      "offset": 37714,
-      "count": 932,
-      "baseCount": 456,
-      "extraCount": 476,
+      "offset": 37651,
+      "count": 927,
+      "baseCount": 453,
+      "extraCount": 474,
       "maxTreeH": 3.39,
       "boundsMin": [
-        -0.739,
-        13.224,
-        -0.672
+        -0.665,
+        13.26,
+        -0.716
       ],
       "boundsMax": [
-        44.82,
-        31.011,
-        38.917
+        44.84,
+        30.116,
+        38.987
       ]
     },
     {
       "id": "chunk_5_4",
       "gx": 5,
       "gz": 4,
-      "offset": 38646,
-      "count": 618,
-      "baseCount": 322,
-      "extraCount": 296,
-      "maxTreeH": 2.98,
+      "offset": 38578,
+      "count": 634,
+      "baseCount": 319,
+      "extraCount": 315,
+      "maxTreeH": 2.862,
       "boundsMin": [
-        43.744,
-        9.202,
-        -0.51
+        43.715,
+        9.185,
+        -0.61
       ],
       "boundsMax": [
-        89.015,
-        23.748,
-        38.901
+        88.94,
+        23.946,
+        38.898
       ]
     },
     {
       "id": "chunk_6_4",
       "gx": 6,
       "gz": 4,
-      "offset": 39264,
-      "count": 934,
-      "baseCount": 462,
-      "extraCount": 472,
-      "maxTreeH": 2.965,
+      "offset": 39212,
+      "count": 936,
+      "baseCount": 454,
+      "extraCount": 482,
+      "maxTreeH": 2.911,
       "boundsMin": [
-        87.962,
-        8.985,
-        -0.6
+        87.861,
+        9.005,
+        -0.63
       ],
       "boundsMax": [
-        133.19,
-        20.81,
-        38.995
+        133.271,
+        20.849,
+        38.905
       ]
     },
     {
       "id": "chunk_7_4",
       "gx": 7,
       "gz": 4,
-      "offset": 40198,
-      "count": 1074,
+      "offset": 40148,
+      "count": 1063,
       "baseCount": 524,
-      "extraCount": 550,
-      "maxTreeH": 2.909,
+      "extraCount": 539,
+      "maxTreeH": 3.035,
       "boundsMin": [
-        132.282,
-        8.935,
-        -0.472
+        132.302,
+        8.941,
+        -0.451
       ],
       "boundsMax": [
-        177.293,
-        22.367,
-        39.014
+        177.24,
+        22.408,
+        38.971
       ]
     },
     {
       "id": "chunk_0_5",
       "gx": 0,
       "gz": 5,
-      "offset": 41272,
-      "count": 1208,
-      "baseCount": 583,
-      "extraCount": 625,
-      "maxTreeH": 3.119,
+      "offset": 41211,
+      "count": 1194,
+      "baseCount": 591,
+      "extraCount": 603,
+      "maxTreeH": 3.21,
       "boundsMin": [
-        -177.348,
-        35.086,
-        37.805
+        -177.386,
+        35.219,
+        37.811
       ],
       "boundsMax": [
-        -132.056,
-        53.303,
-        77.533
+        -132.118,
+        53.356,
+        77.605
       ]
     },
     {
       "id": "chunk_1_5",
       "gx": 1,
       "gz": 5,
-      "offset": 42480,
+      "offset": 42405,
       "count": 1224,
-      "baseCount": 624,
-      "extraCount": 600,
-      "maxTreeH": 3.242,
+      "baseCount": 621,
+      "extraCount": 603,
+      "maxTreeH": 3.244,
       "boundsMin": [
-        -133.343,
-        48.176,
-        37.786
+        -133.4,
+        48.119,
+        37.789
       ],
       "boundsMax": [
-        -87.992,
-        61.761,
-        77.507
+        -87.951,
+        61.676,
+        77.493
       ]
     },
     {
       "id": "chunk_2_5",
       "gx": 2,
       "gz": 5,
-      "offset": 43704,
-      "count": 854,
-      "baseCount": 444,
-      "extraCount": 410,
-      "maxTreeH": 2.866,
+      "offset": 43629,
+      "count": 877,
+      "baseCount": 440,
+      "extraCount": 437,
+      "maxTreeH": 3.022,
       "boundsMin": [
-        -89.05,
-        45.165,
-        37.779
+        -89.044,
+        44.915,
+        37.763
       ],
       "boundsMax": [
-        -43.559,
-        62.073,
-        77.398
+        -43.72,
+        62.072,
+        77.471
       ]
     },
     {
       "id": "chunk_3_5",
       "gx": 3,
       "gz": 5,
-      "offset": 44558,
-      "count": 864,
-      "baseCount": 418,
+      "offset": 44506,
+      "count": 860,
+      "baseCount": 414,
       "extraCount": 446,
-      "maxTreeH": 3.172,
+      "maxTreeH": 3.097,
       "boundsMin": [
-        -44.992,
-        28.343,
-        37.836
+        -44.982,
+        28.418,
+        37.972
       ],
       "boundsMax": [
-        0.522,
-        52.702,
-        77.482
+        0.556,
+        52.758,
+        77.526
       ]
     },
     {
       "id": "chunk_4_5",
       "gx": 4,
       "gz": 5,
-      "offset": 45422,
-      "count": 849,
-      "baseCount": 398,
-      "extraCount": 451,
-      "maxTreeH": 3.017,
+      "offset": 45366,
+      "count": 839,
+      "baseCount": 396,
+      "extraCount": 443,
+      "maxTreeH": 3.001,
       "boundsMin": [
-        -0.477,
-        14.946,
-        37.988
+        -0.443,
+        14.87,
+        37.98
       ],
       "boundsMax": [
-        44.783,
-        32.098,
-        77.475
+        44.784,
+        32.329,
+        77.448
       ]
     },
     {
       "id": "chunk_5_5",
       "gx": 5,
       "gz": 5,
-      "offset": 46271,
-      "count": 1049,
-      "baseCount": 527,
-      "extraCount": 522,
-      "maxTreeH": 3.39,
+      "offset": 46205,
+      "count": 1045,
+      "baseCount": 520,
+      "extraCount": 525,
+      "maxTreeH": 3.252,
       "boundsMin": [
-        43.704,
-        8.333,
-        38.076
+        43.745,
+        8.346,
+        37.931
       ],
       "boundsMax": [
-        88.996,
-        22.654,
-        77.441
+        88.91,
+        22.613,
+        77.349
       ]
     },
     {
       "id": "chunk_6_5",
       "gx": 6,
       "gz": 5,
-      "offset": 47320,
-      "count": 623,
-      "baseCount": 294,
-      "extraCount": 329,
-      "maxTreeH": 2.765,
+      "offset": 47250,
+      "count": 640,
+      "baseCount": 303,
+      "extraCount": 337,
+      "maxTreeH": 2.778,
       "boundsMin": [
-        87.974,
-        5.053,
-        38.145
+        88.021,
+        5.041,
+        37.944
       ],
       "boundsMax": [
         133.32,
-        18.411,
-        77.407
+        18.58,
+        77.271
       ]
     },
     {
       "id": "chunk_7_5",
       "gx": 7,
       "gz": 5,
-      "offset": 47943,
-      "count": 1119,
-      "baseCount": 550,
-      "extraCount": 569,
-      "maxTreeH": 2.939,
+      "offset": 47890,
+      "count": 1113,
+      "baseCount": 552,
+      "extraCount": 561,
+      "maxTreeH": 2.951,
       "boundsMin": [
-        132.333,
-        4.708,
-        37.899
+        132.17,
+        4.663,
+        37.993
       ],
       "boundsMax": [
-        177.288,
-        17.672,
-        77.381
+        177.349,
+        17.623,
+        77.439
       ]
     },
     {
       "id": "chunk_0_6",
       "gx": 0,
       "gz": 6,
-      "offset": 49062,
-      "count": 1255,
-      "baseCount": 631,
-      "extraCount": 624,
-      "maxTreeH": 3.26,
+      "offset": 49003,
+      "count": 1256,
+      "baseCount": 621,
+      "extraCount": 635,
+      "maxTreeH": 3.273,
       "boundsMin": [
-        -177.448,
-        32.848,
-        76.157
+        -177.384,
+        32.77,
+        76.313
       ],
       "boundsMax": [
-        -132.092,
-        54.653,
-        116.01
+        -132.045,
+        54.439,
+        115.925
       ]
     },
     {
       "id": "chunk_1_6",
       "gx": 1,
       "gz": 6,
-      "offset": 50317,
-      "count": 1274,
-      "baseCount": 634,
-      "extraCount": 640,
-      "maxTreeH": 3.095,
+      "offset": 50259,
+      "count": 1285,
+      "baseCount": 627,
+      "extraCount": 658,
+      "maxTreeH": 3.034,
       "boundsMin": [
-        -133.369,
-        44.928,
-        76.269
+        -133.423,
+        44.73,
+        76.198
       ],
       "boundsMax": [
-        -87.879,
-        58.863,
-        115.983
+        -87.895,
+        58.722,
+        115.895
       ]
     },
     {
       "id": "chunk_2_6",
       "gx": 2,
       "gz": 6,
-      "offset": 51591,
-      "count": 1292,
-      "baseCount": 653,
-      "extraCount": 639,
-      "maxTreeH": 3.322,
+      "offset": 51544,
+      "count": 1307,
+      "baseCount": 635,
+      "extraCount": 672,
+      "maxTreeH": 3.312,
       "boundsMin": [
-        -89.149,
-        39.202,
-        76.172
+        -89.031,
+        39.46,
+        76.229
       ],
       "boundsMax": [
-        -43.466,
-        59.436,
-        115.888
+        -43.561,
+        59.598,
+        115.998
       ]
     },
     {
       "id": "chunk_3_6",
       "gx": 3,
       "gz": 6,
-      "offset": 52883,
-      "count": 916,
-      "baseCount": 454,
-      "extraCount": 462,
+      "offset": 52851,
+      "count": 900,
+      "baseCount": 451,
+      "extraCount": 449,
       "maxTreeH": 3.39,
       "boundsMin": [
-        -44.99,
-        20.644,
-        76.35
+        -44.933,
+        20.532,
+        76.404
       ],
       "boundsMax": [
-        0.612,
-        46.501,
-        116.079
+        0.62,
+        46.041,
+        116.002
       ]
     },
     {
       "id": "chunk_4_6",
       "gx": 4,
       "gz": 6,
-      "offset": 53799,
-      "count": 989,
-      "baseCount": 492,
-      "extraCount": 497,
-      "maxTreeH": 3.176,
+      "offset": 53751,
+      "count": 1019,
+      "baseCount": 498,
+      "extraCount": 521,
+      "maxTreeH": 3.114,
       "boundsMin": [
-        -0.539,
-        13.085,
-        76.279
+        -0.621,
+        13.119,
+        76.291
       ],
       "boundsMax": [
-        44.818,
-        32.788,
-        115.895
+        44.617,
+        32.534,
+        116.009
       ]
     },
     {
       "id": "chunk_5_6",
       "gx": 5,
       "gz": 6,
-      "offset": 54788,
-      "count": 875,
-      "baseCount": 439,
-      "extraCount": 436,
-      "maxTreeH": 3.182,
+      "offset": 54770,
+      "count": 877,
+      "baseCount": 437,
+      "extraCount": 440,
+      "maxTreeH": 3.315,
       "boundsMin": [
-        43.644,
-        11.366,
-        76.39
+        43.664,
+        11.284,
+        76.395
       ],
       "boundsMax": [
-        89.044,
-        22.461,
-        115.962
+        88.979,
+        22.483,
+        115.94
       ]
     },
     {
       "id": "chunk_6_6",
       "gx": 6,
       "gz": 6,
-      "offset": 55663,
-      "count": 700,
-      "baseCount": 345,
-      "extraCount": 355,
-      "maxTreeH": 2.928,
+      "offset": 55647,
+      "count": 703,
+      "baseCount": 335,
+      "extraCount": 368,
+      "maxTreeH": 3.103,
       "boundsMin": [
-        87.976,
-        5.059,
-        76.465
+        87.978,
+        5.078,
+        76.451
       ],
       "boundsMax": [
-        133.292,
-        19.506,
-        115.943
+        133.062,
+        19.538,
+        115.962
       ]
     },
     {
       "id": "chunk_7_6",
       "gx": 7,
       "gz": 6,
-      "offset": 56363,
-      "count": 639,
-      "baseCount": 309,
-      "extraCount": 330,
-      "maxTreeH": 2.567,
+      "offset": 56350,
+      "count": 656,
+      "baseCount": 308,
+      "extraCount": 348,
+      "maxTreeH": 2.552,
       "boundsMin": [
-        132.29,
-        2.586,
-        76.432
+        132.365,
+        2.587,
+        76.366
       ],
       "boundsMax": [
-        177.195,
-        13.499,
-        115.705
+        177.131,
+        13.544,
+        115.806
       ]
     },
     {
       "id": "chunk_0_7",
       "gx": 0,
       "gz": 7,
-      "offset": 57002,
-      "count": 1275,
-      "baseCount": 626,
-      "extraCount": 649,
-      "maxTreeH": 3.24,
+      "offset": 57006,
+      "count": 1255,
+      "baseCount": 629,
+      "extraCount": 626,
+      "maxTreeH": 3.174,
       "boundsMin": [
-        -177.495,
-        30.261,
-        114.581
+        -177.377,
+        30.415,
+        114.713
       ],
       "boundsMax": [
-        -132,
-        51.037,
-        154.19
+        -132.073,
+        51.177,
+        154.137
       ]
     },
     {
       "id": "chunk_1_7",
       "gx": 1,
       "gz": 7,
-      "offset": 58277,
-      "count": 1043,
-      "baseCount": 507,
-      "extraCount": 536,
-      "maxTreeH": 3.39,
+      "offset": 58261,
+      "count": 1045,
+      "baseCount": 517,
+      "extraCount": 528,
+      "maxTreeH": 3.344,
       "boundsMin": [
-        -133.469,
-        25.612,
-        114.764
+        -133.421,
+        25.63,
+        114.688
       ],
       "boundsMax": [
-        -87.804,
-        50.989,
-        154.108
+        -87.823,
+        50.824,
+        154.191
       ]
     },
     {
       "id": "chunk_2_7",
       "gx": 2,
       "gz": 7,
-      "offset": 59320,
-      "count": 1073,
-      "baseCount": 536,
-      "extraCount": 537,
+      "offset": 59306,
+      "count": 1080,
+      "baseCount": 552,
+      "extraCount": 528,
       "maxTreeH": 3.39,
       "boundsMin": [
-        -89.195,
-        35.314,
-        114.724
+        -89.089,
+        35.527,
+        114.786
       ],
       "boundsMax": [
-        -43.477,
-        51.337,
-        154.225
+        -43.609,
+        51.378,
+        154.215
       ]
     },
     {
       "id": "chunk_3_7",
       "gx": 3,
       "gz": 7,
-      "offset": 60393,
-      "count": 1025,
-      "baseCount": 498,
+      "offset": 60386,
+      "count": 1035,
+      "baseCount": 508,
       "extraCount": 527,
       "maxTreeH": 3.39,
       "boundsMin": [
-        -44.967,
-        19.977,
-        114.666
+        -44.914,
+        20.134,
+        114.681
       ],
       "boundsMax": [
-        0.652,
-        43.918,
-        154.232
+        0.792,
+        43.973,
+        154.267
       ]
     },
     {
       "id": "chunk_4_7",
       "gx": 4,
       "gz": 7,
-      "offset": 61418,
-      "count": 1120,
-      "baseCount": 557,
-      "extraCount": 563,
+      "offset": 61421,
+      "count": 1122,
+      "baseCount": 552,
+      "extraCount": 570,
       "maxTreeH": 3.39,
       "boundsMin": [
-        -0.779,
-        12.121,
-        114.641
+        -0.694,
+        12.073,
+        114.756
       ],
       "boundsMax": [
-        44.783,
-        31.083,
-        154.125
+        44.927,
+        31.091,
+        154.17
       ]
     },
     {
       "id": "chunk_5_7",
       "gx": 5,
       "gz": 7,
-      "offset": 62538,
-      "count": 881,
-      "baseCount": 438,
-      "extraCount": 443,
-      "maxTreeH": 3.186,
+      "offset": 62543,
+      "count": 874,
+      "baseCount": 432,
+      "extraCount": 442,
+      "maxTreeH": 3.367,
       "boundsMin": [
-        43.682,
-        8.294,
-        114.74
+        43.748,
+        8.293,
+        114.585
       ],
       "boundsMax": [
-        88.962,
-        21.81,
-        153.91
+        89.073,
+        21.849,
+        153.98
       ]
     },
     {
       "id": "chunk_6_7",
       "gx": 6,
       "gz": 7,
-      "offset": 63419,
-      "count": 991,
-      "baseCount": 488,
-      "extraCount": 503,
-      "maxTreeH": 3.13,
+      "offset": 63417,
+      "count": 985,
+      "baseCount": 477,
+      "extraCount": 508,
+      "maxTreeH": 3.214,
       "boundsMin": [
-        88.048,
-        5.344,
-        114.744
+        88.015,
+        5.273,
+        114.816
       ],
       "boundsMax": [
-        133.077,
-        21.814,
-        154.157
+        132.981,
+        21.697,
+        154.081
       ]
     },
     {
       "id": "chunk_7_7",
       "gx": 7,
       "gz": 7,
-      "offset": 64410,
-      "count": 451,
-      "baseCount": 206,
-      "extraCount": 245,
-      "maxTreeH": 2.706,
+      "offset": 64402,
+      "count": 447,
+      "baseCount": 214,
+      "extraCount": 233,
+      "maxTreeH": 2.786,
       "boundsMin": [
-        132.229,
-        0.388,
-        114.844
+        132.259,
+        0.397,
+        114.885
       ],
       "boundsMax": [
         177.131,
-        10.433,
-        153.98
+        10.554,
+        153.975
       ]
     }
   ]
