@@ -22,6 +22,10 @@ uniform float uAtmoMidHazeMax;
 uniform float uAtmoNormalFlatten;
 uniform float uAtmoMapWash;
 uniform float uAtmoTreeHazeScale;
+uniform vec3 uAtmoLightDir;
+uniform vec3 uAtmoSunLight;
+uniform vec3 uAtmoHemiSky;
+uniform vec3 uAtmoHemiGnd;
 `;
 
 /**
@@ -156,11 +160,16 @@ export function createHorizonAtmosphere({ widthU, heightU }) {
     uAtmoNormalFlatten: { value: WEATHER_PRESETS.clear.normalFlattenLow },
     uAtmoMapWash: { value: 0.0 },
     uAtmoTreeHazeScale: { value: WEATHER_PRESETS.clear.treeHazeScale },
+    uAtmoLightDir: { value: new THREE.Vector3(0.4, 0.8, 0.4).normalize() },
+    uAtmoSunLight: { value: new THREE.Color('#fff3e0').multiplyScalar(2.85) },
+    uAtmoHemiSky: { value: new THREE.Color('#b8d1eb').multiplyScalar(1.14) },
+    uAtmoHemiGnd: { value: new THREE.Color('#dfe6ee').multiplyScalar(1.14) },
   };
 
   const sBaseMist = new THREE.Color();
   const sHorMist = new THREE.Color();
   const sNeutralLift = new THREE.Color('#dce1e8');
+  const sFillTint = new THREE.Color();
   let activePreset = WEATHER_PRESETS.clear;
   let activeQuality = 'normal';
 
@@ -230,6 +239,27 @@ export function createHorizonAtmosphere({ widthU, heightU }) {
 
     const sunVis = smoothstep(0.25, 1.8, tod.sunIntensity);
     uniforms.uAtmoSunGlowStr.value = sunVis * (0.12 + 0.16 * goldenBoost);
+
+    if (tod.lightDir) {
+      uniforms.uAtmoLightDir.value.copy(tod.lightDir).normalize();
+    }
+    const sunI = Number.isFinite(tod.sunIntensity) ? tod.sunIntensity : 1.0;
+    const hemiI = Number.isFinite(tod.hemiIntensity) ? tod.hemiIntensity : 1.0;
+    const fillI = Number.isFinite(tod.fillIntensity) ? tod.fillIntensity : 0.0;
+    if (tod.sunColor) {
+      uniforms.uAtmoSunLight.value.copy(tod.sunColor).multiplyScalar(sunI);
+    }
+    if (tod.fillColor) {
+      sFillTint.copy(tod.fillColor).multiplyScalar(fillI * 0.35);
+    } else {
+      sFillTint.setRGB(0, 0, 0);
+    }
+    if (tod.hemiSkyColor) {
+      uniforms.uAtmoHemiSky.value.copy(tod.hemiSkyColor).multiplyScalar(hemiI).add(sFillTint);
+    }
+    if (tod.hemiGroundColor) {
+      uniforms.uAtmoHemiGnd.value.copy(tod.hemiGroundColor).multiplyScalar(hemiI).add(sFillTint);
+    }
   }
 
   applyPresetAndQuality();

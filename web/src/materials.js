@@ -597,15 +597,13 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
 
 export function createHorizonMaterial(horizonAtmo = null) {
   const summerTUniform = { value: 0.0 };
-  const mat = new THREE.MeshStandardMaterial({
+  const mat = new THREE.MeshBasicMaterial({
     vertexColors: true,
-    roughness: 0.90,
-    metalness: 0.01,
-    flatShading: false,
     dithering: true,
+    fog: true,
   });
   mat.userData.summerTUniform = summerTUniform;
-  mat.customProgramCacheKey = () => (horizonAtmo ? 'horizon_season_atmo_v2' : 'horizon_season_v1');
+  mat.customProgramCacheKey = () => (horizonAtmo ? 'horizon_basic_atmo_v3' : 'horizon_basic_v1');
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSummerT = summerTUniform;
     if (horizonAtmo) {
@@ -616,48 +614,49 @@ export function createHorizonMaterial(horizonAtmo = null) {
         '#include <color_pars_vertex>',
         `#include <color_pars_vertex>
         uniform float uSummerT;
-        attribute vec3 aSummerColor;${horizonAtmo ? '\n        varying vec3 vHorWorldPos;\n        varying vec3 vHorViewUp;' : ''}`
+        attribute vec3 aSummerColor;${
+          horizonAtmo
+            ? `
+        uniform vec3 uAtmoLightDir;
+        uniform vec3 uAtmoSunLight;
+        uniform vec3 uAtmoHemiSky;
+        uniform vec3 uAtmoHemiGnd;
+        uniform float uAtmoNormalFlatten;
+        varying vec3 vHorWorldPos;`
+            : ''
+        }`
       )
       .replace(
         '#include <color_vertex>',
         `#include <color_vertex>
-        vColor.xyz = mix(vColor.xyz, aSummerColor, uSummerT);`
+        ${
+          horizonAtmo
+            ? `vec3 horBaseCol = mix(vColor.xyz, aSummerColor, uSummerT);
+        vec3 horN = normalize(mix(normal, vec3(0.0, 1.0, 0.0), uAtmoNormalFlatten));
+        float horNdl = max(dot(horN, uAtmoLightDir), 0.0);
+        vec3 horHemi = mix(uAtmoHemiGnd, uAtmoHemiSky, 0.5 + 0.5 * horN.y);
+        vColor.xyz = horBaseCol * (horHemi + uAtmoSunLight * horNdl) * 0.3183099;`
+            : `vColor.xyz = mix(vColor.xyz, aSummerColor, uSummerT);`
+        }`
       );
     if (horizonAtmo) {
       shader.vertexShader = shader.vertexShader.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        vHorWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
-        vHorViewUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);`
+        vHorWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
       );
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <common>',
           `#include <common>
           varying vec3 vHorWorldPos;
-          varying vec3 vHorViewUp;
           ${HORIZON_ATMO_UNIFORMS_GLSL}
           ${HORIZON_ATMO_COMMON_GLSL}`
         )
         .replace(
-          '#include <color_fragment>',
-          `#include <color_fragment>
-          float horBorderDist = computeHorizonBorderDist(vHorWorldPos.xz, uAtmoCoreHalf);
-          float horFlatT = smoothstep(10.0, 260.0, horBorderDist) * uAtmoNormalFlatten;
-          float horBreakup = sin(vHorWorldPos.x * 0.037 + vHorWorldPos.z * 0.029)
-                           * cos(vHorWorldPos.x * 0.023 - vHorWorldPos.z * 0.041);
-          diffuseColor.rgb *= 1.0 + horBreakup * 0.055 * (1.0 - horFlatT * 0.5);
-          float horLuma = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(horLuma), horFlatT * 0.30);`
-        )
-        .replace(
-          '#include <normal_fragment_maps>',
-          `#include <normal_fragment_maps>
-          normal = normalize(mix(normal, normalize(vHorViewUp), horFlatT));`
-        )
-        .replace(
           '#include <fog_fragment>',
           `#ifdef USE_FOG
+            float horBorderDist = computeHorizonBorderDist(vHorWorldPos.xz, uAtmoCoreHalf);
             gl_FragColor.rgb = applyHorizonAtmosphere(
               gl_FragColor.rgb,
               vHorWorldPos,

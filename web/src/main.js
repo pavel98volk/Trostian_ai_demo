@@ -387,7 +387,7 @@ async function init() {
   }
 
   // 2. Real GEM-15 Carpathian Horizon Extension
-  const horizonData = decodeHorizon(horizonBuf, widthU, heightU);
+  const horizonData = decodeHorizon(horizonBuf, widthU, heightU, sampleTerrainY);
   const { nVerts: nHorV, positions: hPos, forest: hForest, indices: horIdx } = horizonData;
   const hCol = new Float32Array(nHorV * 3);
   const hSumCol = new Float32Array(nHorV * 3);
@@ -557,6 +557,7 @@ async function init() {
   let userGraphicsQuality = 'normal';
   let effectiveGraphicsQuality = startInMapMode ? 'low' : userGraphicsQuality;
   let lowGraphics = effectiveGraphicsQuality === 'low';
+  horizonAtmo.setQuality(effectiveGraphicsQuality);
   let snowCarveStrengthOverride = null;
   let snowCarveAssetsLoaded = false;
   let snowCarveAssetsPromise = null;
