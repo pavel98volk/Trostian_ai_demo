@@ -333,7 +333,7 @@ export function buildSkiTrails(isMobile = false, sampleTerrainY = null, sampleTe
     uFillDir: { value: FILL_LIGHT_DIR.clone() },
     uFillLight: { value: new THREE.Color('#cfddf0').multiplyScalar(0.40) },
     uFogColor: { value: new THREE.Color('#d2e2f2') },
-    uFogDensity: { value: 0.00068 },
+    uFogDensity: { value: 0.00112 },
   };
 
   const mat = new THREE.ShaderMaterial({

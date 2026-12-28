@@ -54,7 +54,7 @@ export function createMapTransitionState() {
     azimDelta: 0,
     startFov: NORMAL_FOV,
     endFov: MAP_FOV,
-    startFog: 0.00068,
+    startFog: 0.00112,
     endFog: 0.00018,
     alreadyInMap: false,
   };
@@ -74,7 +74,7 @@ export function initMapTransition(state, {
   endTgt,
   startFov = NORMAL_FOV,
   endFov = MAP_FOV,
-  startFog = 0.00068,
+  startFog = 0.00112,
   endFog = 0.00018,
   alreadyInMap = false,
 }) {

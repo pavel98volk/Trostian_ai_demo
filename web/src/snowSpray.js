@@ -134,7 +134,7 @@ export function buildSnowSpray(isMobile = false) {
       uFadeStart: { value: fadeStart },
       uMaxDist: { value: maxDist },
       uFogColor: { value: new THREE.Color('#d6e3ef') },
-      uFogDensity: { value: 0.00072 },
+      uFogDensity: { value: 0.00112 },
       uTint: { value: new THREE.Color('#ffffff') },
     },
     transparent: true,

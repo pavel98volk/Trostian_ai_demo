@@ -31,6 +31,7 @@ import { buildBilberryShrubs } from './shrubs.js';
 import { createViewCuller } from './culling.js';
 import { buildChunkedForest } from './forest.js';
 import { buildHorizonTrees } from './horizonTrees.js';
+import { createHorizonAtmosphere } from './horizonAtmosphere.js';
 import { createShadowSystem } from './shadows.js';
 import { createMacroDofEffect } from './macroDof.js';
 import { buildMapOverlay, MAP_AZIMUTH_RAD, MAP_POLAR_RAD } from './mapOverlay.js';
@@ -136,7 +137,7 @@ async function init() {
   const framePacer = createFramePacer({ enabled: false });
   const macroDof = createMacroDofEffect({ renderer, isMobile });
 
-  const NORMAL_FOG_DENSITY = 0.00068;
+  const NORMAL_FOG_DENSITY = 0.00112;
   const MAP_FOG_DENSITY = 0.00018;
   const scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2('#d2e2f2', NORMAL_FOG_DENSITY);
@@ -316,6 +317,7 @@ async function init() {
     onUserInteract: () => {
       if (transMode !== 'none') {
         if (transMode === 'to_map' && mapMode) {
+          setSceneFogDensity(MAP_FOG_DENSITY);
           applyMapControlsLock(mapFitDist);
         }
         transMode = 'none';
@@ -413,11 +415,23 @@ async function init() {
   horGeo.setAttribute('aSummerColor', new THREE.BufferAttribute(hSumCol, 3));
   horGeo.setIndex(new THREE.BufferAttribute(horIdx, 1));
   horGeo.computeVertexNormals();
-  const horMat = createHorizonMaterial();
+  const horizonAtmo = createHorizonAtmosphere({ widthU, heightU });
+  const horMat = createHorizonMaterial(horizonAtmo);
   const horMesh = new THREE.Mesh(horGeo, horMat);
   horMesh.receiveShadow = false;
   horMesh.renderOrder = 2;
   scene.add(horMesh);
+
+  function setSceneFogDensity(density) {
+    scene.fog.density = density;
+    const wash = THREE.MathUtils.clamp(
+      (NORMAL_FOG_DENSITY - density) / (NORMAL_FOG_DENSITY - MAP_FOG_DENSITY),
+      0.0,
+      1.0
+    );
+    horizonAtmo.setMapWash(wash);
+  }
+  setSceneFogDensity(NORMAL_FOG_DENSITY);
 
   let horizonTreesCtrl = null;
   function ensureHorizonTrees() {
@@ -429,6 +443,7 @@ async function init() {
       isMobile,
       sunDir,
       summerTUniform: horMat.userData.summerTUniform,
+      horizonAtmo,
     });
     horizonTreesCtrl.setTimeColors(evaluateTimeOfDay(currentTimeH, seasonProgress));
     scene.add(horizonTreesCtrl.group);
@@ -926,6 +941,7 @@ async function init() {
     landmarksCtrl.setTimeColors(tod.fogColor, sEffectTint);
     if (streamsWater) streamsWater.setLighting(tod.fogColor, sEffectTint);
     if (horizonTreesCtrl) horizonTreesCtrl.setTimeColors(tod);
+    horizonAtmo.setTimeOfDay(tod, seasonProgress);
     landmarksCtrl.setNightGlow(tod.windowEmissive, tod.hours);
     if (editableHouses) editableHouses.setNightGlow(tod.windowEmissive, tod.hours);
     if (skiersCtrl) skiersCtrl.setNightGlow(tod.windowEmissive);
@@ -1195,7 +1211,7 @@ async function init() {
         camera.fov = MAP_FOV;
         camera.updateProjectionMatrix();
       }
-      scene.fog.density = MAP_FOG_DENSITY;
+      setSceneFogDensity(MAP_FOG_DENSITY);
       mapOverlay.setFade(1);
       mapOverlay.setVisible(true);
       controls.target.copy(transEndTgt);
@@ -1244,7 +1260,7 @@ async function init() {
     if (!keepOverlayForFade) {
       mapOverlay.setFade(1);
       mapOverlay.setVisible(false);
-      scene.fog.density = NORMAL_FOG_DENSITY;
+      setSceneFogDensity(NORMAL_FOG_DENSITY);
     }
     restore3DControls();
     syncControlsEnabled();
@@ -1390,7 +1406,7 @@ async function init() {
     transMode = 'none';
     transFromMap = false;
     if (mapOverlay.group.visible) mapOverlay.setVisible(false);
-    scene.fog.density = NORMAL_FOG_DENSITY;
+    setSceneFogDensity(NORMAL_FOG_DENSITY);
     if (Math.abs(camera.fov - NORMAL_FOV) > 1e-3) {
       camera.fov = NORMAL_FOV;
       camera.updateProjectionMatrix();
@@ -2037,6 +2053,7 @@ async function init() {
     renderer.shadowMap.enabled = !lowGraphics;
     sun.castShadow = !lowGraphics;
     hud.setGraphicsQuality(effectiveGraphicsQuality, { locked: mapMode });
+    horizonAtmo.setQuality(effectiveGraphicsQuality);
     syncSnowCarveState(highGraphics);
     if (trailsCtrl) trailsCtrl.setHighGraphics(highGraphics);
     // High graphics currently only enables horizon trees; keep shadow quality at 'normal'.
@@ -2071,6 +2088,7 @@ async function init() {
     wakeMapRender();
     if (transMode !== 'none') {
       if (transMode === 'to_map' && mapMode) {
+        setSceneFogDensity(MAP_FOG_DENSITY);
         applyMapControlsLock(mapFitDist);
       }
       transMode = 'none';
@@ -2513,7 +2531,7 @@ async function init() {
     transMode = 'none';
     transFromMap = false;
     if (!mapMode && mapOverlay.group.visible) mapOverlay.setVisible(false);
-    if (!mapMode) scene.fog.density = NORMAL_FOG_DENSITY;
+    if (!mapMode) setSceneFogDensity(NORMAL_FOG_DENSITY);
     if (Math.abs(camera.fov - NORMAL_FOV) > 1e-3) {
       camera.fov = NORMAL_FOV;
       camera.updateProjectionMatrix();
@@ -2927,7 +2945,7 @@ async function init() {
         camera.fov = sMapTransOut.fov;
         camera.updateProjectionMatrix();
       }
-      scene.fog.density = sMapTransOut.fog;
+      setSceneFogDensity(sMapTransOut.fog);
       mapOverlay.setFade(sMapTransOut.overlayFade);
 
       if (rawT >= 1) {
@@ -2938,7 +2956,7 @@ async function init() {
           camera.fov = MAP_FOV;
           camera.updateProjectionMatrix();
         }
-        scene.fog.density = MAP_FOG_DENSITY;
+        setSceneFogDensity(MAP_FOG_DENSITY);
         mapOverlay.setFade(1);
         applyMapControlsLock(mapFitDist);
         controls.update();
@@ -3002,7 +3020,7 @@ async function init() {
         camera.fov = sMapTransOut.fov;
         camera.updateProjectionMatrix();
       }
-      scene.fog.density = sMapTransOut.fog;
+      setSceneFogDensity(sMapTransOut.fog);
       if (sMapTransOut.overlayFade > 0.001) {
         mapOverlay.setFade(sMapTransOut.overlayFade);
       } else if (mapOverlay.group.visible) {
@@ -3016,7 +3034,7 @@ async function init() {
           camera.fov = NORMAL_FOV;
           camera.updateProjectionMatrix();
         }
-        scene.fog.density = NORMAL_FOG_DENSITY;
+        setSceneFogDensity(NORMAL_FOG_DENSITY);
         if (mapOverlay.group.visible) mapOverlay.setVisible(false);
         if (transMode === 'to_mount') {
           camera.position.copy(transEndCam);

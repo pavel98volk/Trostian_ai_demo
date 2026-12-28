@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createSnowCarveUniforms, getSnowCarveCommonGlsl } from './snowCarveShader.js';
+import { HORIZON_ATMO_UNIFORMS_GLSL, HORIZON_ATMO_COMMON_GLSL } from './horizonAtmosphere.js';
 
 export function createWinterSkyDome(sunDir) {
   const geo = new THREE.SphereGeometry(2200, 32, 24);
@@ -594,30 +595,82 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
   return mat;
 }
 
-export function createHorizonMaterial() {
+export function createHorizonMaterial(horizonAtmo = null) {
   const summerTUniform = { value: 0.0 };
   const mat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    roughness: 0.86,
-    metalness: 0.02,
-    flatShading: true,
+    roughness: 0.90,
+    metalness: 0.01,
+    flatShading: false,
+    dithering: true,
   });
   mat.userData.summerTUniform = summerTUniform;
-  mat.customProgramCacheKey = () => 'horizon_season_v1';
+  mat.customProgramCacheKey = () => (horizonAtmo ? 'horizon_season_atmo_v2' : 'horizon_season_v1');
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSummerT = summerTUniform;
+    if (horizonAtmo) {
+      Object.assign(shader.uniforms, horizonAtmo.uniforms);
+    }
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <color_pars_vertex>',
         `#include <color_pars_vertex>
         uniform float uSummerT;
-        attribute vec3 aSummerColor;`
+        attribute vec3 aSummerColor;${horizonAtmo ? '\n        varying vec3 vHorWorldPos;\n        varying vec3 vHorViewUp;' : ''}`
       )
       .replace(
         '#include <color_vertex>',
         `#include <color_vertex>
         vColor.xyz = mix(vColor.xyz, aSummerColor, uSummerT);`
       );
+    if (horizonAtmo) {
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vHorWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vHorViewUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);`
+      );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          varying vec3 vHorWorldPos;
+          varying vec3 vHorViewUp;
+          ${HORIZON_ATMO_UNIFORMS_GLSL}
+          ${HORIZON_ATMO_COMMON_GLSL}`
+        )
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          float horBorderDist = computeHorizonBorderDist(vHorWorldPos.xz, uAtmoCoreHalf);
+          float horFlatT = smoothstep(10.0, 260.0, horBorderDist) * uAtmoNormalFlatten;
+          float horBreakup = sin(vHorWorldPos.x * 0.037 + vHorWorldPos.z * 0.029)
+                           * cos(vHorWorldPos.x * 0.023 - vHorWorldPos.z * 0.041);
+          diffuseColor.rgb *= 1.0 + horBreakup * 0.055 * (1.0 - horFlatT * 0.5);
+          float horLuma = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(horLuma), horFlatT * 0.30);`
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+          normal = normalize(mix(normal, normalize(vHorViewUp), horFlatT));`
+        )
+        .replace(
+          '#include <fog_fragment>',
+          `#ifdef USE_FOG
+            gl_FragColor.rgb = applyHorizonAtmosphere(
+              gl_FragColor.rgb,
+              vHorWorldPos,
+              cameraPosition,
+              vFogDepth,
+              fogColor,
+              fogDensity,
+              horBorderDist,
+              1.0
+            );
+          #endif`
+        );
+    }
   };
   return mat;
 }
@@ -1081,7 +1134,7 @@ export function createTbarTrackMaterial({ sunDirUniform = null, snowMixUniform =
       uSunIntensity: { value: 1.4 },
       uSnowMix: snowMixUniform || { value: 1.0 },
       uFogColor: { value: new THREE.Color('#d2e2f2') },
-      uFogDensity: { value: 0.00068 },
+      uFogDensity: { value: 0.00112 },
       uTint: { value: new THREE.Color('#ffffff') },
     },
     vertexShader: /* glsl */ `

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { HORIZON_ATMO_UNIFORMS_GLSL, HORIZON_ATMO_COMMON_GLSL } from './horizonAtmosphere.js';
 
 const TILE_GRID_N = 7;
 const HALF_SPAN_U = 1260.0;
@@ -35,6 +36,7 @@ varying vec3 vTreeColor;
 varying vec3 vSnowLit;
 varying vec2 vTreeUv;
 varying vec4 vTreeFx;
+varying vec3 vTreeWorldPos;
 
 void main() {
   vec3 camRight = normalize(vec3(viewMatrix[0][0], 0.0, viewMatrix[2][0]));
@@ -44,6 +46,7 @@ void main() {
   vec3 worldPos = aTreePosH.xyz
     + camRight * (position.x * aTreeDimsSlope.x)
     + upAxis * (position.y * aTreePosH.w);
+  vTreeWorldPos = worldPos;
 
   vec4 mvPosition = viewMatrix * vec4(worldPos, 1.0);
   gl_Position = projectionMatrix * mvPosition;
@@ -63,12 +66,17 @@ void main() {
 `;
 
 const HORIZON_TREES_FRAG = /* glsl */ `
+#include <common>
 #include <fog_pars_fragment>
+#include <dithering_pars_fragment>
+${HORIZON_ATMO_UNIFORMS_GLSL}
+${HORIZON_ATMO_COMMON_GLSL}
 
 varying vec3 vTreeColor;
 varying vec3 vSnowLit;
 varying vec2 vTreeUv;
 varying vec4 vTreeFx;
+varying vec3 vTreeWorldPos;
 
 float fragHash21(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -102,9 +110,23 @@ void main() {
   }
 
   gl_FragColor = vec4(col, 1.0);
-  #include <fog_fragment>
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
+  #ifdef USE_FOG
+    float treeBorderDist = computeHorizonBorderDist(vTreeWorldPos.xz, uAtmoCoreHalf);
+    float treeHazeScale = mix(uAtmoTreeHazeScale, 1.06, smoothstep(140.0, 460.0, treeBorderDist));
+    gl_FragColor.rgb = applyHorizonAtmosphere(
+      gl_FragColor.rgb,
+      vTreeWorldPos,
+      cameraPosition,
+      vFogDepth,
+      fogColor,
+      fogDensity,
+      treeBorderDist,
+      treeHazeScale
+    );
+  #endif
+  #include <dithering_fragment>
 }
 `;
 
@@ -211,6 +233,7 @@ export function buildHorizonTrees({
   isMobile = false,
   sunDir,
   summerTUniform,
+  horizonAtmo = null,
 }) {
   const group = new THREE.Group();
   group.name = 'HorizonTrees';
@@ -250,15 +273,19 @@ export function buildHorizonTrees({
     vertexShader: HORIZON_TREES_VERT,
     fragmentShader: HORIZON_TREES_FRAG,
     fog: true,
+    dithering: true,
     side: THREE.FrontSide,
     transparent: false,
     depthTest: true,
     depthWrite: true,
   });
 
-  // Preserve shared uniform reference from horMat (UniformsUtils.merge clones uniform wrappers)
+  // Preserve shared uniform references from horMat / horizonAtmo (UniformsUtils.merge clones uniform wrappers)
   if (summerTUniform) {
     material.uniforms.uSummerT = summerTUniform;
+  }
+  if (horizonAtmo) {
+    Object.assign(material.uniforms, horizonAtmo.uniforms);
   }
 
   const uSunDir = material.uniforms.uSunDir.value;
