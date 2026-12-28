@@ -79,10 +79,12 @@ import {
 
 async function init() {
   const params = new URLSearchParams(window.location.search);
+  const isCoarsePointer = Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
   const isMobile =
     params.get('mobile') === '1' ||
-    /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
-    Math.min(window.innerWidth, window.innerHeight) < 700;
+    (params.get('mobile') !== '0' &&
+      (/Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+        (isCoarsePointer && Math.min(window.innerWidth, window.innerHeight) < 700)));
   if (params.get('mobile') === '1') {
     document.body.classList.add('force-mobile');
   }
@@ -439,7 +441,6 @@ async function init() {
     chunksMeta,
     treesData,
     sampleTerrainY,
-    isMobile,
     enableExpSnowStrip: ENABLE_CENTER_EXPERIMENT_SLEIGHER,
   });
   scene.add(forestCtrl.group);
@@ -2790,10 +2791,11 @@ async function init() {
     }
 
     const tCull0 = profiler ? performance.now() : 0;
-    const forceLowLod = mapMode && camera.position.distanceTo(controls.target) > 210;
+    const forceLowTerrainLod = mapMode && camera.position.distanceTo(controls.target) > 210;
+    const forceLowTreeLod = lowGraphics || (effectiveGraphicsQuality === 'normal' && isMobile);
     viewCuller.updateFromCamera(camera);
-    terrainCtrl.updateVisibility(viewCuller, { forceLow: forceLowLod });
-    forestCtrl.updateVisibility(viewCuller, { forceLow: forceLowLod });
+    terrainCtrl.updateVisibility(viewCuller, { forceLow: forceLowTerrainLod });
+    forestCtrl.updateVisibility(viewCuller, { forceLow: forceLowTreeLod });
     if (horizonTreesCtrl && horizonTreesCtrl.group.visible) {
       horizonTreesCtrl.updateVisibility(viewCuller);
     }

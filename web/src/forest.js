@@ -59,12 +59,12 @@ const frac = (v) => v - Math.floor(v);
  * with shared material, 2-tier distance LOD (10 tris/tree near -> 5 tris/tree far),
  * and pre-expanded shadow-aware bounding boxes for widened-frustum culling.
  */
-export function buildChunkedForest({ chunksMeta, treesData, sampleTerrainY, isMobile, enableExpSnowStrip = false }) {
+export function buildChunkedForest({ chunksMeta, treesData, sampleTerrainY, enableExpSnowStrip = false }) {
   const group = new THREE.Group();
   group.name = 'ChunkedForest';
 
   const treeGeoLow = createLowSpruceGeometry();
-  const treeGeoHigh = isMobile ? treeGeoLow : createHighSpruceGeometry();
+  const treeGeoHigh = createHighSpruceGeometry();
   const treeMat = createSpruceMaterial(enableExpSnowStrip);
   const ranges = chunksMeta.ranges;
   const xMin = ranges[0][0];
@@ -356,21 +356,19 @@ export function buildChunkedForest({ chunksMeta, treesData, sampleTerrainY, isMo
       const vis = viewCuller.isBoxInForestView(ch.cullBounds);
       ch.mesh.visible = vis && ch.mesh.count > 0;
       if (vis) {
-        if (!isMobile) {
-          if (forceLow) {
-            if (ch.isHigh) {
-              ch.mesh.geometry = treeGeoLow;
-              ch.isHigh = false;
-            }
-          } else {
-            const dist = ch.bounds.distanceToPoint(viewCuller.camPos);
-            if (ch.isHigh && dist > TREE_LOD_EXIT_HIGH_U) {
-              ch.mesh.geometry = treeGeoLow;
-              ch.isHigh = false;
-            } else if (!ch.isHigh && dist < TREE_LOD_ENTER_HIGH_U) {
-              ch.mesh.geometry = treeGeoHigh;
-              ch.isHigh = true;
-            }
+        if (forceLow) {
+          if (ch.isHigh) {
+            ch.mesh.geometry = treeGeoLow;
+            ch.isHigh = false;
+          }
+        } else {
+          const dist = ch.bounds.distanceToPoint(viewCuller.camPos);
+          if (ch.isHigh && dist > TREE_LOD_EXIT_HIGH_U) {
+            ch.mesh.geometry = treeGeoLow;
+            ch.isHigh = false;
+          } else if (!ch.isHigh && dist < TREE_LOD_ENTER_HIGH_U) {
+            ch.mesh.geometry = treeGeoHigh;
+            ch.isHigh = true;
           }
         }
         if (ch.decidMesh) {
