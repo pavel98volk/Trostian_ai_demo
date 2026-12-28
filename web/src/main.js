@@ -111,6 +111,9 @@ async function init() {
     window.location.hash.includes('map_mode');
   let pendingMapSharePose = startInMapMode ? parseMapShareParams(params) : null;
   let pendingViewSharePose = !startInMapMode ? parseViewShareParams(params) : null;
+  const VALID_WEATHER_MODES = ['clear', 'foggy', 'clouds_below', 'snowfall'];
+  const weatherParam = (params.get('weather') || 'clear').toLowerCase();
+  const initialWeather = VALID_WEATHER_MODES.includes(weatherParam) ? weatherParam : 'clear';
   const riversParam = (params.get('rivers') || 'flat').toLowerCase();
   const riversMode = riversParam === 'nowater' || riversParam === 'off' ? riversParam : 'flat';
   const perfEnabled = params.get('perf') === '1';
@@ -423,14 +426,58 @@ async function init() {
   horMesh.renderOrder = 2;
   scene.add(horMesh);
 
-  function setSceneFogDensity(density) {
+  let liftsCtrl = null;
+  let landmarksCtrl = null;
+  let trailsCtrl = null;
+  let sprayCtrl = null;
+  let baseSceneFogDensity = NORMAL_FOG_DENSITY;
+  let weatherWasActive = false;
+  let weatherCtrl = null;
+  let weatherLoadPromise = null;
+  let weatherLoadingTarget = null;
+  const sWeatherMod = {
+    active: false,
+    totalBlend: 0.0,
+    fogDensity: NORMAL_FOG_DENSITY,
+    overcast: 0.0,
+    sunScale: 1.0,
+    hemiScale: 1.0,
+    fillScale: 1.0,
+    shadowScale: 1.0,
+    clearSnowScale: 1.0,
+    clearMistScale: 1.0,
+    horizonPreset: 'clear',
+    horizonBlend: 0.0,
+    horizonValleyBaseY: null,
+    fogBlurStrength: 0.0,
+    fogBlurNear: 4.0,
+    fogBlurFar: 45.0,
+  };
+  const sWeatherUpdateOpts = {
+    camera: null,
+    tod: null,
+    baseFogDensity: 0.00112,
+    viewportHalfH: 400,
+    outAtmoMod: sWeatherMod,
+  };
+  const sHorizonBlendOpts = { valleyBaseYOverride: null };
+  const FOG_NOT_BASE_OPTS = { isBase: false };
+
+  function setSceneFogDensity(density, { isBase = true } = {}) {
+    if (isBase) baseSceneFogDensity = density;
     scene.fog.density = density;
-    const wash = THREE.MathUtils.clamp(
-      (NORMAL_FOG_DENSITY - density) / (NORMAL_FOG_DENSITY - MAP_FOG_DENSITY),
+    if (trailsCtrl) trailsCtrl.setFogDensity(density);
+    if (sprayCtrl) sprayCtrl.setFogDensity(density);
+    if (streamsWater) streamsWater.setFogDensity(density);
+    if (liftsCtrl) liftsCtrl.setFogDensity(density);
+    if (landmarksCtrl) landmarksCtrl.setFogDensity(density);
+    const rawWash = THREE.MathUtils.clamp(
+      (NORMAL_FOG_DENSITY - baseSceneFogDensity) / (NORMAL_FOG_DENSITY - MAP_FOG_DENSITY),
       0.0,
       1.0
     );
-    horizonAtmo.setMapWash(wash);
+    const weatherSuppress = weatherCtrl && sWeatherMod.active ? sWeatherMod.totalBlend : 0.0;
+    horizonAtmo.setMapWash(rawWash * (1.0 - weatherSuppress));
   }
   setSceneFogDensity(NORMAL_FOG_DENSITY);
 
@@ -464,7 +511,7 @@ async function init() {
   // 4. Blue/Red Chairlift, S-Bar Seats & Blue П-Shaped Bugels (with Far West ghost lift)
   const metalMat = createOldPaintedMetalMaterial();
   const ghostMat = createGhostMaterial();
-  let liftsCtrl = buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat, {
+  liftsCtrl = buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat, {
     sampleTerrainNormal,
     snowMixUniform: terrMat.userData.snowMixUniform,
     sunDirUniform: terrMat.userData.sunDirUniform,
@@ -477,7 +524,7 @@ async function init() {
     ? createEditableHousesManager({ housesConfig, sampleTerrainY, shadowCtrl })
     : null;
   const resolvedHouses = editableHouses ? null : resolveHousesData(housesConfig, sampleTerrainY);
-  const landmarksCtrl = buildLandmarks(landmarksData, metalMat, sampleTerrainY, terrMat.userData.snowMixUniform, {
+  landmarksCtrl = buildLandmarks(landmarksData, metalMat, sampleTerrainY, terrMat.userData.snowMixUniform, {
     enableExpHutBreak: ENABLE_CENTER_EXPERIMENT_SLEIGHER && !isEditorMode,
     houses: resolvedHouses ? resolvedHouses.activeHouses : [],
     skipHouses: isEditorMode,
@@ -527,8 +574,6 @@ async function init() {
 
   // 5. Lazy Skier/Dog/Trails/Atmosphere Initialization (deferred if opened directly in ?map_mode)
   let skiGraph = initialSkiGraph;
-  let trailsCtrl = null;
-  let sprayCtrl = null;
   let skiersCtrl = null;
   let dogCtrl = null;
   let medicsCtrl = null;
@@ -556,8 +601,13 @@ async function init() {
   let savedSeasonTimeH = DEFAULT_TIME_H;
   let shrubsCtrl = null;
   let userGraphicsQuality = 'normal';
-  let effectiveGraphicsQuality = startInMapMode ? 'low' : userGraphicsQuality;
+  let mapAutoGraphicsActive = startInMapMode;
+  let mapAutoLowTimer = 0;
+  let effectiveGraphicsQuality = mapAutoGraphicsActive ? 'low' : userGraphicsQuality;
   let lowGraphics = effectiveGraphicsQuality === 'low';
+  let userWeather = initialWeather;
+  let mapAutoWeatherActive = startInMapMode;
+  let lastActiveTod = initTod;
   horizonAtmo.setQuality(effectiveGraphicsQuality);
   let snowCarveStrengthOverride = null;
   let snowCarveAssetsLoaded = false;
@@ -665,11 +715,13 @@ async function init() {
     onFollowDog: () => enterFollowDogMode(),
     onFollowMedic: () => enterFollowMedicMode(),
     onSwitchSeason: () => triggerSeasonSwitch(),
+    onWeatherChange: (w) => setWeather(w),
     onGraphicsQualityChange: (q) => setGraphicsQuality(q),
     onResetMapView: () => enterMapMode({ immediate: false }),
     onRotateMap: (deltaRad) => rotateMapByAzimuth(deltaRad),
   });
-  hud.setGraphicsQuality(effectiveGraphicsQuality, { locked: startInMapMode });
+  hud.setGraphicsQuality(effectiveGraphicsQuality, { locked: false, mapAuto: mapAutoGraphicsActive });
+  hud.setWeather(getEffectiveWeather(), { loading: false, mapAuto: mapAutoWeatherActive });
   hud.setSpeedScale(simTimeScale, fastSimTimeScale);
 
   function isUkrainianLocale() {
@@ -886,7 +938,8 @@ async function init() {
     horMat.userData.summerTUniform.value = p;
 
     const snowFade = THREE.MathUtils.smoothstep(p, 0.0, 0.55);
-    if (atmoCtrl) atmoCtrl.setSnowOpacity(1.0 - snowFade);
+    const clearSnowFactor = weatherCtrl && sWeatherMod.active ? sWeatherMod.clearSnowScale : 1.0;
+    if (atmoCtrl) atmoCtrl.setSnowOpacity((1.0 - snowFade) * clearSnowFactor);
 
     const showRoofSnow = snowMix > 0.35;
     landmarksCtrl.setSnowVisible(showRoofSnow);
@@ -906,18 +959,25 @@ async function init() {
     wakeMapRender();
     currentTimeH = THREE.MathUtils.clamp(hours, TIME_MIN_H, TIME_MAX_H);
     const tod = todOverride || evaluateTimeOfDay(currentTimeH, seasonProgress);
+    lastActiveTod = tod;
+
+    const wActive = Boolean(weatherCtrl && sWeatherMod.active);
+    const sunScale = wActive ? sWeatherMod.sunScale : 1.0;
+    const hemiScale = wActive ? sWeatherMod.hemiScale : 1.0;
+    const fillScale = wActive ? sWeatherMod.fillScale : 1.0;
+    const shadowScale = wActive ? sWeatherMod.shadowScale : 1.0;
 
     sun.color.copy(tod.sunColor);
-    sun.intensity = tod.sunIntensity;
+    sun.intensity = tod.sunIntensity * sunScale;
     sun.shadow.radius = tod.dynamicShadowRadius * 1.75;
-    sun.shadow.intensity = lowGraphics ? 0.0 : tod.dynamicShadowIntensity;
+    sun.shadow.intensity = lowGraphics ? 0.0 : tod.dynamicShadowIntensity * shadowScale;
 
     hemi.color.copy(tod.hemiSkyColor);
     hemi.groundColor.copy(tod.hemiGroundColor);
-    hemi.intensity = tod.hemiIntensity;
+    hemi.intensity = tod.hemiIntensity * hemiScale;
 
     fillLight.color.copy(tod.fillColor);
-    fillLight.intensity = tod.fillIntensity;
+    fillLight.intensity = tod.fillIntensity * fillScale;
 
     renderer.toneMappingExposure = tod.exposure;
     scene.fog.color.copy(tod.fogColor);
@@ -929,16 +989,24 @@ async function init() {
     skyU.uSunGlow.value.copy(tod.sunGlowColor);
     skyU.uStarAlpha.value = tod.starAlpha;
     skyU.uSunDir.value.copy(tod.sunDir);
+    skyU.uOvercast.value = wActive ? sWeatherMod.overcast : 0.0;
+    skyU.uOvercastColor.value.copy(tod.fogColor);
 
-    const lum = THREE.MathUtils.clamp((tod.sunIntensity * 0.24 + tod.hemiIntensity * 0.55) / 1.28, 0.36, 1.0);
+    const lum = THREE.MathUtils.clamp((tod.sunIntensity * sunScale * 0.24 + tod.hemiIntensity * hemiScale * 0.55) / 1.28, 0.36, 1.0);
     sEffectTint.copy(tod.snowColor).multiplyScalar(lum);
 
-    if (atmoCtrl) atmoCtrl.setTimeColors(tod.mistColor, tod.snowColor, tod.mistOpacity);
+    if (atmoCtrl) {
+      atmoCtrl.setTimeColors(
+        tod.mistColor,
+        tod.snowColor,
+        tod.mistOpacity * (wActive ? sWeatherMod.clearMistScale : 1.0)
+      );
+    }
     if (trailsCtrl) {
       trailsCtrl.setTimeColors(tod.fogColor, tod.trailTint);
       trailsCtrl.setLighting(tod);
     }
-    liftsCtrl.setTimeColors(tod.fogColor, tod.trailTint, tod.sunIntensity);
+    liftsCtrl.setTimeColors(tod.fogColor, tod.trailTint, tod.sunIntensity * sunScale);
     if (sprayCtrl) sprayCtrl.setTimeColors(tod.fogColor, sEffectTint);
     landmarksCtrl.setTimeColors(tod.fogColor, sEffectTint);
     if (streamsWater) streamsWater.setLighting(tod.fogColor, sEffectTint);
@@ -947,7 +1015,7 @@ async function init() {
     landmarksCtrl.setNightGlow(tod.windowEmissive, tod.hours);
     if (editableHouses) editableHouses.setNightGlow(tod.windowEmissive, tod.hours);
     if (skiersCtrl) skiersCtrl.setNightGlow(tod.windowEmissive);
-    shadowCtrl.setStaticShadowStrength(lowGraphics ? 0.0 : tod.staticShadowStrength);
+    shadowCtrl.setStaticShadowStrength(lowGraphics ? 0.0 : tod.staticShadowStrength * shadowScale);
 
     hud.setTimeDisplay(currentTimeH, tod.formatted);
 
@@ -1180,6 +1248,25 @@ async function init() {
     mapMode = true;
     syncControlsEnabled();
     activeEditor?.onMapModeChange?.(true);
+    if (mapAutoLowTimer) {
+      clearTimeout(mapAutoLowTimer);
+      mapAutoLowTimer = 0;
+    }
+    if (!wasAlreadyMap) {
+      mapAutoWeatherActive = true;
+      applyEffectiveWeather();
+      if (immediate) {
+        mapAutoGraphicsActive = true;
+      } else {
+        mapAutoGraphicsActive = false;
+        mapAutoLowTimer = window.setTimeout(() => {
+          mapAutoLowTimer = 0;
+          if (!mapMode) return;
+          mapAutoGraphicsActive = true;
+          applyEffectiveGraphics({ skipForestBake: true });
+        }, 1000);
+      }
+    }
     applyEffectiveGraphics({ skipForestBake: true });
     hud.setMapModeActive(true);
     setSimulationVisible(false);
@@ -1256,7 +1343,13 @@ async function init() {
     if (!mapMode) return;
     wakeMapRender();
     mapCtxMenu.close();
+    if (mapAutoLowTimer) {
+      clearTimeout(mapAutoLowTimer);
+      mapAutoLowTimer = 0;
+    }
     mapMode = false;
+    mapAutoGraphicsActive = false;
+    mapAutoWeatherActive = false;
     activeEditor?.onMapModeChange?.(false);
     hud.setMapModeActive(false);
     if (!keepOverlayForFade) {
@@ -1267,6 +1360,7 @@ async function init() {
     restore3DControls();
     syncControlsEnabled();
     applyEffectiveGraphics();
+    applyEffectiveWeather();
     if (simInitialized) {
       setSimulationVisible(true);
     }
@@ -1991,6 +2085,11 @@ async function init() {
       if (trailsCtrl) trailsCtrl.mesh.visible = false;
       hud.setDogButtonVisible(false);
       hud.setMedicButtonVisible(false);
+      hud.setWeatherSummerMode(true);
+      if (userWeather === 'snowfall') {
+        userWeather = 'clear';
+        applyEffectiveWeather();
+      }
       if (followingDog || followingMedicId !== null || followedSkierId !== null) {
         returnToMountView();
       }
@@ -2028,6 +2127,7 @@ async function init() {
             if (trailsCtrl) trailsCtrl.mesh.visible = !mapMode;
             hud.setDogButtonVisible(true);
             hud.setMedicButtonVisible(Boolean(medicsCtrl && medicsCtrl.hasActiveTeams()));
+            hud.setWeatherSummerMode(false);
             hud.setSeasonLabel('Switch to Summer');
             applyTimeOfDay(savedSeasonTimeH, { immediateBake: true });
             hud.setUiHidden(false);
@@ -2039,6 +2139,7 @@ async function init() {
         seasonPhase = 'transition';
       }
     } else {
+      hud.setWeatherSummerMode(false);
       if (followedSkierId !== null) {
         returnToMountView();
       }
@@ -2047,15 +2148,85 @@ async function init() {
     }
   }
 
+  function getEffectiveWeather() {
+    return mapMode && mapAutoWeatherActive ? 'clear' : userWeather;
+  }
+
+  function ensureWeatherEffects() {
+    if (weatherCtrl) return Promise.resolve(weatherCtrl);
+    if (weatherLoadPromise) return weatherLoadPromise;
+    weatherLoadingTarget = getEffectiveWeather();
+    hud.setWeather(weatherLoadingTarget, { loading: true, mapAuto: false });
+    weatherLoadPromise = import('./weatherEffects.js')
+      .then(({ createWeatherEffects }) => {
+        weatherCtrl = createWeatherEffects({
+          scene,
+          widthU,
+          heightU,
+          sampleTerrainY,
+          mountPivot,
+          isMobile,
+          quality: effectiveGraphicsQuality,
+        });
+        weatherLoadPromise = null;
+        weatherLoadingTarget = null;
+        const target = getEffectiveWeather();
+        weatherCtrl.setWeather(target);
+        hud.setWeather(target, { loading: false, mapAuto: mapMode && mapAutoWeatherActive });
+        wakeMapRender();
+        return weatherCtrl;
+      })
+      .catch((err) => {
+        console.error('Failed to load weatherEffects.js:', err);
+        weatherLoadPromise = null;
+        weatherLoadingTarget = null;
+        userWeather = 'clear';
+        mapAutoWeatherActive = false;
+        hud.setWeather('clear', { loading: false, mapAuto: false });
+        return null;
+      });
+    return weatherLoadPromise;
+  }
+
+  function applyEffectiveWeather() {
+    wakeMapRender();
+    const target = getEffectiveWeather();
+    const showMapAuto = mapMode && mapAutoWeatherActive;
+    if (target === 'clear') {
+      if (weatherCtrl) weatherCtrl.setWeather('clear');
+      hud.setWeather('clear', { loading: false, mapAuto: showMapAuto });
+      return;
+    }
+    if (weatherCtrl) {
+      weatherCtrl.setWeather(target);
+      hud.setWeather(target, { loading: false, mapAuto: showMapAuto });
+    } else {
+      ensureWeatherEffects();
+    }
+  }
+
+  function setWeather(mode) {
+    let next = VALID_WEATHER_MODES.includes(mode) ? mode : 'clear';
+    if (currentSeason === 'summer' && next === 'snowfall') {
+      next = 'clear';
+    }
+    // User-initiated change exits map-auto weather mode and spills over to all modes
+    mapAutoWeatherActive = false;
+    userWeather = next;
+    applyEffectiveWeather();
+  }
+
   function applyEffectiveGraphics({ skipForestBake = false } = {}) {
     wakeMapRender();
-    effectiveGraphicsQuality = mapMode ? 'low' : userGraphicsQuality;
+    const showMapAuto = mapMode && mapAutoGraphicsActive;
+    effectiveGraphicsQuality = showMapAuto ? 'low' : userGraphicsQuality;
     lowGraphics = effectiveGraphicsQuality === 'low';
     const highGraphics = effectiveGraphicsQuality === 'high';
     renderer.shadowMap.enabled = !lowGraphics;
     sun.castShadow = !lowGraphics;
-    hud.setGraphicsQuality(effectiveGraphicsQuality, { locked: mapMode });
+    hud.setGraphicsQuality(effectiveGraphicsQuality, { locked: false, mapAuto: showMapAuto });
     horizonAtmo.setQuality(effectiveGraphicsQuality);
+    if (weatherCtrl) weatherCtrl.setQuality(effectiveGraphicsQuality);
     syncSnowCarveState(highGraphics);
     if (trailsCtrl) trailsCtrl.setHighGraphics(highGraphics);
     // High graphics currently only enables horizon trees; keep shadow quality at 'normal'.
@@ -2079,7 +2250,14 @@ async function init() {
 
   function setGraphicsQuality(quality) {
     const next = quality === 'low' || quality === 'high' ? quality : 'normal';
-    if (next === userGraphicsQuality) return;
+    if (mapAutoLowTimer) {
+      clearTimeout(mapAutoLowTimer);
+      mapAutoLowTimer = 0;
+    }
+    // User-initiated change exits map-auto graphics mode and spills over to all modes
+    const wasMapAuto = mapAutoGraphicsActive;
+    mapAutoGraphicsActive = false;
+    if (next === userGraphicsQuality && !wasMapAuto) return;
     userGraphicsQuality = next;
     framePacer.setEnabled(!perfEnabled && userGraphicsQuality === 'low');
     applyEffectiveGraphics();
@@ -2643,6 +2821,16 @@ async function init() {
     setGraphicsQuality,
     getGraphicsQuality: () => effectiveGraphicsQuality,
     getUserGraphicsQuality: () => userGraphicsQuality,
+    setWeather,
+    getWeather: () => getEffectiveWeather(),
+    getUserWeather: () => userWeather,
+    getWeatherState: () =>
+      weatherCtrl
+        ? weatherCtrl.getState()
+        : { loaded: false, mode: 'clear', activeSubMode: 'clear' },
+    setWeatherCeilingMeters: (m) => {
+      if (weatherCtrl) weatherCtrl.setCeilingMeters(m);
+    },
     setLowGraphics: (enabled) => setGraphicsQuality(enabled ? 'low' : 'normal'),
     isLowGraphics: () => lowGraphics,
     isUserLowGraphics: () => userGraphicsQuality === 'low',
@@ -3269,14 +3457,58 @@ async function init() {
       sFocusDelta.subVectors(sFollowGoal, camera.position).dot(sFocusFwd)
     );
 
+    if (weatherCtrl) {
+      const tWeather0 = profiler ? performance.now() : 0;
+      sWeatherUpdateOpts.camera = camera;
+      sWeatherUpdateOpts.tod = lastActiveTod;
+      sWeatherUpdateOpts.baseFogDensity = baseSceneFogDensity;
+      sWeatherUpdateOpts.viewportHalfH = renderer.domElement.height * 0.5;
+      weatherCtrl.update(dt, sWeatherUpdateOpts);
+      if (sWeatherMod.active) {
+        weatherWasActive = true;
+        const tod = lastActiveTod;
+        sun.intensity = tod.sunIntensity * sWeatherMod.sunScale;
+        sun.shadow.intensity = lowGraphics ? 0.0 : tod.dynamicShadowIntensity * sWeatherMod.shadowScale;
+        hemi.intensity = tod.hemiIntensity * sWeatherMod.hemiScale;
+        fillLight.intensity = tod.fillIntensity * sWeatherMod.fillScale;
+        shadowCtrl.setStaticShadowStrength(lowGraphics ? 0.0 : tod.staticShadowStrength * sWeatherMod.shadowScale);
+        skyDome.material.uniforms.uOvercast.value = sWeatherMod.overcast;
+        skyDome.material.uniforms.uOvercastColor.value.copy(tod.fogColor);
+        liftsCtrl.setTimeColors(tod.fogColor, tod.trailTint, tod.sunIntensity * sWeatherMod.sunScale);
+        sHorizonBlendOpts.valleyBaseYOverride = sWeatherMod.horizonValleyBaseY;
+        horizonAtmo.setWeatherBlend(sWeatherMod.horizonPreset, sWeatherMod.horizonBlend, sHorizonBlendOpts);
+        if (atmoCtrl) {
+          const snowFade = THREE.MathUtils.smoothstep(seasonProgress, 0.0, 0.55);
+          atmoCtrl.setSnowOpacity((1.0 - snowFade) * sWeatherMod.clearSnowScale);
+          atmoCtrl.setTimeColors(tod.mistColor, tod.snowColor, tod.mistOpacity * sWeatherMod.clearMistScale);
+        }
+        setSceneFogDensity(sWeatherMod.fogDensity, FOG_NOT_BASE_OPTS);
+      } else if (weatherWasActive) {
+        weatherWasActive = false;
+        sWeatherMod.fogBlurStrength = 0.0;
+        horizonAtmo.setWeatherBlend('clear', 0.0);
+        skyDome.material.uniforms.uOvercast.value = 0.0;
+        setSceneFogDensity(baseSceneFogDensity, FOG_NOT_BASE_OPTS);
+        applyTimeOfDay(currentTimeH, { skipForestBake: true });
+      }
+      if (profiler) profiler.record('atmosphere', performance.now() - tWeather0);
+    }
+
     infoBubbles.update(camera, { mapMode, dt });
 
     const tRen0 = profiler ? performance.now() : 0;
     if (profiler) profiler.beginGpuFrame();
+    const fogBlurActive =
+      !mapMode && !lowGraphics && weatherCtrl && sWeatherMod.active
+        ? sWeatherMod.fogBlurStrength
+        : 0.0;
     macroDof.render(scene, camera, {
       active: dofEnabled && !mapMode,
       focusDist: subjectFocusDist,
       isDog: followingDog || followingMedicId !== null,
+      fogBlur: fogBlurActive,
+      fogBlurNear: sWeatherMod.fogBlurNear,
+      fogBlurFar: sWeatherMod.fogBlurFar,
       dt,
     });
     if (profiler) {
@@ -3294,6 +3526,8 @@ async function init() {
       transMode === 'none' &&
       !transFromMap &&
       seasonPhase === 'idle' &&
+      !(weatherCtrl && sWeatherMod.active) &&
+      getEffectiveWeather() === 'clear' &&
       macroDof.getState().strength <= 0.001;
 
     if (canSleepInMap) {
@@ -3326,6 +3560,9 @@ async function init() {
       mapRenderDirty = false;
       scheduleNextFrame();
     }
+  }
+  if (!startInMapMode && initialWeather !== 'clear') {
+    applyEffectiveWeather();
   }
   if (startInMapMode) {
     enterMapMode({ immediate: true });

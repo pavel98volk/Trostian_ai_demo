@@ -627,6 +627,12 @@ export function buildSkiTrails(isMobile = false, sampleTerrainY = null, sampleTe
     }
   }
 
+  function setFogDensity(density) {
+    if (Number.isFinite(density)) {
+      sharedLightUniforms.uFogDensity.value = density;
+    }
+  }
+
   function setLighting(tod) {
     if (!tod) return;
     if (tod.lightDir) sharedLightUniforms.uSunDir.value.copy(tod.lightDir).normalize();
@@ -851,5 +857,5 @@ export function buildSkiTrails(isMobile = false, sampleTerrainY = null, sampleTe
     return emitted;
   }
 
-  return { mesh, highMaterial: highCarveMat, addTrailSegment, addTrailCurve, update, setTimeColors, setLighting, setHighGraphics };
+  return { mesh, highMaterial: highCarveMat, addTrailSegment, addTrailCurve, update, setTimeColors, setFogDensity, setLighting, setHighGraphics };
 }

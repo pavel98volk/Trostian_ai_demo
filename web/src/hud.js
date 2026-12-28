@@ -235,6 +235,7 @@ export function createHud({
   onFollowDog,
   onFollowMedic,
   onSwitchSeason,
+  onWeatherChange,
   onGraphicsQualityChange,
   onResetMapView,
   onRotateMap,
@@ -257,6 +258,8 @@ export function createHud({
   const menuFollowMedicBtn = document.querySelector('#menu-dropdown [data-action="follow-medic"]');
   const menuSwitchSeasonBtn = document.querySelector('#menu-dropdown [data-action="switch-season"]');
   const menuOpenEditorLink = document.querySelector('#menu-dropdown [data-action="open-editor"]');
+  const weatherOptionsEl = document.getElementById('weather-options');
+  const weatherOptions = Array.from(document.querySelectorAll('#weather-options .weather-opt'));
   const graphicsSlider = document.getElementById('graphics-slider');
   const graphicsOptions = Array.from(document.querySelectorAll('#graphics-slider .graphics-opt'));
   const graphicsMapBadge = document.getElementById('graphics-map-badge');
@@ -449,21 +452,55 @@ export function createHud({
     if (seasonMenuLabelEl) seasonMenuLabelEl.textContent = text;
   }
 
+  const WEATHER_MODES = ['clear', 'foggy', 'clouds_below', 'snowfall'];
+  let lastWeather = 'clear';
+  let weatherMapAuto = false;
+  let weatherSummerMode = false;
+
+  function setWeather(weather, { loading = false, mapAuto = false } = {}) {
+    const normalized = WEATHER_MODES.includes(weather) ? weather : 'clear';
+    lastWeather = normalized;
+    weatherMapAuto = Boolean(mapAuto);
+    for (const btn of weatherOptions) {
+      const mode = btn.dataset.weather;
+      const active = mode === normalized;
+      btn.classList.toggle('is-active', active);
+      btn.classList.toggle('is-loading', Boolean(loading && active));
+      btn.setAttribute('aria-checked', active ? 'true' : 'false');
+    }
+  }
+
+  function setWeatherSummerMode(isSummer) {
+    weatherSummerMode = Boolean(isSummer);
+    if (weatherOptionsEl) {
+      weatherOptionsEl.classList.toggle('is-summer', weatherSummerMode);
+    }
+    for (const btn of weatherOptions) {
+      if (btn.dataset.weather === 'snowfall') {
+        btn.disabled = weatherSummerMode;
+        btn.classList.toggle('is-hidden', weatherSummerMode);
+        btn.setAttribute('aria-hidden', weatherSummerMode ? 'true' : 'false');
+      }
+    }
+  }
+
   const GRAPHICS_TIERS = ['low', 'normal', 'high'];
   let lastGraphicsQuality = 'normal';
   let graphicsLocked = false;
+  let graphicsMapAuto = false;
 
-  function setGraphicsQuality(quality, { locked = false } = {}) {
+  function setGraphicsQuality(quality, { locked = false, mapAuto = false } = {}) {
     const normalized = GRAPHICS_TIERS.includes(quality) ? quality : 'normal';
     lastGraphicsQuality = normalized;
     graphicsLocked = Boolean(locked);
+    graphicsMapAuto = Boolean(mapAuto);
     if (graphicsSlider) {
       graphicsSlider.dataset.quality = normalized;
       graphicsSlider.classList.toggle('is-locked', graphicsLocked);
       graphicsSlider.setAttribute('aria-disabled', graphicsLocked ? 'true' : 'false');
     }
     if (graphicsMapBadge) {
-      graphicsMapBadge.style.display = graphicsLocked ? '' : 'none';
+      graphicsMapBadge.style.display = graphicsLocked || graphicsMapAuto ? '' : 'none';
     }
     for (const btn of graphicsOptions) {
       const active = btn.dataset.quality === normalized;
@@ -684,6 +721,17 @@ export function createHud({
       setMenuOpen(false);
     });
   }
+  for (const btn of weatherOptions) {
+    btn.addEventListener('pointerdown', (e) => e.stopPropagation());
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (btn.disabled) return;
+      const mode = btn.dataset.weather;
+      if (!WEATHER_MODES.includes(mode)) return;
+      if (mode === lastWeather && !weatherMapAuto) return;
+      onWeatherChange?.(mode);
+    });
+  }
   if (graphicsSlider) {
     let graphicsDragging = false;
     let graphicsPointerId = null;
@@ -696,7 +744,8 @@ export function createHud({
     };
 
     const commitQuality = (nextQuality) => {
-      if (graphicsLocked || !GRAPHICS_TIERS.includes(nextQuality) || nextQuality === lastGraphicsQuality) return;
+      if (graphicsLocked || !GRAPHICS_TIERS.includes(nextQuality)) return;
+      if (nextQuality === lastGraphicsQuality && !graphicsMapAuto) return;
       onGraphicsQualityChange?.(nextQuality);
     };
 
@@ -808,6 +857,8 @@ export function createHud({
     setMedicButtonVisible,
     showToast,
     setSeasonLabel,
+    setWeather,
+    setWeatherSummerMode,
     setGraphicsQuality,
     setFpsText,
     setMapModeActive,

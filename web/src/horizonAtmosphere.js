@@ -130,6 +130,39 @@ const WEATHER_PRESETS = {
     normalFlattenHigh: 0.60,
     treeHazeScale: 0.84,
   },
+  foggy: {
+    valleyBaseY: 45.0,
+    valleyFalloff: 0.022,
+    valleyDensityLow: 0.0095,
+    valleyDensityHigh: 0.0085,
+    midHazeLow: 0.96,
+    midHazeHigh: 0.92,
+    normalFlattenLow: 0.92,
+    normalFlattenHigh: 0.85,
+    treeHazeScale: 1.0,
+  },
+  clouds_below: {
+    valleyBaseY: 40.5,
+    valleyFalloff: 0.14,
+    valleyDensityLow: 0.022,
+    valleyDensityHigh: 0.020,
+    midHazeLow: 0.78,
+    midHazeHigh: 0.62,
+    normalFlattenLow: 0.84,
+    normalFlattenHigh: 0.68,
+    treeHazeScale: 0.92,
+  },
+  snowfall: {
+    valleyBaseY: 36.0,
+    valleyFalloff: 0.026,
+    valleyDensityLow: 0.0085,
+    valleyDensityHigh: 0.0075,
+    midHazeLow: 0.92,
+    midHazeHigh: 0.86,
+    normalFlattenLow: 0.88,
+    normalFlattenHigh: 0.78,
+    treeHazeScale: 0.96,
+  },
 };
 
 function smoothstep(e0, e1, x) {
@@ -352,27 +385,68 @@ export function createHorizonAtmosphere({ widthU, heightU }) {
   const sMapHorMist = new THREE.Color();
   const sNeutralLift = new THREE.Color('#dce1e8');
   let activePreset = WEATHER_PRESETS.clear;
+  let activePresetName = 'clear';
+  let activeBlendT = 0.0;
+  let activeValleyBaseYOverride = null;
   let activeQuality = 'normal';
 
   function applyPresetAndQuality() {
     const isHigh = activeQuality === 'high';
-    uniforms.uAtmoValleyBaseY.value = activePreset.valleyBaseY;
-    uniforms.uAtmoValleyFalloff.value = activePreset.valleyFalloff;
-    uniforms.uAtmoValleyDensity.value = isHigh
-      ? activePreset.valleyDensityHigh
-      : activePreset.valleyDensityLow;
-    uniforms.uAtmoMidHazeMax.value = isHigh
-      ? activePreset.midHazeHigh
-      : activePreset.midHazeLow;
-    uniforms.uAtmoNormalFlatten.value = isHigh
-      ? activePreset.normalFlattenHigh
-      : activePreset.normalFlattenLow;
-    uniforms.uAtmoTreeHazeScale.value = activePreset.treeHazeScale;
+    const base = WEATHER_PRESETS.clear;
+    const dst = activePreset;
+    const t = activeBlendT;
+    const targetValleyY =
+      activeValleyBaseYOverride !== null && Number.isFinite(activeValleyBaseYOverride)
+        ? activeValleyBaseYOverride
+        : dst.valleyBaseY;
+    uniforms.uAtmoValleyBaseY.value = THREE.MathUtils.lerp(base.valleyBaseY, targetValleyY, t);
+    uniforms.uAtmoValleyFalloff.value = THREE.MathUtils.lerp(base.valleyFalloff, dst.valleyFalloff, t);
+    uniforms.uAtmoValleyDensity.value = THREE.MathUtils.lerp(
+      isHigh ? base.valleyDensityHigh : base.valleyDensityLow,
+      isHigh ? dst.valleyDensityHigh : dst.valleyDensityLow,
+      t
+    );
+    uniforms.uAtmoMidHazeMax.value = THREE.MathUtils.lerp(
+      isHigh ? base.midHazeHigh : base.midHazeLow,
+      isHigh ? dst.midHazeHigh : dst.midHazeLow,
+      t
+    );
+    uniforms.uAtmoNormalFlatten.value = THREE.MathUtils.lerp(
+      isHigh ? base.normalFlattenHigh : base.normalFlattenLow,
+      isHigh ? dst.normalFlattenHigh : dst.normalFlattenLow,
+      t
+    );
+    uniforms.uAtmoTreeHazeScale.value = THREE.MathUtils.lerp(base.treeHazeScale, dst.treeHazeScale, t);
     uniforms.uAtmoFakeForest.value = isHigh ? 0.0 : 1.0;
   }
 
   function setWeatherPreset(preset = 'clear') {
-    activePreset = WEATHER_PRESETS[preset] || WEATHER_PRESETS.clear;
+    const key = WEATHER_PRESETS[preset] ? preset : 'clear';
+    activePresetName = key;
+    activePreset = WEATHER_PRESETS[key];
+    activeBlendT = key === 'clear' ? 0.0 : 1.0;
+    activeValleyBaseYOverride = null;
+    applyPresetAndQuality();
+  }
+
+  function setWeatherBlend(preset = 'clear', blendT = 0.0, { valleyBaseYOverride = null } = {}) {
+    const key = WEATHER_PRESETS[preset] ? preset : 'clear';
+    const clampedT = THREE.MathUtils.clamp(blendT, 0.0, 1.0);
+    const nextOverride =
+      valleyBaseYOverride !== null && Number.isFinite(valleyBaseYOverride)
+        ? valleyBaseYOverride
+        : null;
+    if (
+      key === activePresetName &&
+      Math.abs(clampedT - activeBlendT) < 1e-4 &&
+      nextOverride === activeValleyBaseYOverride
+    ) {
+      return;
+    }
+    activePresetName = key;
+    activePreset = WEATHER_PRESETS[key];
+    activeBlendT = key === 'clear' ? 0.0 : clampedT;
+    activeValleyBaseYOverride = nextOverride;
     applyPresetAndQuality();
   }
 
@@ -439,6 +513,7 @@ export function createHorizonAtmosphere({ widthU, heightU }) {
   return {
     uniforms,
     setWeatherPreset,
+    setWeatherBlend,
     setQuality,
     setMapWash,
     setTimeOfDay,

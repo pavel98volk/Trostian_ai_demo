@@ -2451,6 +2451,12 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     if (typeof sunIntensity === 'number') tbarTracksMat.uniforms.uSunIntensity.value = sunIntensity;
   }
 
+  function setFogDensity(density) {
+    if (tbarTracksMat && Number.isFinite(density)) {
+      tbarTracksMat.uniforms.uFogDensity.value = density;
+    }
+  }
+
   function dispose() {
     if (group.parent) group.parent.remove(group);
     const geos = new Set();
@@ -2500,6 +2506,7 @@ export function buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat = nu
     setSnowVisible,
     setSeason,
     setTimeColors,
+    setFogDensity,
     markPoleBlack,
     dispose,
   };

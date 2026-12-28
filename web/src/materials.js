@@ -14,6 +14,8 @@ export function createWinterSkyDome(sunDir) {
       uHorizon: { value: new THREE.Color('#d2e2f2') },
       uSunGlow: { value: new THREE.Color('#fff5df') },
       uStarAlpha: { value: 0.0 },
+      uOvercast: { value: 0.0 },
+      uOvercastColor: { value: new THREE.Color('#cfdbe6') },
     },
     vertexShader: /* glsl */ `
       varying vec3 vDir;
@@ -28,6 +30,8 @@ export function createWinterSkyDome(sunDir) {
       uniform vec3 uHorizon;
       uniform vec3 uSunGlow;
       uniform float uStarAlpha;
+      uniform float uOvercast;
+      uniform vec3 uOvercastColor;
       varying vec3 vDir;
 
       float starHash(vec3 p) {
@@ -41,9 +45,10 @@ export function createWinterSkyDome(sunDir) {
         float h = clamp(d.y, 0.0, 1.0);
         vec3 sky = mix(uHorizon, uZenith, pow(h, 0.58));
         float sunAmt = max(dot(d, uSunDir), 0.0);
+        float clearDiscFade = 1.0 - smoothstep(0.15, 0.75, uOvercast);
         sky += uSunGlow * pow(sunAmt, 10.0) * 0.34;
-        sky += vec3(1.0, 0.97, 0.9) * smoothstep(0.9985, 0.9997, sunAmt) * 1.4;
-        if (uStarAlpha > 0.01 && d.y > 0.06) {
+        sky += vec3(1.0, 0.97, 0.9) * smoothstep(0.9985, 0.9997, sunAmt) * 1.4 * clearDiscFade;
+        if (uStarAlpha > 0.01 && clearDiscFade > 0.005 && d.y > 0.06) {
           vec3 sc = floor(d * 210.0);
           float sh = starHash(sc);
           float star = smoothstep(0.994, 0.9995, sh);
@@ -51,7 +56,12 @@ export function createWinterSkyDome(sunDir) {
           float dist = length(d - normalize(center)) * 210.0;
           float dotMask = smoothstep(0.42, 0.12, dist);
           float elevFade = smoothstep(0.06, 0.28, d.y);
-          sky += vec3(0.88, 0.93, 1.0) * star * dotMask * elevFade * uStarAlpha * 0.95;
+          sky += vec3(0.88, 0.93, 1.0) * star * dotMask * elevFade * uStarAlpha * clearDiscFade * 0.95;
+        }
+        if (uOvercast > 0.001) {
+          vec3 overcastDome = mix(uOvercastColor, uOvercastColor * 0.90, pow(h, 0.65));
+          overcastDome += uSunGlow * pow(sunAmt, 3.0) * 0.16 * (1.0 - 0.5 * uStarAlpha);
+          sky = mix(sky, overcastDome, clamp(uOvercast, 0.0, 1.0));
         }
         gl_FragColor = vec4(sky, 1.0);
       }

@@ -707,5 +707,8 @@ export function buildStreamsWaterMesh(streamsData, sampleTerrainY, { snowMixUnif
       if (fogColor) mat.uniforms.uFogColor.value.copy(fogColor);
       if (tintColor) mat.uniforms.uTint.value.copy(tintColor);
     },
+    setFogDensity(density) {
+      if (Number.isFinite(density)) mat.uniforms.uFogDensity.value = density * 1.25;
+    },
   };
 }

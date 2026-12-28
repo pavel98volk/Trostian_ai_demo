@@ -101,6 +101,67 @@ function buildDofFragment(numTaps) {
   `;
 }
 
+function buildFogBlurFragment(numTaps) {
+  return /* glsl */ `
+    #include <packing>
+    uniform sampler2D tDiffuse;
+    uniform sampler2D tDepth;
+    uniform vec2 uMaxBlurUv;
+    uniform float uCameraNear;
+    uniform float uCameraFar;
+    uniform float uFogBlurNear;
+    uniform float uFogBlurFar;
+    uniform float uFogBlurStrength;
+    varying vec2 vUv;
+
+    float ign(vec2 p) {
+      return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+    }
+
+    float getLinearDepth(vec2 uv) {
+      float fragCoordZ = texture2D(tDepth, uv).x;
+      float viewZ = perspectiveDepthToViewZ(fragCoordZ, uCameraNear, uCameraFar);
+      return clamp(-viewZ, uCameraNear, uCameraFar);
+    }
+
+    void main() {
+      vec3 centerCol = texture2D(tDiffuse, vUv).rgb;
+      float centerDepth = getLinearDepth(vUv);
+      float blur = smoothstep(uFogBlurNear, uFogBlurFar, centerDepth) * uFogBlurStrength;
+
+      vec3 col = centerCol;
+      // Fast early-out: skip tap loop on sharp foreground or solid sky
+      if (blur >= 0.01 && centerDepth <= uCameraFar * 0.92) {
+        float baseAngle = ign(gl_FragCoord.xy) * 6.2831853;
+        vec3 accum = centerCol * 0.75;
+        float weightSum = 0.75;
+        float nearEdge = uFogBlurNear * 0.85;
+
+        for (int i = 0; i < ${numTaps}; i++) {
+          float fi = float(i);
+          float rNorm = sqrt((fi + 0.5) / ${numTaps}.0);
+          float ang = baseAngle + fi * ${GOLDEN_ANGLE};
+          vec2 tapUv = clamp(vUv + vec2(cos(ang), sin(ang)) * rNorm * blur * uMaxBlurUv, vec2(0.001), vec2(0.999));
+
+          float tapDepth = getLinearDepth(tapUv);
+          // Reject sharper foreground silhouettes so edges never bleed into background fog
+          if (tapDepth < centerDepth - 0.6) continue;
+          float w = smoothstep(nearEdge, uFogBlurFar, tapDepth);
+          if (w > 0.001) {
+            accum += texture2D(tDiffuse, tapUv).rgb * w;
+            weightSum += w;
+          }
+        }
+        col = accum / max(weightSum, 1e-4);
+      }
+
+      gl_FragColor = vec4(col, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }
+  `;
+}
+
 /**
  * Single-pass variable-radius linear HDR Macro Diorama Depth-of-Field effect.
  * Produces gradual bit-by-bit optical defocus from 0 px outward and bypasses
@@ -117,9 +178,12 @@ export function createMacroDofEffect({ renderer, isMobile = false }) {
 
   let depthTex = null;
   let sceneRT = null;
+  let triGeo = null;
   let orthoCam = null;
   let dofMat = null;
   let dofScene = null;
+  let fogBlurMat = null;
+  let fogBlurScene = null;
 
   function ensureResources() {
     if (sceneRT) return;
@@ -141,7 +205,7 @@ export function createMacroDofEffect({ renderer, isMobile = false }) {
     });
 
     // Fullscreen triangle avoids the diagonal quad seam
-    const triGeo = new THREE.BufferGeometry();
+    triGeo = new THREE.BufferGeometry();
     triGeo.setAttribute(
       'position',
       new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3)
@@ -175,7 +239,35 @@ export function createMacroDofEffect({ renderer, isMobile = false }) {
     dofScene.add(new THREE.Mesh(triGeo, dofMat));
   }
 
+  function ensureFogBlurResources() {
+    ensureResources();
+    if (fogBlurScene) return;
+
+    const fogTaps = isMobile ? 5 : 8;
+    fogBlurMat = new THREE.ShaderMaterial({
+      vertexShader: FULLSCREEN_VERT,
+      fragmentShader: buildFogBlurFragment(fogTaps),
+      uniforms: {
+        tDiffuse: { value: sceneRT.texture },
+        tDepth: { value: depthTex },
+        uMaxBlurUv: { value: new THREE.Vector2(0.003, 0.004) },
+        uCameraNear: { value: 0.5 },
+        uCameraFar: { value: 4000.0 },
+        uFogBlurNear: { value: 4.0 },
+        uFogBlurFar: { value: 45.0 },
+        uFogBlurStrength: { value: 0.0 },
+      },
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: true,
+    });
+
+    fogBlurScene = new THREE.Scene();
+    fogBlurScene.add(new THREE.Mesh(triGeo, fogBlurMat));
+  }
+
   let strength = 0.0;
+  let fogStrength = 0.0;
   let smoothedFocusDist = 12.0;
   let lastActive = false;
   let lastMaxBlurPx = 0.0;
@@ -189,13 +281,31 @@ export function createMacroDofEffect({ renderer, isMobile = false }) {
     }
   }
 
-  function render(scene, camera, { active = false, focusDist = 12.0, isDog = false, dt = 0.016 } = {}) {
+  function render(
+    scene,
+    camera,
+    {
+      active = false,
+      focusDist = 12.0,
+      isDog = false,
+      fogBlur = 0.0,
+      fogBlurNear = 4.0,
+      fogBlurFar = 45.0,
+      dt = 0.016,
+    } = {}
+  ) {
     lastActive = Boolean(active);
     const targetStrength = lastActive ? 1.0 : 0.0;
     const prevStrength = strength;
     strength += (targetStrength - strength) * Math.min(1.0, dt * 4.2);
     if (!lastActive && strength < 0.002) {
       strength = 0.0;
+    }
+
+    const targetFog = THREE.MathUtils.clamp(fogBlur, 0.0, 1.0);
+    fogStrength += (targetFog - fogStrength) * Math.min(1.0, dt * 4.2);
+    if (targetFog <= 0.001 && fogStrength < 0.002) {
+      fogStrength = 0.0;
     }
 
     if (lastActive) {
@@ -206,9 +316,37 @@ export function createMacroDofEffect({ renderer, isMobile = false }) {
       }
     }
 
-    if (strength <= 0.001) {
+    if (strength <= 0.001 && fogStrength <= 0.001) {
       lastMaxBlurPx = 0.0;
       renderer.render(scene, camera);
+      return;
+    }
+
+    if (strength <= 0.001) {
+      ensureFogBlurResources();
+      const maxBlurPx = (drawH / 800.0) * (isMobile ? 2.8 : 3.8);
+      lastMaxBlurPx = maxBlurPx * fogStrength;
+
+      fogBlurMat.uniforms.uCameraNear.value = camera.near;
+      fogBlurMat.uniforms.uCameraFar.value = camera.far;
+      fogBlurMat.uniforms.uFogBlurNear.value = Math.max(0.5, fogBlurNear);
+      fogBlurMat.uniforms.uFogBlurFar.value = Math.max(fogBlurNear + 1.0, fogBlurFar);
+      fogBlurMat.uniforms.uMaxBlurUv.value.set(maxBlurPx / drawW, maxBlurPx / drawH);
+      fogBlurMat.uniforms.uFogBlurStrength.value = fogStrength;
+
+      const prevTarget = renderer.getRenderTarget();
+      try {
+        renderer.setRenderTarget(sceneRT);
+        renderer.clear(true, true, false);
+        renderer.render(scene, camera);
+
+        renderer.setRenderTarget(prevTarget);
+        renderer.render(fogBlurScene, orthoCam);
+      } finally {
+        if (renderer.getRenderTarget() !== prevTarget) {
+          renderer.setRenderTarget(prevTarget);
+        }
+      }
       return;
     }
 
@@ -244,6 +382,7 @@ export function createMacroDofEffect({ renderer, isMobile = false }) {
     return {
       active: lastActive,
       strength: Number(strength.toFixed(3)),
+      fogBlurStrength: Number(fogStrength.toFixed(3)),
       focusDist: Number(smoothedFocusDist.toFixed(2)),
       maxBlurPx: Number(lastMaxBlurPx.toFixed(2)),
     };

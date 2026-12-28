@@ -529,6 +529,12 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
     }
   }
 
+  function setFogDensity(density) {
+    if (smokeMat && Number.isFinite(density)) {
+      smokeMat.uniforms.uFogDensity.value = density;
+    }
+  }
+
   function setSnowVisible(visible) {
     if (snowRoofMesh) snowRoofMesh.visible = Boolean(visible);
     if (monumentCtrl) monumentCtrl.setSnowVisible(visible);
@@ -569,5 +575,5 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
     zeroRange(windowMesh, rng.win);
   }
 
-  return { group, updateLandmarks, setNightGlow, setTimeColors, setSnowVisible, setSmokeVisible, setSeason, hideHut };
+  return { group, updateLandmarks, setNightGlow, setTimeColors, setFogDensity, setSnowVisible, setSmokeVisible, setSeason, hideHut };
 }

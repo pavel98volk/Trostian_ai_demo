@@ -198,5 +198,9 @@ export function buildSnowSpray(isMobile = false) {
     if (tintColor) mat.uniforms.uTint.value.copy(tintColor);
   }
 
-  return { points, emit, update, setTimeColors, maxDist };
+  function setFogDensity(density) {
+    if (Number.isFinite(density)) mat.uniforms.uFogDensity.value = density;
+  }
+
+  return { points, emit, update, setTimeColors, setFogDensity, maxDist };
 }
