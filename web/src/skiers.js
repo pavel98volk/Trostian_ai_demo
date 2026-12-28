@@ -2901,6 +2901,9 @@ export function buildSkiersSimulation(
       lastTrailRight: new THREE.Vector3(),
       lastTrailAlpha: 0,
       lastTrailBirth: 0,
+      hasLastTrailDir: false,
+      lastTrailDirX: 0,
+      lastTrailDirZ: 1,
       sprayAccum: Math.random(),
       rescueDispatched: false,
       rescueGearHidden: false,
@@ -3660,62 +3663,132 @@ export function buildSkiersSimulation(
       sk.lastTrailBirth = nowSec;
       sk.hasLastTrail = true;
       sk.hasLastTrailEdge = false;
+      if (tangentYaw !== null && Number.isFinite(tangentYaw)) {
+        sk.lastTrailDirX = Math.sin(tangentYaw);
+        sk.lastTrailDirZ = Math.cos(tangentYaw);
+        sk.hasLastTrailDir = true;
+      } else {
+        sk.hasLastTrailDir = false;
+      }
       return;
     }
     const dx = sk.pos.x - sk.lastTrailPos.x;
     const dz = sk.pos.z - sk.lastTrailPos.z;
     const d2 = dx * dx + dz * dz;
-    if (d2 >= 0.045) {
-      if (d2 > 3.5 * 3.5) {
-        sk.lastTrailPos.copy(sk.pos);
-        sk.lastTrailWidth = baseWidth;
-        sk.lastTrailSlip = 0;
-        sk.lastTrailAlpha = 0;
-        sk.lastTrailBirth = nowSec;
-        sk.hasLastTrailEdge = false;
-        return;
-      }
-      const motionYaw = Math.atan2(dx, dz);
-      const slipAngle = Math.min(Math.abs(wrapAngle(sk.yaw - motionYaw)), Math.PI * 0.5);
-      const sinSlip = Math.sin(slipAngle);
-      const cosSlip = Math.cos(slipAngle);
-      const rollAmt = Math.abs(sk.roll);
-      const gearLen = sk.isSnowboarder ? 0.38 : 0.36;
-      const dynWidth = Math.max(
-        baseWidth,
-        Math.min(sk.isSnowboarder ? 0.40 : 0.38, baseWidth * cosSlip + gearLen * sinSlip + rollAmt * 0.05)
-      );
-      const slipFactor = Math.min(1.0, sinSlip * 1.35 + rollAmt * 0.25);
+    if (d2 < 0.025) return;
 
-      const added = trailsController.addTrailSegment(
-        sk.lastTrailPos.x,
-        sk.lastTrailPos.y,
-        sk.lastTrailPos.z,
-        sk.pos.x,
-        sk.pos.y,
-        sk.pos.z,
-        sk.lastTrailWidth,
-        dynWidth,
-        sk.lastTrailAlpha,
-        alpha,
-        sk.lastTrailBirth,
-        nowSec,
-        sk.isSnowboarder,
-        sk.lastTrailSlip,
-        slipFactor,
-        sk.hasLastTrailEdge ? sk.lastTrailLeft : null,
-        sk.hasLastTrailEdge ? sk.lastTrailRight : null,
-        sk.lastTrailLeft,
-        sk.lastTrailRight,
-        tangentYaw
-      );
+    if (d2 > 3.5 * 3.5) {
       sk.lastTrailPos.copy(sk.pos);
-      sk.lastTrailWidth = dynWidth;
-      sk.lastTrailSlip = slipFactor;
-      sk.lastTrailAlpha = alpha;
+      sk.lastTrailWidth = baseWidth;
+      sk.lastTrailSlip = 0;
+      sk.lastTrailAlpha = 0;
       sk.lastTrailBirth = nowSec;
-      sk.hasLastTrailEdge = Boolean(added);
+      sk.hasLastTrailEdge = false;
+      if (tangentYaw !== null && Number.isFinite(tangentYaw)) {
+        sk.lastTrailDirX = Math.sin(tangentYaw);
+        sk.lastTrailDirZ = Math.cos(tangentYaw);
+        sk.hasLastTrailDir = true;
+      } else {
+        sk.hasLastTrailDir = false;
+      }
+      return;
     }
+
+    const len = Math.sqrt(d2);
+    const invLen = 1 / len;
+    const ux = dx * invLen;
+    const uz = dz * invLen;
+
+    let t1x = ux;
+    let t1z = uz;
+    if (tangentYaw !== null && Number.isFinite(tangentYaw)) {
+      const tx = Math.sin(tangentYaw);
+      const tz = Math.cos(tangentYaw);
+      if (tx * ux + tz * uz > 0.35) {
+        t1x = tx;
+        t1z = tz;
+      }
+    }
+    const t0x = sk.hasLastTrailDir ? sk.lastTrailDirX : ux;
+    const t0z = sk.hasLastTrailDir ? sk.lastTrailDirZ : uz;
+    const minCos = sk.hasLastTrailDir
+      ? Math.min(t0x * t1x + t0z * t1z, t0x * ux + t0z * uz, t1x * ux + t1z * uz)
+      : 1.0;
+
+    // Straight glides (< 6 deg bend) stretch to ~0.34u, reallocating quads to curved turns
+    if (minCos > 0.9945 && d2 < 0.115) return;
+
+    const motionYaw = Math.atan2(dx, dz);
+    const slipAngle = Math.min(Math.abs(wrapAngle(sk.yaw - motionYaw)), Math.PI * 0.5);
+    const sinSlip = Math.sin(slipAngle);
+    const cosSlip = Math.cos(slipAngle);
+    const rollAmt = Math.abs(sk.roll);
+    const gearLen = sk.isSnowboarder ? 0.38 : 0.36;
+    const dynWidth = Math.max(
+      baseWidth,
+      Math.min(sk.isSnowboarder ? 0.40 : 0.38, baseWidth * cosSlip + gearLen * sinSlip + rollAmt * 0.05)
+    );
+    const slipFactor = Math.min(1.0, sinSlip * 1.35 + rollAmt * 0.25);
+
+    const prevL = sk.hasLastTrailEdge ? sk.lastTrailLeft : null;
+    const prevR = sk.hasLastTrailEdge ? sk.lastTrailRight : null;
+    const added = trailsController.addTrailCurve
+      ? trailsController.addTrailCurve(
+          sk.lastTrailPos.x,
+          sk.lastTrailPos.y,
+          sk.lastTrailPos.z,
+          t0x,
+          t0z,
+          sk.pos.x,
+          sk.pos.y,
+          sk.pos.z,
+          t1x,
+          t1z,
+          sk.lastTrailWidth,
+          dynWidth,
+          sk.lastTrailAlpha,
+          alpha,
+          sk.lastTrailBirth,
+          nowSec,
+          sk.isSnowboarder,
+          sk.lastTrailSlip,
+          slipFactor,
+          prevL,
+          prevR,
+          sk.lastTrailLeft,
+          sk.lastTrailRight
+        )
+      : trailsController.addTrailSegment(
+          sk.lastTrailPos.x,
+          sk.lastTrailPos.y,
+          sk.lastTrailPos.z,
+          sk.pos.x,
+          sk.pos.y,
+          sk.pos.z,
+          sk.lastTrailWidth,
+          dynWidth,
+          sk.lastTrailAlpha,
+          alpha,
+          sk.lastTrailBirth,
+          nowSec,
+          sk.isSnowboarder,
+          sk.lastTrailSlip,
+          slipFactor,
+          prevL,
+          prevR,
+          sk.lastTrailLeft,
+          sk.lastTrailRight,
+          tangentYaw
+        );
+    sk.lastTrailPos.copy(sk.pos);
+    sk.lastTrailWidth = dynWidth;
+    sk.lastTrailSlip = slipFactor;
+    sk.lastTrailAlpha = alpha;
+    sk.lastTrailBirth = nowSec;
+    sk.lastTrailDirX = t1x;
+    sk.lastTrailDirZ = t1z;
+    sk.hasLastTrailDir = true;
+    sk.hasLastTrailEdge = Boolean(added);
   }
 
   const sprayMaxDist = sprayController ? sprayController.maxDist : 0;

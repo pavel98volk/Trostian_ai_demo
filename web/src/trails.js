@@ -439,7 +439,7 @@ export function buildSkiTrails(isMobile = false, sampleTerrainY = null, sampleTe
     const dx = x1 - x0;
     const dz = z1 - z0;
     const len = Math.hypot(dx, dz);
-    if (len < 0.02 || len > 3.5) return false;
+    if (len < 0.008 || len > 3.5) return false;
 
     const invLen = 1 / len;
     const dirX = dx * invLen;
@@ -452,7 +452,7 @@ export function buildSkiTrails(isMobile = false, sampleTerrainY = null, sampleTe
     if (endTangentYaw !== null && Number.isFinite(endTangentYaw)) {
       const tx = Math.sin(endTangentYaw);
       const tz = Math.cos(endTangentYaw);
-      if (tx * dirX + tz * dirZ > 0.85) {
+      if (tx * dirX + tz * dirZ > 0.70) {
         endRx = -tz;
         endRz = tx;
       }
@@ -648,5 +648,208 @@ export function buildSkiTrails(isMobile = false, sampleTerrainY = null, sampleTe
     mesh.receiveShadow = false;
   }
 
-  return { mesh, highMaterial: highCarveMat, addTrailSegment, update, setTimeColors, setLighting, setHighGraphics };
+  const sCurveLeft = new THREE.Vector3();
+  const sCurveRight = new THREE.Vector3();
+
+  function addTrailCurve(
+    x0,
+    y0,
+    z0,
+    t0x,
+    t0z,
+    x1,
+    y1,
+    z1,
+    t1x,
+    t1z,
+    width0,
+    width1,
+    alpha0,
+    alpha1,
+    birth0,
+    birth1,
+    isSnowboard = false,
+    slip0 = 0,
+    slip1 = 0,
+    prevLeft = null,
+    prevRight = null,
+    outEndLeft = null,
+    outEndRight = null
+  ) {
+    const dx = x1 - x0;
+    const dz = z1 - z0;
+    const L = Math.hypot(dx, dz);
+    if (L < 0.015 || L > 3.5) return false;
+
+    const invL = 1 / L;
+    const cx = dx * invL;
+    const cz = dz * invL;
+
+    // Normalize endpoint tangents and fall back to chord when reversed to prevent Hermite loops
+    let nt0x = t0x;
+    let nt0z = t0z;
+    const l0 = Math.hypot(nt0x, nt0z);
+    if (l0 > 1e-5) {
+      nt0x /= l0;
+      nt0z /= l0;
+      if (nt0x * cx + nt0z * cz < 0.42) {
+        nt0x = cx;
+        nt0z = cz;
+      }
+    } else {
+      nt0x = cx;
+      nt0z = cz;
+    }
+
+    let nt1x = t1x;
+    let nt1z = t1z;
+    const l1 = Math.hypot(nt1x, nt1z);
+    if (l1 > 1e-5) {
+      nt1x /= l1;
+      nt1z /= l1;
+      if (nt1x * cx + nt1z * cz < 0.42) {
+        nt1x = cx;
+        nt1z = cz;
+      }
+    } else {
+      nt1x = cx;
+      nt1z = cz;
+    }
+
+    const a0 = Math.acos(THREE.MathUtils.clamp(nt0x * cx + nt0z * cz, -1, 1));
+    const a1 = Math.acos(THREE.MathUtils.clamp(nt1x * cx + nt1z * cz, -1, 1));
+    const a01 = Math.acos(THREE.MathUtils.clamp(nt0x * nt1x + nt0z * nt1z, -1, 1));
+    const bend = Math.max(a01, a0 + a1);
+
+    const nSub = Math.min(
+      6,
+      Math.max(1, bend > 0.105 ? Math.ceil(bend / 0.105) : 1, L > 0.55 ? Math.ceil(L / 0.55) : 1)
+    );
+
+    if (nSub === 1) {
+      return addTrailSegment(
+        x0,
+        y0,
+        z0,
+        x1,
+        y1,
+        z1,
+        width0,
+        width1,
+        alpha0,
+        alpha1,
+        birth0,
+        birth1,
+        isSnowboard,
+        slip0,
+        slip1,
+        prevLeft,
+        prevRight,
+        outEndLeft,
+        outEndRight,
+        Math.atan2(nt1x, nt1z)
+      );
+    }
+
+    const bLift0 = sampleTerrainY ? Math.max(0, y0 - sampleTerrainY(x0, z0) - 0.016) : 0;
+    const bLift1 = sampleTerrainY ? Math.max(0, y1 - sampleTerrainY(x1, z1) - 0.016) : 0;
+    const m0x = nt0x * L;
+    const m0z = nt0z * L;
+    const m1x = nt1x * L;
+    const m1z = nt1z * L;
+
+    let px = x0;
+    let py = y0;
+    let pz = z0;
+    let pw = width0;
+    let pa = alpha0;
+    let pb = birth0;
+    let ps = slip0;
+    let curPrevL = prevLeft;
+    let curPrevR = prevRight;
+    let emitted = false;
+
+    for (let k = 1; k <= nSub; k++) {
+      const u = k / nSub;
+      const isLast = k === nSub;
+      let kx;
+      let ky;
+      let kz;
+      let subYaw;
+      if (isLast) {
+        kx = x1;
+        ky = y1;
+        kz = z1;
+        subYaw = Math.atan2(nt1x, nt1z);
+      } else {
+        const u2 = u * u;
+        const u3 = u2 * u;
+        const h00 = 2 * u3 - 3 * u2 + 1;
+        const h10 = u3 - 2 * u2 + u;
+        const h01 = -2 * u3 + 3 * u2;
+        const h11 = u3 - u2;
+        kx = h00 * x0 + h10 * m0x + h01 * x1 + h11 * m1x;
+        kz = h00 * z0 + h10 * m0z + h01 * z1 + h11 * m1z;
+        ky = sampleTerrainY
+          ? sampleTerrainY(kx, kz) + 0.016 + bLift0 + (bLift1 - bLift0) * u
+          : y0 + (y1 - y0) * u;
+        const dh00 = 6 * u2 - 6 * u;
+        const dh10 = 3 * u2 - 4 * u + 1;
+        const dh01 = -6 * u2 + 6 * u;
+        const dh11 = 3 * u2 - 2 * u;
+        const tx = dh00 * x0 + dh10 * m0x + dh01 * x1 + dh11 * m1x;
+        const tz = dh00 * z0 + dh10 * m0z + dh01 * z1 + dh11 * m1z;
+        subYaw = Math.hypot(tx, tz) > 1e-5 ? Math.atan2(tx, tz) : Math.atan2(cx, cz);
+      }
+
+      const kw = width0 + (width1 - width0) * u;
+      const ka = alpha0 + (alpha1 - alpha0) * u;
+      const kb = birth0 + (birth1 - birth0) * u;
+      const ks = slip0 + (slip1 - slip0) * u;
+
+      const dstL = isLast ? outEndLeft : sCurveLeft;
+      const dstR = isLast ? outEndRight : sCurveRight;
+      const ok = addTrailSegment(
+        px,
+        py,
+        pz,
+        kx,
+        ky,
+        kz,
+        pw,
+        kw,
+        pa,
+        ka,
+        pb,
+        kb,
+        isSnowboard,
+        ps,
+        ks,
+        curPrevL,
+        curPrevR,
+        dstL,
+        dstR,
+        subYaw
+      );
+      if (ok) {
+        emitted = true;
+        curPrevL = dstL;
+        curPrevR = dstR;
+      } else {
+        curPrevL = null;
+        curPrevR = null;
+      }
+      px = kx;
+      py = ky;
+      pz = kz;
+      pw = kw;
+      pa = ka;
+      pb = kb;
+      ps = ks;
+    }
+
+    return emitted;
+  }
+
+  return { mesh, highMaterial: highCarveMat, addTrailSegment, addTrailCurve, update, setTimeColors, setLighting, setHighGraphics };
 }
