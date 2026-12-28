@@ -22,10 +22,8 @@ uniform float uAtmoMidHazeMax;
 uniform float uAtmoNormalFlatten;
 uniform float uAtmoMapWash;
 uniform float uAtmoTreeHazeScale;
+uniform float uAtmoFakeForest;
 uniform vec3 uAtmoLightDir;
-uniform vec3 uAtmoSunLight;
-uniform vec3 uAtmoHemiSky;
-uniform vec3 uAtmoHemiGnd;
 `;
 
 /**
@@ -77,12 +75,12 @@ vec3 applyHorizonAtmosphere(
   float valleyOd = uAtmoValleyDensity * dRay * max(avgExp, 0.0);
   float valleyFog = clamp((1.0 - exp(-valleyOd)) * outerMask * sideView * hazeScale, 0.0, 1.0);
 
-  // Mid-range silhouette haze + far-rim sky melt
-  float midHaze = clamp(smoothstep(0.0, 380.0, borderDist) * uAtmoMidHazeMax * hazeScale, 0.0, 1.0);
+  // Mid-range silhouette haze + far-rim sky melt (attenuated in Map Mode so top-down slopes stay matched)
+  float midHaze = clamp(smoothstep(0.0, 380.0, borderDist) * uAtmoMidHazeMax * hazeScale * (1.0 - uAtmoMapWash), 0.0, 1.0);
   float farRim = smoothstep(540.0, 960.0, borderDist);
   float farRimFade = farRim * farRim;
   float atmoT = 1.0 - (1.0 - baseFog) * (1.0 - valleyFog) * (1.0 - midHaze);
-  atmoT = clamp(max(atmoT, farRimFade), 0.0, 1.0);
+  atmoT = clamp(max(atmoT, farRimFade * (1.0 - uAtmoMapWash)), 0.0, 1.0);
 
   // Firewatch 3-stop tonal ramp + bounded Mie forward sun tint
   float depthRamp = clamp(borderDist / 900.0, 0.0, 1.0);
@@ -102,8 +100,8 @@ vec3 applyHorizonAtmosphere(
   float topDownAssist = smoothstep(0.55, 0.86, abs(rayDir.y)) * smoothstep(200.0, 360.0, dRay) * 0.56;
   float washStrength = clamp(max(uAtmoMapWash, topDownAssist), 0.0, 1.0);
   if (washStrength > 0.001) {
-    float washMask = smoothstep(8.0, 175.0, borderDist);
-    float washAmt = washMask * (0.78 + 0.22 * farRimFade) * washStrength;
+    float washMask = smoothstep(75.0, 380.0, borderDist);
+    float washAmt = washMask * (0.48 + 0.32 * farRimFade) * washStrength;
     outCol = mix(outCol, uAtmoMapWashCol, washAmt);
   }
   return outCol;
@@ -139,11 +137,194 @@ function smoothstep(e0, e1, x) {
   return t * t * (3.0 - 2.0 * t);
 }
 
+function tileHash(ix, iy, seed) {
+  let n = Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(seed, 1442695041);
+  n = (n ^ (n >>> 13)) >>> 0;
+  n = Math.imul(n, 1274126177) >>> 0;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296.0;
+}
+
+function periodicValueNoise(u, v, period, seed) {
+  const x = u * period;
+  const y = v * period;
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const ux = fx * fx * (3.0 - 2.0 * fx);
+  const uy = fy * fy * (3.0 - 2.0 * fy);
+  const x0 = ((ix % period) + period) % period;
+  const x1 = (x0 + 1) % period;
+  const y0 = ((iy % period) + period) % period;
+  const y1 = (y0 + 1) % period;
+  const a = tileHash(x0, y0, seed);
+  const b = tileHash(x1, y0, seed);
+  const c = tileHash(x0, y1, seed);
+  const d = tileHash(x1, y1, seed);
+  const top = a + (b - a) * ux;
+  const bot = c + (d - c) * ux;
+  return top + (bot - top) * uy;
+}
+
+const PENTAGON_APOTHEM_RATIO = Math.cos(Math.PI / 5); // 0.809017
+const POISSON_TARGET_TREES = 460;
+
+function splatPentagonAt(data, size, cx, cy, R, seedBase) {
+  const h4 = tileHash(seedBase, 17, 431);
+  const h5 = tileHash(seedBase, 29, 541);
+  const inR = R * PENTAGON_APOTHEM_RATIO;
+  const rot = h4 * Math.PI * 2.0;
+
+  const nx = new Float32Array(5);
+  const ny = new Float32Array(5);
+  for (let s = 0; s < 5; s++) {
+    const a = rot + (s * Math.PI * 2.0) / 5.0;
+    nx[s] = Math.cos(a);
+    ny[s] = Math.sin(a);
+  }
+
+  const xMin = Math.floor(cx - R - 1.0);
+  const xMax = Math.ceil(cx + R + 1.0);
+  const yMin = Math.floor(cy - R - 1.0);
+  const yMax = Math.ceil(cy + R + 1.0);
+  const treeTone = 0.20 + 0.78 * h5;
+
+  for (let py = yMin; py <= yMax; py++) {
+    const dy = py + 0.5 - cy;
+    const wy = ((py % size) + size) % size;
+    const sy = wy >> 1;
+    const rowOff = wy * size;
+    for (let px = xMin; px <= xMax; px++) {
+      const dx = px + 0.5 - cx;
+      let maxDot = -1e9;
+      let bestS = 0;
+      for (let s = 0; s < 5; s++) {
+        const dot = dx * nx[s] + dy * ny[s];
+        if (dot > maxDot) {
+          maxDot = dot;
+          bestS = s;
+        }
+      }
+      const sdf = maxDot - inR;
+      if (sdf > 0.75) continue;
+
+      const cov = THREE.MathUtils.clamp(0.5 - sdf * 0.95, 0.0, 1.0);
+      const wx = ((px % size) + size) % size;
+      const off = (rowOff + wx) * 4;
+      const covByte = Math.round(cov * 255);
+      if (covByte <= data[off + 0]) continue;
+
+      const crownY = THREE.MathUtils.clamp(1.0 - maxDot / inR, 0.0, 1.0);
+      const sx = wx >> 1;
+      const sh = tileHash(sx + seedBase * 19, sy + seedBase * 31, 613);
+      const snowThresh = crownY > 0.78 ? 0.34 : 0.80 - 0.38 * crownY;
+      const isSnow = sh > snowThresh ? 1.0 : 0.0;
+      const snowAlpha = 0.78 + 0.22 * tileHash(sx, sy, 733);
+
+      const facetDir = 0.5 + 0.5 * (nx[bestS] * 0.65 + ny[bestS] * 0.76);
+      const facetShade = THREE.MathUtils.clamp(facetDir * 0.82 + treeTone * 0.18, 0.0, 1.0);
+
+      data[off + 0] = covByte;
+      data[off + 1] = Math.round(isSnow * snowAlpha * 255);
+      data[off + 3] = Math.round(facetShade * 255);
+    }
+  }
+}
+
+/**
+ * Generates a deterministic toroidally seamless 512x512 mipmapped canopy texture:
+ * - R: crisp Poisson-scattered rotated 5-sided spruce pentagon mask (zero lattice/moiré)
+ * - G: crisp 2x2 px white snow-square speckles denser toward crown apex
+ * - B: 3-octave periodic macro noise (upsampled from 64x64) for forest patches & clearings
+ * - A: flat 5-facet directional shading + per-tree tone jitter (no dark outlines)
+ */
+export function createHorizonCanopyTexture(size = 512) {
+  const data = new Uint8Array(size * size * 4);
+  const macroRes = 64;
+  const macroGrid = new Float32Array(macroRes * macroRes);
+  for (let my = 0; my < macroRes; my++) {
+    const v = (my + 0.5) / macroRes;
+    for (let mx = 0; mx < macroRes; mx++) {
+      const u = (mx + 0.5) / macroRes;
+      macroGrid[my * macroRes + mx] =
+        periodicValueNoise(u, v, 4, 307) * 0.55 +
+        periodicValueNoise(u, v, 8, 419) * 0.30 +
+        periodicValueNoise(u, v, 16, 523) * 0.15;
+    }
+  }
+
+  const scale = macroRes / size;
+  for (let py = 0; py < size; py++) {
+    const fy = (py + 0.5) * scale - 0.5;
+    const iy = Math.floor(fy);
+    const ty = fy - iy;
+    const y0 = ((iy % macroRes) + macroRes) % macroRes;
+    const y1 = (y0 + 1) % macroRes;
+    const row0 = y0 * macroRes;
+    const row1 = y1 * macroRes;
+    const outRow = py * size;
+    for (let px = 0; px < size; px++) {
+      const fx = (px + 0.5) * scale - 0.5;
+      const ix = Math.floor(fx);
+      const tx = fx - ix;
+      const x0 = ((ix % macroRes) + macroRes) % macroRes;
+      const x1 = (x0 + 1) % macroRes;
+      const top = macroGrid[row0 + x0] + (macroGrid[row0 + x1] - macroGrid[row0 + x0]) * tx;
+      const bot = macroGrid[row1 + x0] + (macroGrid[row1 + x1] - macroGrid[row1 + x0]) * tx;
+      const m = top + (bot - top) * ty;
+      const off = (outRow + px) * 4;
+      data[off + 2] = Math.round(THREE.MathUtils.clamp(m, 0.0, 1.0) * 255);
+      data[off + 3] = 128;
+    }
+  }
+
+  // Toroidal Poisson-like dart throwing for organic non-overlapping pentagons (zero diagonal moiré)
+  const placedX = [];
+  const placedY = [];
+  const placedR = [];
+  const maxAttempts = POISSON_TARGET_TREES * 18;
+  const half = size * 0.5;
+  for (let attempt = 0; attempt < maxAttempts && placedX.length < POISSON_TARGET_TREES; attempt++) {
+    const cx = tileHash(attempt, 3, 907) * size;
+    const cy = tileHash(attempt, 7, 991) * size;
+    const R = 7.2 + tileHash(attempt, 13, 1031) * 4.6; // 7.2..11.8 px -> [0.385u..0.631u] at 0.0365 tile scale
+    let ok = true;
+    for (let j = 0; j < placedX.length; j++) {
+      let dx = Math.abs(cx - placedX[j]);
+      let dy = Math.abs(cy - placedY[j]);
+      if (dx > half) dx = size - dx;
+      if (dy > half) dy = size - dy;
+      const minD = (R + placedR[j]) * 0.84 + 0.8;
+      if (dx * dx + dy * dy < minD * minD) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) continue;
+    placedX.push(cx);
+    placedY.push(cy);
+    placedR.push(R);
+    splatPentagonAt(data, size, cx, cy, R, placedX.length);
+  }
+
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat, THREE.UnsignedByteType);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = 4;
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /**
  * Owns shared live uniforms driving outer-horizon atmospheric perspective
  * across `horMesh` and `horizonTrees` with zero per-frame allocations.
  */
 export function createHorizonAtmosphere({ widthU, heightU }) {
+  const canopyTex = createHorizonCanopyTexture(512);
   const uniforms = {
     uAtmoCoreHalf: { value: new THREE.Vector2(widthU * 0.5, heightU * 0.5) },
     uAtmoHazeNear: { value: new THREE.Color('#c5ccd4') },
@@ -160,16 +341,16 @@ export function createHorizonAtmosphere({ widthU, heightU }) {
     uAtmoNormalFlatten: { value: WEATHER_PRESETS.clear.normalFlattenLow },
     uAtmoMapWash: { value: 0.0 },
     uAtmoTreeHazeScale: { value: WEATHER_PRESETS.clear.treeHazeScale },
+    uAtmoFakeForest: { value: 1.0 },
+    uAtmoCanopyTex: { value: canopyTex },
     uAtmoLightDir: { value: new THREE.Vector3(0.4, 0.8, 0.4).normalize() },
-    uAtmoSunLight: { value: new THREE.Color('#fff3e0').multiplyScalar(2.85) },
-    uAtmoHemiSky: { value: new THREE.Color('#b8d1eb').multiplyScalar(1.14) },
-    uAtmoHemiGnd: { value: new THREE.Color('#dfe6ee').multiplyScalar(1.14) },
   };
 
   const sBaseMist = new THREE.Color();
   const sHorMist = new THREE.Color();
+  const sMapMist = new THREE.Color();
+  const sMapHorMist = new THREE.Color();
   const sNeutralLift = new THREE.Color('#dce1e8');
-  const sFillTint = new THREE.Color();
   let activePreset = WEATHER_PRESETS.clear;
   let activeQuality = 'normal';
 
@@ -187,6 +368,7 @@ export function createHorizonAtmosphere({ widthU, heightU }) {
       ? activePreset.normalFlattenHigh
       : activePreset.normalFlattenLow;
     uniforms.uAtmoTreeHazeScale.value = activePreset.treeHazeScale;
+    uniforms.uAtmoFakeForest.value = isHigh ? 0.0 : 1.0;
   }
 
   function setWeatherPreset(preset = 'clear') {
@@ -210,9 +392,12 @@ export function createHorizonAtmosphere({ widthU, heightU }) {
     const goldenBoost =
       smoothstep(1.0, 8.0, altDeg) * (1.0 - smoothstep(16.0, 30.0, altDeg));
     const desatAmt = 0.42 * dayWeight * (1.0 - 0.55 * goldenBoost);
+    const mapDesatAmt = desatAmt * (1.0 - 0.90 * goldenBoost);
 
     desaturateInto(tod.fogColor, desatAmt, sBaseMist);
     desaturateInto(tod.horizonColor, desatAmt * 0.65, sHorMist);
+    desaturateInto(tod.fogColor, mapDesatAmt, sMapMist);
+    desaturateInto(tod.horizonColor, mapDesatAmt * 0.65, sMapHorMist);
 
     uniforms.uAtmoHazeNear.value.copy(sBaseMist).multiplyScalar(0.94);
 
@@ -226,9 +411,9 @@ export function createHorizonAtmosphere({ widthU, heightU }) {
       .lerp(tod.horizonColor, 0.45);
 
     uniforms.uAtmoMapWashCol.value
-      .copy(sBaseMist)
-      .lerp(sHorMist, 0.25)
-      .lerp(sNeutralLift, 0.10 * dayWeight);
+      .copy(sMapMist)
+      .lerp(sMapHorMist, 0.25)
+      .lerp(sNeutralLift, 0.08 * dayWeight * (1.0 - 0.65 * goldenBoost));
 
     if (tod.sunDir) {
       uniforms.uAtmoSunDir.value.copy(tod.sunDir).normalize();
@@ -243,26 +428,13 @@ export function createHorizonAtmosphere({ widthU, heightU }) {
     if (tod.lightDir) {
       uniforms.uAtmoLightDir.value.copy(tod.lightDir).normalize();
     }
-    const sunI = Number.isFinite(tod.sunIntensity) ? tod.sunIntensity : 1.0;
-    const hemiI = Number.isFinite(tod.hemiIntensity) ? tod.hemiIntensity : 1.0;
-    const fillI = Number.isFinite(tod.fillIntensity) ? tod.fillIntensity : 0.0;
-    if (tod.sunColor) {
-      uniforms.uAtmoSunLight.value.copy(tod.sunColor).multiplyScalar(sunI);
-    }
-    if (tod.fillColor) {
-      sFillTint.copy(tod.fillColor).multiplyScalar(fillI * 0.35);
-    } else {
-      sFillTint.setRGB(0, 0, 0);
-    }
-    if (tod.hemiSkyColor) {
-      uniforms.uAtmoHemiSky.value.copy(tod.hemiSkyColor).multiplyScalar(hemiI).add(sFillTint);
-    }
-    if (tod.hemiGroundColor) {
-      uniforms.uAtmoHemiGnd.value.copy(tod.hemiGroundColor).multiplyScalar(hemiI).add(sFillTint);
-    }
   }
 
   applyPresetAndQuality();
+
+  function dispose() {
+    canopyTex.dispose();
+  }
 
   return {
     uniforms,
@@ -270,5 +442,6 @@ export function createHorizonAtmosphere({ widthU, heightU }) {
     setQuality,
     setMapWash,
     setTimeOfDay,
+    dispose,
   };
 }

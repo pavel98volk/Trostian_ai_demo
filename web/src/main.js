@@ -413,6 +413,7 @@ async function init() {
   horGeo.setAttribute('position', new THREE.BufferAttribute(hPos, 3));
   horGeo.setAttribute('color', new THREE.BufferAttribute(hCol, 3));
   horGeo.setAttribute('aSummerColor', new THREE.BufferAttribute(hSumCol, 3));
+  horGeo.setAttribute('aForest', new THREE.BufferAttribute(hForest, 1));
   horGeo.setIndex(new THREE.BufferAttribute(horIdx, 1));
   horGeo.computeVertexNormals();
   const horizonAtmo = createHorizonAtmosphere({ widthU, heightU });

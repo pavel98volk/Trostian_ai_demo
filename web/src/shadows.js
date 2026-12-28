@@ -400,6 +400,7 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
   function setSunDirection(newDir, { forestCtrl = null, skyDome = null, terrainMat = null } = {}) {
     currentSunDir.copy(newDir).normalize();
     updateClampedShadowSunDir(currentSunDir);
+    sun.position.copy(sun.target.position).addScaledVector(currentSunDir, 300.0);
     stats.sunDir = currentSunDir.toArray();
 
     if (skyDome?.material?.uniforms?.uSunDir) {

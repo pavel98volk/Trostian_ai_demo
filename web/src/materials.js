@@ -597,13 +597,13 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
 
 export function createHorizonMaterial(horizonAtmo = null) {
   const summerTUniform = { value: 0.0 };
-  const mat = new THREE.MeshBasicMaterial({
+  const mat = new THREE.MeshLambertMaterial({
     vertexColors: true,
     dithering: true,
     fog: true,
   });
   mat.userData.summerTUniform = summerTUniform;
-  mat.customProgramCacheKey = () => (horizonAtmo ? 'horizon_basic_atmo_v3' : 'horizon_basic_v1');
+  mat.customProgramCacheKey = () => (horizonAtmo ? 'horizon_lambert_canopy_v5' : 'horizon_lambert_v1');
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSummerT = summerTUniform;
     if (horizonAtmo) {
@@ -617,41 +617,117 @@ export function createHorizonMaterial(horizonAtmo = null) {
         attribute vec3 aSummerColor;${
           horizonAtmo
             ? `
-        uniform vec3 uAtmoLightDir;
-        uniform vec3 uAtmoSunLight;
-        uniform vec3 uAtmoHemiSky;
-        uniform vec3 uAtmoHemiGnd;
+        attribute float aForest;
+        uniform vec2 uAtmoCoreHalf;
+        uniform float uAtmoMapWash;
         uniform float uAtmoNormalFlatten;
-        varying vec3 vHorWorldPos;`
+        varying vec3 vHorWorldPos;
+        varying float vHorForest;`
             : ''
         }`
       )
       .replace(
         '#include <color_vertex>',
         `#include <color_vertex>
-        ${
+        vColor.xyz = mix(vColor.xyz, aSummerColor, uSummerT);${
           horizonAtmo
-            ? `vec3 horBaseCol = mix(vColor.xyz, aSummerColor, uSummerT);
-        vec3 horN = normalize(mix(normal, vec3(0.0, 1.0, 0.0), uAtmoNormalFlatten));
-        float horNdl = max(dot(horN, uAtmoLightDir), 0.0);
-        vec3 horHemi = mix(uAtmoHemiGnd, uAtmoHemiSky, 0.5 + 0.5 * horN.y);
-        vColor.xyz = horBaseCol * (horHemi + uAtmoSunLight * horNdl) * 0.3183099;`
-            : `vColor.xyz = mix(vColor.xyz, aSummerColor, uSummerT);`
+            ? `
+        vHorForest = aForest;`
+            : ''
         }`
       );
     if (horizonAtmo) {
-      shader.vertexShader = shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-        vHorWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
-      );
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <beginnormal_vertex>',
+          `#include <beginnormal_vertex>
+          vec3 horVWorld = (modelMatrix * vec4(position, 1.0)).xyz;
+          float horVBorderDist = max(0.0, max(abs(horVWorld.x) - uAtmoCoreHalf.x, abs(horVWorld.z) - uAtmoCoreHalf.y));
+          float horFlatAmt = smoothstep(55.0, 280.0, horVBorderDist) * uAtmoNormalFlatten * (1.0 - 0.92 * uAtmoMapWash);
+          objectNormal = normalize(mix(objectNormal, vec3(0.0, 1.0, 0.0), horFlatAmt));`
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          vHorWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+        );
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <common>',
           `#include <common>
+          uniform float uSummerT;
+          uniform sampler2D uAtmoCanopyTex;
           varying vec3 vHorWorldPos;
+          varying float vHorForest;
           ${HORIZON_ATMO_UNIFORMS_GLSL}
           ${HORIZON_ATMO_COMMON_GLSL}`
+        )
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          vec3 horAlbedo = diffuseColor.rgb;
+          float horTreeMask = 0.0;
+          float horForestPatch = 0.0;
+          float horSideView = 0.0;
+          float horSunBacklit = 0.0;
+          if (uAtmoFakeForest > 0.001) {
+            vec3 horRayDir = normalize(vHorWorldPos - cameraPosition);
+            horSideView = 1.0 - smoothstep(0.38, 0.80, abs(horRayDir.y));
+            vec2 horRayH = normalize(horRayDir.xz + vec2(1e-5));
+            vec3 horConeN = vec3(-horRayH.x * 0.94, 0.34, -horRayH.y * 0.94);
+            horSunBacklit = (1.0 - smoothstep(0.0, 0.52, max(dot(horConeN, uAtmoLightDir), 0.0))) * horSideView;
+
+            vec2 wxz = vHorWorldPos.xz;
+            // 2 rotated non-repeating macro lookups for organic forest patches, clearings & corridors
+            vec2 rotXz = vec2(wxz.x * 0.7071 - wxz.y * 0.7071, wxz.x * 0.7071 + wxz.y * 0.7071);
+            float m1 = texture2D(uAtmoCanopyTex, wxz * 0.0038).b;
+            float m2 = texture2D(uAtmoCanopyTex, rotXz * 0.0023 + vec2(0.37, 0.71)).b;
+            float nMacro = m1 * 0.62 + m2 * 0.38;
+
+            // Airy meadow-and-spruce cover matching Trostian's inner square balance
+            float coverField = mix(nMacro, clamp(vHorForest * 0.72 + nMacro * 0.44, 0.0, 1.0), 0.56);
+            float routeClear = 1.0 - smoothstep(0.016, 0.046, abs(m2 - 0.50));
+            float forestDensity = coverField * (1.0 - routeClear * 0.80);
+            float forestPatch = smoothstep(0.24, 0.52, forestDensity);
+
+            // Poisson-scattered snow-speckled 5-sided pentagon canopy matched to forest.js world scale
+            vec2 canopyUv = wxz * 0.0365 + vec2(m1 - 0.5, m2 - 0.5) * 0.14;
+            vec4 canopy = texture2D(uAtmoCanopyTex, canopyUv);
+            float facetShade = mix(0.62, 1.24, canopy.a);
+            float treeMask = canopy.r * smoothstep(0.08, 0.34, forestPatch);
+
+            // Linear RGB palettes matching terrain_hi snow floor & forest.js flat-shaded pine contrast
+            vec3 snowGround = mix(vec3(0.985, 0.99, 1.0), vec3(0.84, 0.87, 0.91), forestPatch * 0.52);
+            vec3 summerGround = mix(vec3(0.072, 0.148, 0.038), vec3(0.095, 0.185, 0.052), m1);
+            vec3 groundCol = mix(snowGround, summerGround, uSummerT);
+
+            vec3 winterSpruce = mix(vec3(0.008, 0.036, 0.015), vec3(0.058, 0.172, 0.072), canopy.a) * facetShade;
+            float elevT = smoothstep(4.0, 56.0, vHorWorldPos.y);
+            float snowDust = canopy.g * (0.42 + 0.48 * elevT) * (1.0 - uSummerT);
+            snowDust *= (1.0 - 0.52 * horSunBacklit);
+            winterSpruce = mix(winterSpruce, vec3(0.92, 0.96, 0.995), snowDust);
+
+            vec3 summerSpruce = mix(vec3(0.006, 0.028, 0.010), vec3(0.044, 0.135, 0.046), canopy.a) * facetShade;
+            vec3 spruceCol = mix(winterSpruce, summerSpruce, uSummerT);
+
+            vec3 fakeForestCol = mix(groundCol, spruceCol, treeMask);
+            horAlbedo = mix(horAlbedo, fakeForestCol, uAtmoFakeForest);
+            horTreeMask = treeMask;
+            horForestPatch = forestPatch;
+          }
+          diffuseColor.rgb = horAlbedo;`
+        )
+        .replace(
+          '#include <lights_fragment_end>',
+          `#include <lights_fragment_end>
+          if (uAtmoFakeForest > 0.001 && horSideView > 0.001) {
+            float horCanopyShadow = horTreeMask * horSunBacklit;
+            float horFloorShade = horForestPatch * horSideView * (0.24 + 0.44 * horSunBacklit);
+            float horDirOcc = clamp(max(0.90 * horCanopyShadow, horFloorShade), 0.0, 0.92);
+            float horIndOcc = clamp(max(0.58 * horCanopyShadow, horFloorShade * 0.52), 0.0, 0.64);
+            reflectedLight.directDiffuse *= (1.0 - horDirOcc);
+            reflectedLight.indirectDiffuse *= (1.0 - horIndOcc);
+          }`
         )
         .replace(
           '#include <fog_fragment>',
