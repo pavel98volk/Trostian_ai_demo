@@ -22,11 +22,10 @@ const RING_CONFIGS_MOBILE = [
 const HORIZON_TREES_VERT = /* glsl */ `
 #include <fog_pars_vertex>
 
-uniform sampler2D uHorizonTex;
-uniform vec4 uHorizonXZ;
-uniform vec2 uHorizonY;
-uniform vec2 uHorizonGrid;
-uniform vec2 uInnerHalf;
+attribute vec4 aTreePosH;
+attribute vec4 aTreeDimsSlope;
+attribute vec4 aTreeColorSnow;
+
 uniform float uSummerT;
 uniform vec3 uSunDir;
 uniform vec3 uSunLight;
@@ -37,163 +36,29 @@ varying vec3 vSnowLit;
 varying vec2 vTreeUv;
 varying vec4 vTreeFx;
 
-vec2 hash22(vec2 p) {
-  vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.xx + p3.yz) * p3.zy);
-}
-
-float hash21(vec2 p) {
-  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
-  p3 += dot(p3, p3.yzx + 33.33);
-  return fract((p3.x + p3.y) * p3.z);
-}
-
-float valueNoise2(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  float a = hash21(i);
-  float b = hash21(i + vec2(1.0, 0.0));
-  float c = hash21(i + vec2(0.0, 1.0));
-  float d = hash21(i + vec2(1.0, 1.0));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
-vec3 hslToRgb(float h, float s, float l) {
-  vec3 rgb = clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
-  return l + s * (rgb - 0.5) * (1.0 - abs(2.0 * l - 1.0));
-}
-
 void main() {
-  vec2 tileOrigin = vec2(modelMatrix[3].x, modelMatrix[3].z);
-  int tileCols = max(1, int(modelMatrix[0].x + 0.5));
-  float cellSize = modelMatrix[1].y;
-  float heightScale = modelMatrix[2].z;
-  float widthScale = modelMatrix[3].y;
-
-  int totalSlots = tileCols * tileCols;
-  int slot = (gl_InstanceID * ${INSTANCE_PRIME_STRIDE}) % totalSlots;
-  int ix = slot % tileCols;
-  int iz = slot / tileCols;
-
-  vec2 baseXZ = tileOrigin + (vec2(float(ix), float(iz)) + 0.5) * cellSize;
-  vec2 rnd = hash22(baseXZ * 0.731);
-  vec2 rnd2 = hash22(baseXZ * 0.37 + vec2(13.7, 29.3));
-  vec2 rnd3 = hash22(baseXZ * 1.19 + vec2(53.1, 17.9));
-  vec2 worldXZ = baseXZ + (rnd - 0.5) * (cellSize * 0.88);
-
-  float edgeDist = max(abs(worldXZ.x) - uInnerHalf.x, abs(worldXZ.y) - uInnerHalf.y);
-  float borderOverlap = -0.10 - rnd.y * 0.45;
-  if (edgeDist < borderOverlap) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    return;
-  }
-
-  float minX = min(uHorizonXZ.x, uHorizonXZ.y);
-  float maxX = max(uHorizonXZ.x, uHorizonXZ.y);
-  float minZ = min(uHorizonXZ.z, uHorizonXZ.w);
-  float maxZ = max(uHorizonXZ.z, uHorizonXZ.w);
-  if (worldXZ.x <= minX || worldXZ.x >= maxX || worldXZ.y <= minZ || worldXZ.y >= maxZ) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    return;
-  }
-
-  float gridMax = uHorizonGrid.x - 1.0;
-  float fx = clamp((worldXZ.x - uHorizonXZ.x) / (uHorizonXZ.y - uHorizonXZ.x) * gridMax, 0.0, gridMax - 0.0001);
-  float fz = clamp((worldXZ.y - uHorizonXZ.z) / (uHorizonXZ.w - uHorizonXZ.z) * gridMax, 0.0, gridMax - 0.0001);
-  int c0 = int(floor(fx));
-  int r0 = int(floor(fz));
-  float fc = fx - float(c0);
-  float fr = fz - float(r0);
-
-  vec4 t00 = texelFetch(uHorizonTex, ivec2(c0, r0), 0);
-  vec4 t10 = texelFetch(uHorizonTex, ivec2(c0, r0 + 1), 0);
-  vec4 t11 = texelFetch(uHorizonTex, ivec2(c0 + 1, r0 + 1), 0);
-  vec4 t01 = texelFetch(uHorizonTex, ivec2(c0 + 1, r0), 0);
-
-  float y00 = uHorizonY.x + (t00.r * 255.0 * 256.0 + t00.g * 255.0) / 65535.0 * uHorizonY.y;
-  float y10 = uHorizonY.x + (t10.r * 255.0 * 256.0 + t10.g * 255.0) / 65535.0 * uHorizonY.y;
-  float y11 = uHorizonY.x + (t11.r * 255.0 * 256.0 + t11.g * 255.0) / 65535.0 * uHorizonY.y;
-  float y01 = uHorizonY.x + (t01.r * 255.0 * 256.0 + t01.g * 255.0) / 65535.0 * uHorizonY.y;
-
-  float groundY;
-  float realForest;
-  if (fc <= fr) {
-    groundY = y00 + fr * (y10 - y00) + fc * (y11 - y10);
-    realForest = t00.b + fr * (t10.b - t00.b) + fc * (t11.b - t10.b);
-  } else {
-    groundY = y00 + fc * (y01 - y00) + fr * (y11 - y01);
-    realForest = t00.b + fc * (t01.b - t00.b) + fr * (t11.b - t01.b);
-  }
-  groundY += 0.30 * smoothstep(0.4, -0.1, edgeDist);
-
-  float dx = ((y01 - y00) + (y11 - y10)) * 0.5 / max(uHorizonGrid.y, 1.0);
-  float dz = ((y10 - y00) + (y11 - y01)) * 0.5 / max(uHorizonGrid.y, 1.0);
-  float slopeSq = dx * dx + dz * dz;
-
-  // Clustered ~70% mountain cover blended with real horizon forest + winding routes/clearings
-  float nMacro = valueNoise2(worldXZ * 0.011 + vec2(3.1, 7.4)) * 0.65
-               + valueNoise2(worldXZ * 0.029 + vec2(19.7, 4.2)) * 0.35;
-  float nSpot = valueNoise2(worldXZ * 0.055 + vec2(41.2, 83.5));
-
-  float coverField = mix(nMacro, clamp(realForest * 0.72 + nMacro * 0.52, 0.0, 1.0), 0.58);
-  coverField -= smoothstep(0.76, 0.90, nSpot) * 0.28;
-
-  vec2 warp = vec2(nMacro - 0.5, nSpot - 0.5) * 18.0;
-  float routeA = abs(valueNoise2((worldXZ + warp) * 0.014 + vec2(123.4, 56.7)) - 0.50);
-  float routeB = abs(valueNoise2((worldXZ - warp * 0.65) * 0.021 + vec2(71.9, 194.3)) - 0.50);
-  float routeClear = max(
-    1.0 - smoothstep(0.012, 0.032, routeA),
-    (1.0 - smoothstep(0.008, 0.021, routeB)) * 0.78
-  );
-
-  float cliffFade = 1.0 - smoothstep(0.45, 1.25, slopeSq);
-  float density = (coverField * (1.0 - routeClear * 0.92)) * cliffFade;
-
-  float keepProb = smoothstep(0.22, 0.36, density);
-  if (rnd2.x > keepProb) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    return;
-  }
-
-  float edgeScale = mix(0.65, 1.0, smoothstep(0.22, 0.50, density));
-  float baseH = (1.75 + rnd2.y * 1.25) * edgeScale;
-  float treeH = baseH * heightScale;
-  float treeW = baseH * (0.68 + rnd.x * 0.24) * widthScale;
-
   vec3 camRight = normalize(vec3(viewMatrix[0][0], 0.0, viewMatrix[2][0]));
   vec3 camUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
   vec3 upAxis = normalize(mix(vec3(0.0, 1.0, 0.0), camUp, 0.16));
 
-  float baseTuck = max(0.25 * heightScale, 0.20 * widthScale);
-  vec3 basePos = vec3(worldXZ.x, groundY - baseTuck, worldXZ.y);
-  vec3 worldPos = basePos + camRight * (position.x * treeW) + upAxis * (position.y * treeH);
+  vec3 worldPos = aTreePosH.xyz
+    + camRight * (position.x * aTreeDimsSlope.x)
+    + upAxis * (position.y * aTreePosH.w);
 
   vec4 mvPosition = viewMatrix * vec4(worldPos, 1.0);
   gl_Position = projectionMatrix * mvPosition;
   #include <fog_vertex>
 
-  // Exact forest.js spruce HSL distribution + elevation lightness gradient + Lambertian-scaled lighting
-  float hue = 0.33 + rnd3.x * 0.11;
-  float sat = 0.30 + rnd3.y * 0.28;
-  float elevLight = mix(0.62, 1.18, smoothstep(6.0, 56.0, groundY));
-  float light = (0.075 + (0.55 * rnd.y + 0.45 * (1.0 - rnd3.x)) * 0.125) * elevLight;
-  vec3 baseAlbedo = hslToRgb(hue, sat, light);
-
-  float sunFacing = max(dot(normalize(vec3(-dx, 1.0, -dz)), uSunDir), 0.0);
+  float slopeNy = sqrt(max(0.0, 1.0 - aTreeDimsSlope.y * aTreeDimsSlope.y - aTreeDimsSlope.z * aTreeDimsSlope.z));
+  float sunFacing = max(dot(vec3(aTreeDimsSlope.y, slopeNy, aTreeDimsSlope.z), uSunDir), 0.0);
   vec3 lightCol = (uHemiLight * 0.72 + uSunLight * (0.20 + 0.32 * sunFacing)) * 0.3183099;
-  vTreeColor = baseAlbedo * lightCol;
+
+  vTreeColor = aTreeColorSnow.rgb * lightCol;
   vSnowLit = vec3(0.88, 0.94, 0.99) * lightCol;
 
   float sunSide = clamp(dot(camRight, uSunDir), -1.0, 1.0);
-  float elevT = smoothstep(4.0, 58.0, groundY);
-  float snowElev = elevT * elevT;
-  float winterSnowAmt = 1.0 - uSummerT;
-  float treeSeed = floor(rnd.x * 64.0) * 1.37 + floor(rnd2.y * 64.0) * 0.73;
-
   vTreeUv = position.xy;
-  vTreeFx = vec4(sunSide * 0.20, winterSnowAmt, treeSeed, snowElev);
+  vTreeFx = vec4(sunSide * 0.20, 1.0 - uSummerT, aTreeDimsSlope.w, aTreeColorSnow.a);
 }
 `;
 
@@ -243,29 +108,64 @@ void main() {
 }
 `;
 
-function createHorizonDataTexture(horizonData) {
-  const { nGrid, yU16, forest } = horizonData;
-  const nTexels = nGrid * nGrid;
-  const data = new Uint8Array(nTexels * 4);
-  for (let i = 0; i < nTexels; i++) {
-    const yq = yU16[i];
-    const base = i * 4;
-    data[base + 0] = (yq >> 8) & 0xff;
-    data[base + 1] = yq & 0xff;
-    data[base + 2] = Math.round(Math.max(0, Math.min(1, forest[i])) * 255);
-    data[base + 3] = 255;
-  }
+const frac = (v) => v - Math.floor(v);
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+const mix = (a, b, t) => a + (b - a) * t;
+const smoothstep = (e0, e1, x) => {
+  const t = clamp((x - e0) / (e1 - e0), 0.0, 1.0);
+  return t * t * (3.0 - 2.0 * t);
+};
 
-  const tex = new THREE.DataTexture(data, nGrid, nGrid, THREE.RGBAFormat, THREE.UnsignedByteType);
-  tex.colorSpace = THREE.NoColorSpace;
-  tex.minFilter = THREE.NearestFilter;
-  tex.magFilter = THREE.NearestFilter;
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.generateMipmaps = false;
-  tex.flipY = false;
-  tex.needsUpdate = true;
-  return tex;
+function hash21(px, py) {
+  let x = frac(px * 0.1031);
+  let y = frac(py * 0.1031);
+  let z = frac(px * 0.1031);
+  const d = x * (y + 33.33) + y * (z + 33.33) + z * (x + 33.33);
+  x += d;
+  y += d;
+  z += d;
+  return frac((x + y) * z);
+}
+
+const sHashOut = [0, 0];
+function hash22(px, py, out = sHashOut) {
+  let x = frac(px * 0.1031);
+  let y = frac(py * 0.1030);
+  let z = frac(px * 0.0973);
+  const d = x * (y + 33.33) + y * (z + 33.33) + z * (x + 33.33);
+  x += d;
+  y += d;
+  z += d;
+  out[0] = frac((x + y) * z);
+  out[1] = frac((x + z) * y);
+  return out;
+}
+
+function valueNoise2(px, py) {
+  const ix = Math.floor(px);
+  const iy = Math.floor(py);
+  const fx = px - ix;
+  const fy = py - iy;
+  const ux = fx * fx * (3.0 - 2.0 * fx);
+  const uy = fy * fy * (3.0 - 2.0 * fy);
+  const a = hash21(ix, iy);
+  const b = hash21(ix + 1.0, iy);
+  const c = hash21(ix, iy + 1.0);
+  const d = hash21(ix + 1.0, iy + 1.0);
+  return mix(mix(a, b, ux), mix(c, d, ux), uy);
+}
+
+function hslToRgb255(h, s, l, out, off) {
+  const scale = s * (1.0 - Math.abs(2.0 * l - 1.0));
+  const m0 = (h * 6.0) % 6.0;
+  const m1 = (h * 6.0 + 4.0) % 6.0;
+  const m2 = (h * 6.0 + 2.0) % 6.0;
+  const r0 = clamp(Math.abs(m0 - 3.0) - 1.0, 0.0, 1.0);
+  const r1 = clamp(Math.abs(m1 - 3.0) - 1.0, 0.0, 1.0);
+  const r2 = clamp(Math.abs(m2 - 3.0) - 1.0, 0.0, 1.0);
+  out[off + 0] = Math.round(clamp(l + scale * (r0 - 0.5), 0.0, 1.0) * 255);
+  out[off + 1] = Math.round(clamp(l + scale * (r1 - 0.5), 0.0, 1.0) * 255);
+  out[off + 2] = Math.round(clamp(l + scale * (r2 - 0.5), 0.0, 1.0) * 255);
 }
 
 function computeTileBounds(horizonData, minX, maxX, minZ, maxZ, gridStep, heightScale, widthScale) {
@@ -300,9 +200,9 @@ function computeTileBounds(horizonData, minX, maxX, minZ, maxZ, gridStep, height
 }
 
 /**
- * Builds GPU-procedural super-low-LoD single-triangle horizon trees across the
- * outer horizon terrain (`horizon_lo.trb`) with zero extra download bytes and
- * zero per-instance vertex buffers (`gl_InstanceID` + shared horizon DataTexture).
+ * Builds CPU pre-compacted super-low-LoD single-triangle horizon trees across the
+ * outer horizon terrain (`horizon_lo.trb`) with zero extra download bytes, zero
+ * runtime noise/texelFetch vertex work, and zero dead vertex-culled triangles.
  */
 export function buildHorizonTrees({
   horizonData,
@@ -315,8 +215,19 @@ export function buildHorizonTrees({
   const group = new THREE.Group();
   group.name = 'HorizonTrees';
 
-  const horizonTex = createHorizonDataTexture(horizonData);
-  const gridStep = Math.abs(horizonData.x1 - horizonData.x0) / Math.max(1, horizonData.nGrid - 1);
+  const { nGrid, yU16, forest, x0, x1, z0, z1, yMin, yMax } = horizonData;
+  const ySpan = yMax - yMin;
+  const xSpan = x1 - x0;
+  const zSpan = z1 - z0;
+  const minXBound = Math.min(x0, x1);
+  const maxXBound = Math.max(x0, x1);
+  const minZBound = Math.min(z0, z1);
+  const maxZBound = Math.max(z0, z1);
+  const gridMax = nGrid - 1;
+  const gridStep = Math.abs(xSpan) / Math.max(1, gridMax);
+  const invGridStep = 1.0 / Math.max(gridStep, 1.0);
+  const innerHalfX = widthU * 0.5;
+  const innerHalfZ = heightU * 0.5;
 
   // One shared 36-byte triangle geometry attribute across all tiles
   const sharedTriPos = new THREE.Float32BufferAttribute(
@@ -328,13 +239,6 @@ export function buildHorizonTrees({
     uniforms: THREE.UniformsUtils.merge([
       THREE.UniformsLib.fog,
       {
-        uHorizonTex: { value: horizonTex },
-        uHorizonXZ: {
-          value: new THREE.Vector4(horizonData.x0, horizonData.x1, horizonData.z0, horizonData.z1),
-        },
-        uHorizonY: { value: new THREE.Vector2(horizonData.yMin, horizonData.yMax - horizonData.yMin) },
-        uHorizonGrid: { value: new THREE.Vector2(horizonData.nGrid, gridStep) },
-        uInnerHalf: { value: new THREE.Vector2(widthU * 0.5, heightU * 0.5) },
         uSummerT: { value: 0.0 },
         uSunDir: {
           value: sunDir ? sunDir.clone().normalize() : new THREE.Vector3(0.4, 0.8, 0.4).normalize(),
@@ -366,6 +270,19 @@ export function buildHorizonTrees({
   const tiles = [];
   let totalCandidates = 0;
 
+  // Pre-allocated scratch arrays for one tile's survivors (re-sliced into exact-sized typed arrays)
+  const rnd1 = [0, 0];
+  const rnd2 = [0, 0];
+  const rnd3 = [0, 0];
+  let maxSlots = 0;
+  for (let r = 1; r < ringConfigs.length; r++) {
+    const s = ringConfigs[r].cols * ringConfigs[r].cols;
+    if (s > maxSlots) maxSlots = s;
+  }
+  const scratchPosH = new Float32Array(maxSlots * 4);
+  const scratchDims = new Float32Array(maxSlots * 4);
+  const scratchCol = new Uint8Array(maxSlots * 4);
+
   for (let gz = 0; gz < TILE_GRID_N; gz++) {
     const minZ = -HALF_SPAN_U + gz * TILE_SIZE_U;
     const maxZ = minZ + TILE_SIZE_U;
@@ -374,8 +291,8 @@ export function buildHorizonTrees({
       const maxX = minX + TILE_SIZE_U;
 
       if (
-        Math.max(Math.abs(minX), Math.abs(maxX)) <= widthU * 0.5 &&
-        Math.max(Math.abs(minZ), Math.abs(maxZ)) <= heightU * 0.5
+        Math.max(Math.abs(minX), Math.abs(maxX)) <= innerHalfX &&
+        Math.max(Math.abs(minZ), Math.abs(maxZ)) <= innerHalfZ
       ) {
         continue;
       }
@@ -385,7 +302,8 @@ export function buildHorizonTrees({
       const subDiv = cfg.subDiv;
       const subSize = TILE_SIZE_U / subDiv;
       const cellSize = subSize / cfg.cols;
-      const fullCount = cfg.cols * cfg.cols;
+      const totalSlots = cfg.cols * cfg.cols;
+      const baseTuck = Math.max(0.25 * cfg.heightScale, 0.20 * cfg.widthScale);
 
       for (let sz = 0; sz < subDiv; sz++) {
         const subMinZ = minZ + sz * subSize;
@@ -395,17 +313,138 @@ export function buildHorizonTrees({
           const subMaxX = subMinX + subSize;
 
           if (
-            Math.max(Math.abs(subMinX), Math.abs(subMaxX)) <= widthU * 0.5 &&
-            Math.max(Math.abs(subMinZ), Math.abs(subMaxZ)) <= heightU * 0.5
+            Math.max(Math.abs(subMinX), Math.abs(subMaxX)) <= innerHalfX &&
+            Math.max(Math.abs(subMinZ), Math.abs(subMaxZ)) <= innerHalfZ
           ) {
             continue;
           }
 
-          totalCandidates += fullCount;
+          let survivorCount = 0;
+          for (let inst = 0; inst < totalSlots; inst++) {
+            const slot = (inst * INSTANCE_PRIME_STRIDE) % totalSlots;
+            const ix = slot % cfg.cols;
+            const iz = (slot - ix) / cfg.cols;
+
+            const baseX = subMinX + (ix + 0.5) * cellSize;
+            const baseZ = subMinZ + (iz + 0.5) * cellSize;
+            hash22(baseX * 0.731, baseZ * 0.731, rnd1);
+            hash22(baseX * 0.37 + 13.7, baseZ * 0.37 + 29.3, rnd2);
+            hash22(baseX * 1.19 + 53.1, baseZ * 1.19 + 17.9, rnd3);
+
+            const wx = baseX + (rnd1[0] - 0.5) * (cellSize * 0.88);
+            const wz = baseZ + (rnd1[1] - 0.5) * (cellSize * 0.88);
+
+            const edgeDist = Math.max(Math.abs(wx) - innerHalfX, Math.abs(wz) - innerHalfZ);
+            const borderOverlap = -0.10 - rnd1[1] * 0.45;
+            if (edgeDist < borderOverlap) continue;
+            if (wx <= minXBound || wx >= maxXBound || wz <= minZBound || wz >= maxZBound) continue;
+
+            const fx = clamp(((wx - x0) / xSpan) * gridMax, 0.0, gridMax - 0.0001);
+            const fz = clamp(((wz - z0) / zSpan) * gridMax, 0.0, gridMax - 0.0001);
+            const c0 = Math.floor(fx);
+            const r0 = Math.floor(fz);
+            const fc = fx - c0;
+            const fr = fz - r0;
+
+            const i00 = r0 * nGrid + c0;
+            const i10 = (r0 + 1) * nGrid + c0;
+            const i11 = i10 + 1;
+            const i01 = i00 + 1;
+
+            const y00 = yMin + (yU16[i00] / 65535.0) * ySpan;
+            const y10 = yMin + (yU16[i10] / 65535.0) * ySpan;
+            const y11 = yMin + (yU16[i11] / 65535.0) * ySpan;
+            const y01 = yMin + (yU16[i01] / 65535.0) * ySpan;
+
+            let groundY;
+            let realForest;
+            if (fc <= fr) {
+              groundY = y00 + fr * (y10 - y00) + fc * (y11 - y10);
+              realForest = forest[i00] + fr * (forest[i10] - forest[i00]) + fc * (forest[i11] - forest[i10]);
+            } else {
+              groundY = y00 + fc * (y01 - y00) + fr * (y11 - y01);
+              realForest = forest[i00] + fc * (forest[i01] - forest[i00]) + fr * (forest[i11] - forest[i01]);
+            }
+            groundY += 0.30 * smoothstep(0.4, -0.1, edgeDist);
+
+            const dx = ((y01 - y00) + (y11 - y10)) * 0.5 * invGridStep;
+            const dz = ((y10 - y00) + (y11 - y01)) * 0.5 * invGridStep;
+            const slopeSq = dx * dx + dz * dz;
+
+            // Clustered ~70% mountain cover blended with real horizon forest + winding routes/clearings
+            const nMacro =
+              valueNoise2(wx * 0.011 + 3.1, wz * 0.011 + 7.4) * 0.65 +
+              valueNoise2(wx * 0.029 + 19.7, wz * 0.029 + 4.2) * 0.35;
+            const nSpot = valueNoise2(wx * 0.055 + 41.2, wz * 0.055 + 83.5);
+
+            let coverField = mix(nMacro, clamp(realForest * 0.72 + nMacro * 0.52, 0.0, 1.0), 0.58);
+            coverField -= smoothstep(0.76, 0.90, nSpot) * 0.28;
+
+            const warpX = (nMacro - 0.5) * 18.0;
+            const warpZ = (nSpot - 0.5) * 18.0;
+            const routeA = Math.abs(valueNoise2((wx + warpX) * 0.014 + 123.4, (wz + warpZ) * 0.014 + 56.7) - 0.50);
+            const routeB = Math.abs(
+              valueNoise2((wx - warpX * 0.65) * 0.021 + 71.9, (wz - warpZ * 0.65) * 0.021 + 194.3) - 0.50
+            );
+            const routeClear = Math.max(
+              1.0 - smoothstep(0.012, 0.032, routeA),
+              (1.0 - smoothstep(0.008, 0.021, routeB)) * 0.78
+            );
+
+            const cliffFade = 1.0 - smoothstep(0.45, 1.25, slopeSq);
+            const density = coverField * (1.0 - routeClear * 0.92) * cliffFade;
+            const keepProb = smoothstep(0.22, 0.36, density);
+            if (rnd2[0] > keepProb) continue;
+
+            const edgeScale = mix(0.65, 1.0, smoothstep(0.22, 0.50, density));
+            const baseH = (1.75 + rnd2[1] * 1.25) * edgeScale;
+            const treeH = baseH * cfg.heightScale;
+            const treeW = baseH * (0.68 + rnd1[0] * 0.24) * cfg.widthScale;
+
+            const invNormLen = 1.0 / Math.sqrt(slopeSq + 1.0);
+            const treeSeed = Math.floor(rnd1[0] * 64.0) * 1.37 + Math.floor(rnd2[1] * 64.0) * 0.73;
+
+            const hue = 0.33 + rnd3[0] * 0.11;
+            const sat = 0.30 + rnd3[1] * 0.28;
+            const elevLight = mix(0.62, 1.18, smoothstep(6.0, 56.0, groundY));
+            const light = (0.075 + (0.55 * rnd1[1] + 0.45 * (1.0 - rnd3[0])) * 0.125) * elevLight;
+            const elevT = smoothstep(4.0, 58.0, groundY);
+            const snowElev = elevT * elevT;
+
+            const off = survivorCount * 4;
+            scratchPosH[off + 0] = wx;
+            scratchPosH[off + 1] = groundY - baseTuck;
+            scratchPosH[off + 2] = wz;
+            scratchPosH[off + 3] = treeH;
+
+            scratchDims[off + 0] = treeW;
+            scratchDims[off + 1] = -dx * invNormLen;
+            scratchDims[off + 2] = -dz * invNormLen;
+            scratchDims[off + 3] = treeSeed;
+
+            hslToRgb255(hue, sat, light, scratchCol, off);
+            scratchCol[off + 3] = Math.round(clamp(snowElev, 0.0, 1.0) * 255);
+            survivorCount++;
+          }
+
+          if (survivorCount === 0) continue;
+          totalCandidates += survivorCount;
 
           const geo = new THREE.InstancedBufferGeometry();
           geo.setAttribute('position', sharedTriPos);
-          geo.instanceCount = fullCount;
+          geo.setAttribute(
+            'aTreePosH',
+            new THREE.InstancedBufferAttribute(scratchPosH.slice(0, survivorCount * 4), 4)
+          );
+          geo.setAttribute(
+            'aTreeDimsSlope',
+            new THREE.InstancedBufferAttribute(scratchDims.slice(0, survivorCount * 4), 4)
+          );
+          geo.setAttribute(
+            'aTreeColorSnow',
+            new THREE.InstancedBufferAttribute(scratchCol.slice(0, survivorCount * 4), 4, true)
+          );
+          geo.instanceCount = survivorCount;
 
           const bounds = computeTileBounds(
             horizonData,
@@ -424,13 +463,12 @@ export function buildHorizonTrees({
             subDiv > 1
               ? `horizon_trees_${gx}_${gz}_${sx}_${sz}_r${ring}`
               : `horizon_trees_${gx}_${gz}_r${ring}`;
-          mesh.position.set(subMinX, cfg.widthScale, subMinZ);
-          mesh.scale.set(cfg.cols, cellSize, cfg.heightScale);
           mesh.matrixAutoUpdate = false;
           mesh.updateMatrix();
           mesh.frustumCulled = false;
           mesh.castShadow = false;
           mesh.receiveShadow = false;
+          mesh.renderOrder = 2;
           group.add(mesh);
 
           tiles.push({
@@ -438,7 +476,7 @@ export function buildHorizonTrees({
             ring,
             mesh,
             geo,
-            fullCount,
+            fullCount: survivorCount,
             bounds,
           });
         }
@@ -518,7 +556,6 @@ export function buildHorizonTrees({
   }
 
   function dispose() {
-    horizonTex.dispose();
     material.dispose();
     for (let i = 0; i < tiles.length; i++) {
       tiles[i].geo.dispose();

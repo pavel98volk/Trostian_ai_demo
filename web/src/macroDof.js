@@ -107,9 +107,8 @@ function buildDofFragment(numTaps) {
  * with zero extra passes when disabled.
  */
 export function createMacroDofEffect({ renderer, isMobile = false }) {
-  const isWebGL2 = renderer.capabilities.isWebGL2;
-  const rtType = isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType;
-  const msaaSamples = !isMobile && isWebGL2 ? 4 : 0;
+  const rtType = THREE.HalfFloatType;
+  const msaaSamples = isMobile ? 0 : 4;
 
   const sizeVec = new THREE.Vector2();
   renderer.getDrawingBufferSize(sizeVec);

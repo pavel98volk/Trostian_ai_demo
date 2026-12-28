@@ -44,7 +44,7 @@ import {
   sampleMapExitTransition,
 } from './mapTransition.js';
 import { createStreamField, prepareSpringCarveData, buildStreamsWaterMesh } from './springs.js';
-import { createBlurredCarveMaskTexture, configureCarveSdfTexture } from './snowCarveShader.js';
+import { configureCarveMaskTexture, configureCarveDetailTexture } from './snowCarveShader.js';
 import { buildChunkedTerrain } from './terrain.js';
 import { createPerfProfiler } from './perf.js';
 import { createFramePacer } from './framePacer.js';
@@ -145,6 +145,7 @@ async function init() {
   const initTod = evaluateTimeOfDay(currentTimeH);
   const sunDir = initTod.lightDir.clone();
   const skyDome = createWinterSkyDome(initTod.sunDir);
+  skyDome.renderOrder = 3;
   scene.add(skyDome);
 
   // Alpine winter sun with soft, blurry VSM shadows (1024 desktop / 512 mobile)
@@ -412,7 +413,8 @@ async function init() {
   horGeo.computeVertexNormals();
   const horMat = createHorizonMaterial();
   const horMesh = new THREE.Mesh(horGeo, horMat);
-  horMesh.receiveShadow = true;
+  horMesh.receiveShadow = false;
+  horMesh.renderOrder = 2;
   scene.add(horMesh);
 
   let horizonTreesCtrl = null;
@@ -545,20 +547,23 @@ async function init() {
   function loadSnowCarveAssets() {
     if (snowCarveAssetsLoaded) return Promise.resolve();
     if (snowCarveAssetsPromise) return snowCarveAssetsPromise;
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
     snowCarveAssetsPromise = Promise.all([
       texLoader.loadAsync(assetUrl(resolveTextureAsset('terrain_carve_mask.png'))),
-      texLoader.loadAsync(assetUrl(resolveTextureAsset('terrain_carve_sdf.png'))),
+      texLoader.loadAsync(assetUrl(resolveTextureAsset('terrain_carve_tracks.png'))),
+      texLoader.loadAsync(assetUrl(resolveTextureAsset('terrain_snow_detail.png'))),
+      texLoader.loadAsync(assetUrl(resolveTextureAsset('terrain_snow_grain.png'))),
     ])
-      .then(([rawMaskTex, rawSdfTex]) => {
-        const maskTex = createBlurredCarveMaskTexture(rawMaskTex.image, { passes: 2, radius: 2 });
-        rawMaskTex.dispose();
-        const sdfTex = configureCarveSdfTexture(
-          rawSdfTex,
-          renderer.capabilities.getMaxAnisotropy()
-        );
-        terrMat.userData.setSnowCarveTextures({ maskTex, sdfTex });
+      .then(([rawMaskTex, rawTracksTex, rawDetailTex, rawGrainTex]) => {
+        const maskTex = configureCarveMaskTexture(rawMaskTex);
+        const tracksTex = configureCarveDetailTexture(rawTracksTex, maxAniso, 2);
+        const detailTex = configureCarveDetailTexture(rawDetailTex, maxAniso, 2);
+        const grainTex = configureCarveDetailTexture(rawGrainTex, maxAniso, 2);
+        terrMat.userData.setSnowCarveTextures({ maskTex, tracksTex, detailTex, grainTex });
         renderer.initTexture(maskTex);
-        renderer.initTexture(sdfTex);
+        renderer.initTexture(tracksTex);
+        renderer.initTexture(detailTex);
+        renderer.initTexture(grainTex);
         snowCarveAssetsLoaded = true;
         wakeMapRender();
       })
@@ -734,9 +739,9 @@ async function init() {
       if (!skiGraph) {
         skiGraph = await fetch(assetUrl('ski_graph.json')).then((r) => r.json());
       }
-      trailsCtrl = buildSkiTrails(isMobile, sampleTerrainY, sampleTerrainNormal);
+      trailsCtrl = buildSkiTrails(isMobile, sampleTerrainY, sampleTerrainNormal, shadowCtrl);
       scene.add(trailsCtrl.mesh);
-      shadowCtrl.attachToMaterial(trailsCtrl.highMaterial);
+      trailsCtrl.setLighting(evaluateTimeOfDay(currentTimeH, seasonProgress));
       trailsCtrl.setHighGraphics(effectiveGraphicsQuality === 'high');
       sprayCtrl = buildSnowSpray(isMobile);
       scene.add(sprayCtrl.points);
@@ -911,7 +916,10 @@ async function init() {
     sEffectTint.copy(tod.snowColor).multiplyScalar(lum);
 
     if (atmoCtrl) atmoCtrl.setTimeColors(tod.mistColor, tod.snowColor, tod.mistOpacity);
-    if (trailsCtrl) trailsCtrl.setTimeColors(tod.fogColor, tod.trailTint);
+    if (trailsCtrl) {
+      trailsCtrl.setTimeColors(tod.fogColor, tod.trailTint);
+      trailsCtrl.setLighting(tod);
+    }
     liftsCtrl.setTimeColors(tod.fogColor, tod.trailTint, tod.sunIntensity);
     if (sprayCtrl) sprayCtrl.setTimeColors(tod.fogColor, sEffectTint);
     landmarksCtrl.setTimeColors(tod.fogColor, sEffectTint);

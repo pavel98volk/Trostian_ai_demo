@@ -68,6 +68,12 @@ const CAMERA_PRESETS = [
     focus: { x: 22.0, y: 22.2, z: 35.0, dist: 16, polarDeg: 60, azimDeg: -65 },
   },
   {
+    // Tight downward close-up on open lower-Center snow (~80%+ snow fill) for snow shader A/B stress testing.
+    name: 'snow_closeup',
+    viewMode: 'mount',
+    focus: { x: 18.0, y: 23.0, z: 32.0, dist: 15, polarDeg: 42, azimDeg: -50 },
+  },
+  {
     name: 'map_mode',
     viewMode: 'map',
     focus: null,
@@ -165,7 +171,7 @@ function parseArgs(argv) {
     else if (a === '--help') {
       console.log(
         'Usage: node run.mjs --out <dir> [--web-dir <dir>] [--modes low,mid,high] ' +
-          '[--profile desktop|mobile|both] [--gpu integrated|discrete|both] ' +
+          '[--profile desktop|mobile|tablet|both|all] [--gpu integrated|discrete|both] ' +
           '[--sample-seconds 3.0] [--warmup-seconds 1.0] [--headless] [--channel chrome|chromium] ' +
           '[--warmup-frames N] [--sample-frames N]'
       );
@@ -187,8 +193,8 @@ function parseArgs(argv) {
       throw new Error(`Unsupported mode '${m}'. Expected one of: low, mid, high.`);
     }
   }
-  if (!['desktop', 'mobile', 'both'].includes(args.profile)) {
-    throw new Error(`Unsupported profile '${args.profile}'. Expected desktop|mobile|both.`);
+  if (!['desktop', 'mobile', 'tablet', 'both', 'all'].includes(args.profile)) {
+    throw new Error(`Unsupported profile '${args.profile}'. Expected desktop|mobile|tablet|both|all.`);
   }
   if (!['integrated', 'discrete', 'both'].includes(args.gpu)) {
     throw new Error(`Unsupported gpu '${args.gpu}'. Expected integrated|discrete|both.`);
@@ -406,7 +412,12 @@ function extractConstantShadow(shadow) {
 
 async function runForGpu(gpuKey, args, baseUrl) {
   const gpuSpec = buildGpuLaunchSpec(gpuKey);
-  const profiles = args.profile === 'both' ? ['desktop', 'mobile'] : [args.profile];
+  const profiles =
+    args.profile === 'all'
+      ? ['desktop', 'mobile', 'tablet']
+      : args.profile === 'both'
+        ? ['desktop', 'mobile']
+        : [args.profile];
   const neededWindow = Math.min(10000, Math.max(240, Math.ceil(args.sampleSeconds * 180) + 120));
   const consoleErrors = [];
   const pageErrors = [];
@@ -426,9 +437,15 @@ async function runForGpu(gpuKey, args, baseUrl) {
 
   try {
     for (const profileName of profiles) {
-      const isMobile = profileName === 'mobile';
-      const viewport = isMobile ? { width: 390, height: 844 } : { width: 1280, height: 720 };
-      const context = await browser.newContext({ viewport, deviceScaleFactor: isMobile ? 2 : 1 });
+      const isTablet = profileName === 'tablet';
+      const isMobile = profileName === 'mobile' || isTablet;
+      const viewport = isTablet
+        ? { width: 1280, height: 800 }
+        : isMobile
+          ? { width: 390, height: 844 }
+          : { width: 1280, height: 720 };
+      const dsf = isTablet ? 1.5 : isMobile ? 2 : 1;
+      const context = await browser.newContext({ viewport, deviceScaleFactor: dsf });
       const page = await context.newPage();
 
       page.on('console', (msg) => {

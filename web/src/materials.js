@@ -131,9 +131,11 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
       snowCarveUniforms.uSnowCarveScale.value = THREE.MathUtils.clamp(scale, 0.25, 4.0);
     }
   };
-  mat.userData.setSnowCarveTextures = ({ maskTex, sdfTex } = {}) => {
+  mat.userData.setSnowCarveTextures = ({ maskTex, tracksTex, detailTex, grainTex } = {}) => {
     if (maskTex) snowCarveUniforms.uCarveMaskMap.value = maskTex;
-    if (sdfTex) snowCarveUniforms.uCarveSdfMap.value = sdfTex;
+    if (tracksTex) snowCarveUniforms.uCarveTracksMap.value = tracksTex;
+    if (detailTex) snowCarveUniforms.uSnowDetailMap.value = detailTex;
+    if (grainTex) snowCarveUniforms.uSnowGrainMap.value = grainTex;
   };
   mat.userData.setSummerTexture = (tex) => {
     if (!tex) return;
@@ -143,7 +145,7 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
     summerMapUniform.value = tex;
   };
   mat.customProgramCacheKey = () => {
-    const base = useValleyNormalBlend ? 'snow_terrain_season_v8_valley' : 'snow_terrain_season_v8';
+    const base = useValleyNormalBlend ? 'snow_terrain_season_v10_valley' : 'snow_terrain_season_v10';
     return snowCarveCompiled ? `${base}_carve` : base;
   };
 
@@ -162,7 +164,9 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
       shader.uniforms.uSnowCarveHills = snowCarveUniforms.uSnowCarveHills;
       shader.uniforms.uSnowCarveScale = snowCarveUniforms.uSnowCarveScale;
       shader.uniforms.uCarveMaskMap = snowCarveUniforms.uCarveMaskMap;
-      shader.uniforms.uCarveSdfMap = snowCarveUniforms.uCarveSdfMap;
+      shader.uniforms.uCarveTracksMap = snowCarveUniforms.uCarveTracksMap;
+      shader.uniforms.uSnowDetailMap = snowCarveUniforms.uSnowDetailMap;
+      shader.uniforms.uSnowGrainMap = snowCarveUniforms.uSnowGrainMap;
     }
 
     shader.vertexShader = shader.vertexShader
@@ -201,7 +205,9 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
         uniform float uSnowCarveHills;
         uniform float uSnowCarveScale;
         uniform sampler2D uCarveMaskMap;
-        uniform sampler2D uCarveSdfMap;`
+        uniform sampler2D uCarveTracksMap;
+        uniform sampler2D uSnowDetailMap;
+        uniform sampler2D uSnowGrainMap;`
             : ''
         }
         ${useValleyNormalBlend ? 'varying float vValleyBlend;\nvarying vec3 vValleyObjNormal;' : ''}
@@ -325,15 +331,10 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
         bool useResTrack = resMask >= svcMask * 0.90;
         float vDistM = useResTrack ? resDistM : svcDistM;
         float rutOff = useResTrack ? 0.92 : 0.72;
-        vec3 winterCol = vec3(0.0);${
-          enableCarve
-            ? `
-        vec2 snowCarveGrad = vec2(0.0);
-        float snowCarveWeight = 0.0;
-        float snowCarveGroove = 0.0;
-        float snowCarveH = 0.0;`
-            : ''
-        }
+        vec3 winterCol = vec3(0.0);
+        float snowSurfMask = 0.0;
+        float snowViewDist = 999.0;
+        float snowGlintBoost = 1.0;
 
         if (snowCoverage > 0.001) {
           float tireRut = exp(-pow((mainDistM - 1.1) / 0.52, 2.0)) * mainActive;
@@ -351,46 +352,8 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
           winterCol = mix(snowClean, snowForest, forestFloor * 0.52);
           winterCol = mix(winterCol, snowClean * 1.02, pisteMask * 0.75);
           float cliff = smoothstep(0.68, 0.95, slopeAmt) * (1.0 - pisteMask * 0.85);
-          winterCol = mix(winterCol, rockTint, cliff * 0.55);${
-            enableCarve
-              ? `
-          // High-graphics-only broad snow hills (everywhere equally) + masked SDF crossing ski/snowboard tracks
-          if (uSnowCarveStrength > 0.005) {
-            float snowViewDist = length(vViewPosition);
-            if (snowViewDist < 68.0) {
-              float snowSurfMask = (1.0 - anyRoadMask) * (1.0 - cliff * 0.85);
-              if (snowSurfMask > 0.005) {
-                float trackZoneMask = texture2D(uCarveMaskMap, vSurfUv).r;
-                #ifdef USE_NORMALMAP
-                  vec3 terrObjN = texture2D(normalMap, vSurfUv).xyz * 2.0 - 1.0;
-                #else
-                  vec3 terrObjN = vec3(0.0, 1.0, 0.0);
-                #endif
-                float slopeLen = length(terrObjN.xz);
-                vec2 fallDir = slopeLen > 0.001 ? (terrObjN.xz / slopeLen) : vec2(0.0, 1.0);
-                vec4 carveRes = evalSnowCarveField(
-                  vSnowWorldPos.xz,
-                  fallDir,
-                  slopeLen,
-                  snowViewDist,
-                  trackZoneMask,
-                  uSnowCarveStrength,
-                  uSnowCarveHills,
-                  uSnowCarveScale
-                );
-                snowCarveH = carveRes.x;
-                snowCarveGrad = carveRes.yz;
-                snowCarveGroove = carveRes.w;
-                snowCarveWeight = snowSurfMask * snowCoverage;
-                float grooveShade = clamp(snowCarveGroove * 0.65 + max(-snowCarveH, 0.0) * 0.42, 0.0, 1.0) * snowSurfMask;
-                float crownBright = clamp(max(snowCarveH, 0.0), 0.0, 1.0) * snowSurfMask;
-                winterCol *= mix(vec3(1.0), vec3(0.92, 0.945, 0.985), grooveShade * 0.45);
-                winterCol *= (1.0 + crownBright * 0.022);
-              }
-            }
-          }`
-              : ''
-          }
+          winterCol = mix(winterCol, rockTint, cliff * 0.55);
+          snowSurfMask = (1.0 - anyRoadMask) * (1.0 - cliff * 0.85) * snowCoverage;
 
           // Mountain dirt & crushed gravel road (вулиця Августина Волошина toward Slavsko) with damp wheel ruts
           if (mainMask > 0.005) {
@@ -520,29 +483,69 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
             streamWaterMask = bedStrength;
             streamStoneMask = clamp(stoneAmt * bedStrength + bankCov * stoneAmt * 0.35, 0.0, 1.0);
           }
-        }${
-          enableCarve
-            ? `
+        }
         if (streamWaterMask > 0.001) {
-          float dryMask = 1.0 - streamWaterMask;
-          snowCarveWeight *= dryMask;
-          snowCarveGroove *= dryMask;
-        }`
-            : ''
+          snowSurfMask *= (1.0 - streamWaterMask);
         }
         diffuseColor.rgb *= baseCol;`
       )
       .replace(
         '#include <normal_fragment_maps>',
-        `#include <normal_fragment_maps>
+        `vec3 terrObjN = vec3(0.0, 1.0, 0.0);
+        #ifdef USE_NORMALMAP_OBJECTSPACE
+          terrObjN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
+          normal = terrObjN;
+          #ifdef FLIP_SIDED
+            normal = - normal;
+          #endif
+          #ifdef DOUBLE_SIDED
+            normal = normal * faceDirection;
+          #endif
+          normal = normalize( normalMatrix * normal );
+        #endif
         ${useValleyNormalBlend ? 'if (vValleyBlend > 0.001) { normal = normalize(mix(normal, normalize(normalMatrix * normalize(vValleyObjNormal)), vValleyBlend)); }' : ''}
         if (summerWeight > 0.01) {
           normal = normalize(normal + (normalMatrix * vec3(-summerGrad.x, 0.0, -summerGrad.y)) * summerWeight);
         }${
           enableCarve
             ? `
-        if (snowCarveWeight > 0.005) {
-          normal = normalize(normal + (normalMatrix * vec3(-snowCarveGrad.x, 0.0, -snowCarveGrad.y)) * snowCarveWeight);
+        // Single-pass skied-out snow + moguls + granular flock reusing terrObjN (zero duplicate normalMap fetch)
+        snowViewDist = length(vViewPosition);
+        if (uSnowCarveStrength > 0.005 && snowViewDist < 68.0 && snowSurfMask > 0.005) {
+          vec3 maskRgb = texture2D(uCarveMaskMap, vSurfUv).rgb;
+          float slopeLen = length(terrObjN.xz);
+          vec2 fallDir = slopeLen > 0.001 ? (terrObjN.xz / slopeLen) : vec2(0.0, 1.0);
+          vec2 carveGrad;
+          float carveScraped;
+          float carveCrud;
+          float carveRelief;
+          float carveCrest;
+          evalSnowCarveField(
+            vSnowWorldPos.xz,
+            fallDir,
+            maskRgb,
+            snowViewDist,
+            uSnowCarveStrength,
+            uSnowCarveHills,
+            uSnowCarveScale,
+            carveGrad,
+            carveScraped,
+            carveCrud,
+            carveRelief,
+            carveCrest
+          );
+          float subtleShade = clamp(carveScraped * 0.35 + max(-carveRelief, 0.0) * 0.28, 0.0, 1.0) * snowSurfMask;
+          float crownBright = clamp(max(carveRelief, 0.0) * 0.45 + carveCrud * 0.25 + carveCrest * 0.35, 0.0, 1.0) * snowSurfMask;
+          diffuseColor.rgb *= mix(vec3(1.0), vec3(0.94, 0.96, 0.99), subtleShade * 0.42);
+          diffuseColor.rgb *= (1.0 + crownBright * 0.022);
+
+          float carveRough = mix(roughnessFactor, 0.82, clamp(carveCrud * 0.85, 0.0, 1.0));
+          carveRough = mix(carveRough, 0.50, carveCrest * 0.48);
+          carveRough = mix(carveRough, 0.34, clamp(carveScraped * 0.78, 0.0, 1.0));
+          roughnessFactor = mix(roughnessFactor, carveRough, snowSurfMask);
+
+          normal = normalize(normal + (normalMatrix * vec3(-carveGrad.x, 0.0, -carveGrad.y)) * snowSurfMask);
+          snowGlintBoost = 1.0 + carveScraped * 0.35 + carveCrest * 0.25 + carveCrud * 0.15;
         }`
             : ''
         }`
@@ -553,16 +556,7 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
         float winterRough = 0.62;
         if (snowCoverage > 0.001) {
           winterRough = mix(0.62, 0.34, surf.r);
-          winterRough = mix(winterRough, 0.78, surf.g * 0.4);${
-            enableCarve
-              ? `
-          if (snowCarveWeight > 0.005) {
-            float carveRough = mix(winterRough, 0.28, clamp(snowCarveGroove * 0.75, 0.0, 1.0));
-            carveRough = mix(carveRough, 0.78, clamp(max(snowCarveH, 0.0) * 0.65, 0.0, 1.0));
-            winterRough = mix(winterRough, carveRough, snowCarveWeight);
-          }`
-              : ''
-          }
+          winterRough = mix(winterRough, 0.78, surf.g * 0.4);
           winterRough = mix(winterRough, 0.86, villageMask);
           winterRough = mix(winterRough, 0.90, mainMask);
         }
@@ -576,13 +570,22 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
       )
       .replace(
         '#include <dithering_fragment>',
-        `// Subtle view-dependent snow crystal micro-sparkle glints on sunlit slopes
+        `// Subtle view-dependent snow crystal micro-sparkle glints (distance-gated, squaring-chain pow)
         if (snowCoverage > 0.01) {
-          vec3 halfVecView = normalize(normalize(vSunDirView) + normalize(vViewPosition));
-          float glintCell = snowHash(floor(vSnowWorldPos * 14.0));
-          float glintMask = smoothstep(0.965, 0.998, glintCell);
-          float specAlign = pow(max(dot(normalize(normal), halfVecView), 0.0), 36.0);
-          gl_FragColor.rgb += vec3(0.32, 0.35, 0.40) * glintMask * specAlign * (1.0 - anyRoadMask) * (1.0 - streamWaterMask) * snowCoverage;
+          float gDist = ${enableCarve ? 'snowViewDist' : 'length(vViewPosition)'};
+          if (gDist < 68.0) {
+            float glintFade = smoothstep(68.0, 24.0, gDist);
+            vec3 halfVecView = normalize(normalize(vSunDirView) + normalize(vViewPosition));
+            float glintCell = snowHash(floor(vSnowWorldPos * 34.0));
+            float glintMask = smoothstep(0.965, 0.998, glintCell);
+            float ndh = max(dot(normal, halfVecView), 0.0);
+            float ndh2 = ndh * ndh;
+            float ndh4 = ndh2 * ndh2;
+            float ndh8 = ndh4 * ndh4;
+            float ndh16 = ndh8 * ndh8;
+            float specAlign = ndh16 * ndh16;
+            gl_FragColor.rgb += vec3(0.24, 0.27, 0.32) * glintMask * specAlign * glintFade * snowGlintBoost * (1.0 - anyRoadMask) * (1.0 - streamWaterMask) * snowCoverage;
+          }
         }
         #include <dithering_fragment>`
       );

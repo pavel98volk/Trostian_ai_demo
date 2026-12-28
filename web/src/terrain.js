@@ -510,7 +510,7 @@ export function buildChunkedTerrain({
       mesh.name = `TerrainChunk_${cr}_${cc}`;
       mesh.receiveShadow = true;
       mesh.frustumCulled = false;
-      mesh.renderOrder = -2;
+      mesh.renderOrder = 1;
       group.add(mesh);
 
       const cullBounds = bounds.clone().expandByScalar(1.5);

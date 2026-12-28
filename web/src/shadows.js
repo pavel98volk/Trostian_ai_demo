@@ -57,30 +57,39 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
   }
   updateClampedShadowSunDir(currentSunDir);
 
-  // NearestFilter is mandatory for 4-byte RGBADepthPacking; bilinear PCF happens after unpacking
+  // WebGL2 hardware shadow depth texture: 1-tap linear PCF via sampler2DShadow (zero RGBA packing).
+  // RedFormat color attachment stays minimal; treeDepthMat sets colorWrite=false so zero color bytes write.
+  const staticDepthTex = new THREE.DepthTexture(staticRes, staticRes, THREE.UnsignedShortType);
+  staticDepthTex.format = THREE.DepthFormat;
+  staticDepthTex.minFilter = THREE.LinearFilter;
+  staticDepthTex.magFilter = THREE.LinearFilter;
+  staticDepthTex.compareFunction = THREE.LessEqualCompare;
+  staticDepthTex.wrapS = THREE.ClampToEdgeWrapping;
+  staticDepthTex.wrapT = THREE.ClampToEdgeWrapping;
+  staticDepthTex.name = 'StaticTreeShadowMap';
+
   const staticShadowRT = new THREE.WebGLRenderTarget(staticRes, staticRes, {
-    format: THREE.RGBAFormat,
+    format: THREE.RedFormat,
     type: THREE.UnsignedByteType,
     minFilter: THREE.NearestFilter,
     magFilter: THREE.NearestFilter,
     generateMipmaps: false,
     depthBuffer: true,
     stencilBuffer: false,
+    depthTexture: staticDepthTex,
   });
-  staticShadowRT.texture.name = 'StaticTreeShadowMap';
 
   // FrontSide fixes open-cone shadow detachment by capturing front spruce base silhouettes flush to ground
-  const treeDepthMat = new THREE.MeshDepthMaterial({
-    depthPacking: THREE.RGBADepthPacking,
+  const treeDepthMat = new THREE.MeshBasicMaterial({
+    colorWrite: false,
     side: THREE.FrontSide,
   });
 
   const staticCam = new THREE.OrthographicCamera(-200, 200, 200, -200, 10, 500);
 
   const sharedUniforms = {
-    uStaticTreeShadowMap: { value: staticShadowRT.texture },
+    uStaticTreeShadowMap: { value: staticDepthTex },
     uStaticTreeShadowMatrix: { value: new THREE.Matrix4() },
-    uStaticTreeShadowMapSize: { value: new THREE.Vector2(staticRes, staticRes) },
     uStaticTreeShadowStrength: { value: 1.0 },
   };
 
@@ -108,6 +117,23 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
     sunDir: currentSunDir.toArray(),
   };
 
+  const staticShadowFragGlsl = /* glsl */ `
+          uniform sampler2DShadow uStaticTreeShadowMap;
+          uniform float uStaticTreeShadowStrength;
+          uniform float uStaticTreeShadowBias;
+          varying vec4 vStaticTreeShadowCoord;
+
+          float getStaticTreeShadow( vec4 shadowCoord ) {
+            if ( shadowCoord.w <= 0.0 || uStaticTreeShadowStrength <= 0.001 ) return 1.0;
+            vec3 coord = shadowCoord.xyz / shadowCoord.w;
+            if ( coord.x < 0.0 || coord.x > 1.0 || coord.y < 0.0 || coord.y > 1.0 || coord.z > 1.0 ) {
+              return 1.0;
+            }
+            float compareZ = coord.z + uStaticTreeShadowBias;
+            float s = texture( uStaticTreeShadowMap, vec3( coord.xy, compareZ ) );
+            return mix( 1.0, s, uStaticTreeShadowStrength );
+          }`;
+
   function attachToMaterial(mat, { normalBias = 0.02, depthBias = -0.00025 } = {}) {
     if (!mat || !mat.isMeshStandardMaterial || patchedMaterials.has(mat)) return;
     patchedMaterials.add(mat);
@@ -121,7 +147,7 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
 
     mat.customProgramCacheKey = function () {
       const baseKey = prevCustomKeyFn ? prevCustomKeyFn.call(this) : prevCompileTag;
-      return `${baseKey}|static_tree_shadow_v1`;
+      return `${baseKey}|static_tree_shadow_v2_hw`;
     };
 
     mat.onBeforeCompile = function (shader, r) {
@@ -131,7 +157,6 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
 
       shader.uniforms.uStaticTreeShadowMap = sharedUniforms.uStaticTreeShadowMap;
       shader.uniforms.uStaticTreeShadowMatrix = sharedUniforms.uStaticTreeShadowMatrix;
-      shader.uniforms.uStaticTreeShadowMapSize = sharedUniforms.uStaticTreeShadowMapSize;
       shader.uniforms.uStaticTreeShadowStrength = sharedUniforms.uStaticTreeShadowStrength;
       shader.uniforms.uStaticTreeNormalBias = { value: normalBias };
       shader.uniforms.uStaticTreeShadowBias = { value: depthBias };
@@ -162,42 +187,7 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <shadowmap_pars_fragment>',
-          `#include <shadowmap_pars_fragment>
-          uniform sampler2D uStaticTreeShadowMap;
-          uniform vec2 uStaticTreeShadowMapSize;
-          uniform float uStaticTreeShadowStrength;
-          uniform float uStaticTreeShadowBias;
-          varying vec4 vStaticTreeShadowCoord;
-
-          float sampleStaticTreeDepth( vec2 uv, float compareZ ) {
-            float packedZ = unpackRGBAToDepth( texture2D( uStaticTreeShadowMap, uv ) );
-            return step( compareZ, packedZ );
-          }
-
-          float getStaticTreeShadow( vec4 shadowCoord ) {
-            if ( shadowCoord.w <= 0.0 || uStaticTreeShadowStrength <= 0.001 ) return 1.0;
-            vec3 coord = shadowCoord.xyz / shadowCoord.w;
-            if ( coord.x < 0.0 || coord.x > 1.0 || coord.y < 0.0 || coord.y > 1.0 || coord.z > 1.0 ) {
-              return 1.0;
-            }
-            float compareZ = coord.z + uStaticTreeShadowBias;
-            vec2 invSize = 1.0 / uStaticTreeShadowMapSize;
-            // Smooth 4-tap bilinear depth-compare PCF (eliminates texel stripes while keeping 2.25x fewer fetches)
-            vec2 texelPos = coord.xy * uStaticTreeShadowMapSize - 0.5;
-            vec2 baseIdx = floor( texelPos );
-            vec2 f = texelPos - baseIdx;
-            vec2 baseUv = ( baseIdx + 0.5 ) * invSize;
-            vec2 uvMin = invSize * 0.5;
-            vec2 uvMax = 1.0 - uvMin;
-
-            float s00 = sampleStaticTreeDepth( clamp( baseUv,                          uvMin, uvMax ), compareZ );
-            float s10 = sampleStaticTreeDepth( clamp( baseUv + vec2( invSize.x, 0.0 ), uvMin, uvMax ), compareZ );
-            float s01 = sampleStaticTreeDepth( clamp( baseUv + vec2( 0.0, invSize.y ), uvMin, uvMax ), compareZ );
-            float s11 = sampleStaticTreeDepth( clamp( baseUv + invSize,                uvMin, uvMax ), compareZ );
-            float s = mix( mix( s00, s10, f.x ), mix( s01, s11, f.x ), f.y );
-
-            return mix( 1.0, s, uStaticTreeShadowStrength );
-          }`
+          `#include <shadowmap_pars_fragment>\n${staticShadowFragGlsl}`
         )
         .replace('#include <lights_fragment_begin>', expandedLightsBegin);
     };
@@ -323,8 +313,7 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
       scene.overrideMaterial = treeDepthMat;
 
       renderer.setRenderTarget(staticShadowRT);
-      renderer.setClearColor(0xffffff, 1.0);
-      renderer.clear(true, true, false);
+      renderer.clear(false, true, false);
       renderer.render(scene, staticCam);
     } finally {
       scene.overrideMaterial = prevOverride;
@@ -446,7 +435,9 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
       sun.shadow.blurSamples = m.blurSamples;
 
       staticShadowRT.setSize(staticRes, staticRes);
-      sharedUniforms.uStaticTreeShadowMapSize.value.set(staticRes, staticRes);
+      staticDepthTex.image.width = staticRes;
+      staticDepthTex.image.height = staticRes;
+      staticDepthTex.needsUpdate = true;
       staticNeedsBake = true;
     }
 
@@ -476,6 +467,8 @@ export function createShadowSystem({ renderer, scene, sun, sunDir, isMobile }) {
     setSunDirection,
     setQuality,
     setStaticShadowStrength,
+    getSharedUniforms: () => sharedUniforms,
+    getStaticShadowFragGlsl: () => staticShadowFragGlsl,
     getStats,
   };
 }

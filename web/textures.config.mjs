@@ -39,10 +39,23 @@ export default {
     lossless: true,
     quality: 100,
   },
-  'terrain_carve_sdf.png': {
+  'terrain_carve_tracks.png': {
     webp: true,
     lossless: true,
-    quality: 100,
+    nearLossless: true,
+    quality: 55,
+  },
+  'terrain_snow_detail.png': {
+    webp: true,
+    lossless: true,
+    nearLossless: true,
+    quality: 70,
+  },
+  'terrain_snow_grain.png': {
+    webp: true,
+    lossless: true,
+    nearLossless: true,
+    quality: 65,
   },
   'terrain_summer_1_5m.jpg': {
     webp: true,

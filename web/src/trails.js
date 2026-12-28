@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 
+const FILL_LIGHT_DIR = new THREE.Vector3(220, 120, -210).normalize();
+
 const TRAIL_VERTEX_SHADER = /* glsl */ `
   attribute vec2 aUvW;
   attribute float aBirth;
@@ -12,6 +14,7 @@ const TRAIL_VERTEX_SHADER = /* glsl */ `
   varying float vAlpha;
   varying float vMode;
   varying float vSlip;
+  varying vec3 vNormalW;
   varying float vViewDist;
 
   void main() {
@@ -20,6 +23,7 @@ const TRAIL_VERTEX_SHADER = /* glsl */ `
     vAlpha = aAlpha;
     vMode = aMode;
     vSlip = aSlip;
+    vNormalW = normalize(mat3(modelMatrix) * normal);
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
     vViewDist = -mvPos.z;
     gl_Position = projectionMatrix * mvPos;
@@ -29,15 +33,21 @@ const TRAIL_VERTEX_SHADER = /* glsl */ `
 const TRAIL_FRAGMENT_SHADER = /* glsl */ `
   uniform float uTime;
   uniform float uLife;
+  uniform vec3 uSunDir;
+  uniform vec3 uSunLight;
+  uniform vec3 uHemiSky;
+  uniform vec3 uHemiGnd;
+  uniform vec3 uFillDir;
+  uniform vec3 uFillLight;
   uniform vec3 uFogColor;
   uniform float uFogDensity;
-  uniform vec3 uTint;
 
   varying vec2 vUvW;
   varying float vBirth;
   varying float vAlpha;
   varying float vMode;
   varying float vSlip;
+  varying vec3 vNormalW;
   varying float vViewDist;
 
   void main() {
@@ -71,16 +81,192 @@ const TRAIL_FRAGMENT_SHADER = /* glsl */ `
       discard;
     }
 
-    // Cool blue-grey shadow in compacted snow grooves
-    vec3 grooveColor = mix(vec3(0.83, 0.89, 0.96), vec3(0.45, 0.60, 0.78), tracks) * uTint;
+    // Terrain-matched Lambert diffuse lighting (eliminates dark-blue trails at night)
+    vec3 N = normalize(vNormalW);
+    vec3 snowAlbedo = mix(vec3(0.89, 0.905, 0.925), vec3(0.74, 0.79, 0.86), tracks);
+    vec3 hemiIrr = mix(uHemiGnd, uHemiSky, 0.5 * N.y + 0.5);
+    float NdotL = max(dot(N, normalize(uSunDir)), 0.0);
+    float NdotF = max(dot(N, uFillDir), 0.0);
+    vec3 lit = snowAlbedo * ((hemiIrr + uFillLight * NdotF + uSunLight * NdotL) * 0.3183099);
+
     float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vViewDist * vViewDist);
-    vec3 color = mix(grooveColor, uFogColor, clamp(fogFactor, 0.0, 1.0));
+    vec3 color = mix(lit, uFogColor, clamp(fogFactor, 0.0, 1.0));
 
     gl_FragColor = vec4(color, alpha * (1.0 - 0.85 * fogFactor));
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
   }
 `;
 
-export function buildSkiTrails(isMobile = false, sampleTerrainY = null, sampleTerrainNormal = null) {
+const HIGH_TRAIL_VERTEX_SHADER = /* glsl */ `
+  attribute vec2 aUvW;
+  attribute float aBirth;
+  attribute float aAlpha;
+  attribute float aMode;
+  attribute float aSlip;
+  attribute vec2 aRight;
+
+  uniform mat4 uStaticTreeShadowMatrix;
+
+  varying vec2 vUvW;
+  varying float vBirth;
+  varying float vAlpha;
+  varying float vMode;
+  varying float vSlip;
+  varying vec3 vWorldPos;
+  varying vec3 vNormalW;
+  varying vec3 vRightW;
+  varying float vViewDist;
+  varying vec4 vStaticTreeShadowCoord;
+
+  void main() {
+    vUvW = aUvW;
+    vBirth = aBirth;
+    vAlpha = aAlpha;
+    vMode = aMode;
+    vSlip = aSlip;
+    vec4 worldPos = modelMatrix * vec4(position, 1.0);
+    vWorldPos = worldPos.xyz;
+    vNormalW = normalize(mat3(modelMatrix) * normal);
+    vRightW = vec3(aRight.x, 0.0, aRight.y);
+    vStaticTreeShadowCoord = uStaticTreeShadowMatrix * vec4(vWorldPos + vNormalW * 0.015, 1.0);
+    vec4 mvPos = viewMatrix * worldPos;
+    vViewDist = -mvPos.z;
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+function buildHighTrailFragmentShader(staticShadowFragGlsl) {
+  return /* glsl */ `
+    uniform float uTime;
+    uniform float uLife;
+    uniform vec3 uSunDir;
+    uniform vec3 uSunLight;
+    uniform vec3 uHemiSky;
+    uniform vec3 uHemiGnd;
+    uniform vec3 uFillDir;
+    uniform vec3 uFillLight;
+    uniform vec3 uFogColor;
+    uniform float uFogDensity;
+    ${staticShadowFragGlsl}
+
+    varying vec2 vUvW;
+    varying float vBirth;
+    varying float vAlpha;
+    varying float vMode;
+    varying float vSlip;
+    varying vec3 vWorldPos;
+    varying vec3 vNormalW;
+    varying vec3 vRightW;
+    varying float vViewDist;
+
+    // Flat-bottomed trapezoidal rail-edge groove matching terrain tracks -> vec3(prof, dProf_du, groove)
+    vec3 evalFlatTrailGroove(float u, float center, float hwFlat, float hwBevel) {
+      float s = u - center;
+      float a = abs(s);
+      float outer = hwFlat + hwBevel;
+      float hwRim = hwBevel * 1.15;
+      float rimEnd = outer + hwRim;
+      if (a >= rimEnd) return vec3(0.0);
+
+      float sgn = s >= 0.0 ? 1.0 : -1.0;
+      const float rimH = 0.08;
+      if (a <= hwFlat) {
+        return vec3(-1.0, 0.0, 1.0);
+      }
+      if (a < outer) {
+        float t = (a - hwFlat) / hwBevel;
+        float sm = t * t * (3.0 - 2.0 * t);
+        float dsm = 6.0 * t * (1.0 - t) / hwBevel;
+        return vec3(-1.0 + (1.0 + rimH) * sm, sgn * (1.0 + rimH) * dsm, 1.0 - sm);
+      }
+      float r = (a - outer) / hwRim;
+      float sm = r * r * (3.0 - 2.0 * r);
+      float dsm = 6.0 * r * (1.0 - r) / hwRim;
+      return vec3(rimH * (1.0 - sm), -sgn * rimH * dsm, 0.0);
+    }
+
+    void main() {
+      float age = uTime - vBirth;
+      if (age < -0.01 || age > uLife || vAlpha <= 0.001) discard;
+
+      float fade = 1.0 - smoothstep(0.8, uLife, max(age, 0.0));
+      float slip = clamp(vSlip, 0.0, 1.0);
+      float u = vUvW.x / max(vUvW.y, 1e-4);
+
+      // Ski mode: twin flat-bottomed grooves separated cleanly (no center ridge), widening on skid
+      float skiSep = mix(0.22, 0.16, slip);
+      float skiFlat = mix(0.055, 0.085, slip);
+      float skiBev = mix(0.038, 0.055, slip);
+      vec3 gL = evalFlatTrailGroove(u, 0.5 - skiSep, skiFlat, skiBev);
+      vec3 gR = evalFlatTrailGroove(u, 0.5 + skiSep, skiFlat, skiBev);
+      float skiProf = gL.x + gR.x;
+      float skiDProf = gL.y + gR.y;
+      float skiGroove = max(gL.z, gR.z);
+      float swathW = smoothstep(0.18, 0.72, slip) * 0.65;
+      if (swathW > 0.005) {
+        vec3 gS = evalFlatTrailGroove(u, 0.5, mix(0.14, 0.22, slip), 0.05);
+        skiProf = mix(skiProf, min(skiProf, gS.x * 0.65), swathW);
+        skiDProf = mix(skiDProf, gS.y * 0.65, swathW);
+        skiGroove = max(skiGroove, gS.z * swathW);
+      }
+
+      // Snowboard mode: single flat-bottomed carve ribbon widening on skid
+      vec3 snbG = evalFlatTrailGroove(u, 0.5, mix(0.11, 0.20, slip), 0.048);
+
+      float isSnb = step(0.5, vMode);
+      float trailProf = mix(skiProf, snbG.x, isSnb);
+      float trailDProf = mix(skiDProf, snbG.y, isSnb);
+      float trailGroove = mix(skiGroove, snbG.z, isSnb);
+
+      float trailEnv = smoothstep(0.0, 0.28, max(trailGroove, abs(trailProf) * 1.8));
+      float distFade = smoothstep(90.0, 14.0, vViewDist);
+      float trailAlpha = clamp(trailEnv * fade * min(1.0, vAlpha * 1.35) * mix(0.45, 1.0, distFade), 0.0, 0.78);
+      if (trailAlpha < 0.01) discard;
+
+      // Analytical sun + hemi + fill lighting + 1-tap WebGL2 hardware static tree shadow (zero PBR/VSM overhead)
+      vec3 N = normalize(vNormalW);
+      vec3 R = vRightW - N * dot(vRightW, N);
+      float rLen2 = dot(R, R);
+      if (rLen2 > 1e-6) {
+        R *= inversesqrt(rLen2);
+        float rawTilt = trailDProf * 0.017 * clamp(vAlpha * 1.25, 0.35, 1.0) * fade;
+        float tilt = rawTilt / (1.0 + 0.55 * abs(rawTilt));
+        N = normalize(N - R * tilt);
+      }
+
+      float treeShadow = getStaticTreeShadow(vStaticTreeShadowCoord);
+      vec3 L = normalize(uSunDir);
+      vec3 V = normalize(cameraPosition - vWorldPos);
+      vec3 H = normalize(L + V);
+      float NdotL = max(dot(N, L), 0.0);
+      float NdotF = max(dot(N, uFillDir), 0.0);
+      float NdotH = max(dot(N, H), 0.0);
+      float h2 = NdotH * NdotH;
+      float h4 = h2 * h2;
+      float h8 = h4 * h4;
+      float spec = (h8 * h8) * mix(0.04, 0.20, trailGroove) * NdotL;
+
+      vec3 snowAlbedo = vec3(0.915, 0.922, 0.935);
+      float grooveShade = clamp(trailGroove * 0.55 + max(-trailProf, 0.0) * 0.22, 0.0, 1.0);
+      snowAlbedo *= mix(vec3(1.0), vec3(0.84, 0.88, 0.93), grooveShade * 0.48);
+      snowAlbedo *= (1.0 + clamp(max(trailProf, 0.0), 0.0, 1.0) * 0.02);
+
+      vec3 hemiIrr = mix(uHemiGnd, uHemiSky, 0.5 * N.y + 0.5);
+      vec3 lit = snowAlbedo * ((hemiIrr + uFillLight * NdotF + uSunLight * (NdotL * treeShadow)) * 0.3183099)
+               + uSunLight * (spec * treeShadow * 0.3183099);
+
+      float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vViewDist * vViewDist);
+      vec3 finalRgb = mix(lit, uFogColor, clamp(fogFactor, 0.0, 1.0));
+
+      gl_FragColor = vec4(finalRgb, trailAlpha * (1.0 - 0.85 * fogFactor));
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }
+  `;
+}
+
+export function buildSkiTrails(isMobile = false, sampleTerrainY = null, sampleTerrainNormal = null, shadowCtrl = null) {
   const maxQuads = isMobile ? 2200 : 5200;
   const maxVerts = maxQuads * 4;
   const maxIndices = maxQuads * 6;
@@ -139,6 +325,16 @@ export function buildSkiTrails(isMobile = false, sampleTerrainY = null, sampleTe
 
   const uTime = { value: 0 };
   const uLife = { value: 6.5 };
+  const sharedLightUniforms = {
+    uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.4).normalize() },
+    uSunLight: { value: new THREE.Color('#ffefd6').multiplyScalar(2.6) },
+    uHemiSky: { value: new THREE.Color('#b8d1eb').multiplyScalar(1.14) },
+    uHemiGnd: { value: new THREE.Color('#dfe6ee').multiplyScalar(1.14) },
+    uFillDir: { value: FILL_LIGHT_DIR.clone() },
+    uFillLight: { value: new THREE.Color('#cfddf0').multiplyScalar(0.40) },
+    uFogColor: { value: new THREE.Color('#d2e2f2') },
+    uFogDensity: { value: 0.00068 },
+  };
 
   const mat = new THREE.ShaderMaterial({
     vertexShader: TRAIL_VERTEX_SHADER,
@@ -146,9 +342,7 @@ export function buildSkiTrails(isMobile = false, sampleTerrainY = null, sampleTe
     uniforms: {
       uTime,
       uLife,
-      uFogColor: { value: new THREE.Color('#d6e3ef') },
-      uFogDensity: { value: 0.00072 },
-      uTint: { value: new THREE.Color('#ffffff') },
+      ...sharedLightUniforms,
     },
     transparent: false,
     blending: THREE.CustomBlending,
@@ -160,16 +354,30 @@ export function buildSkiTrails(isMobile = false, sampleTerrainY = null, sampleTe
     blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
     depthTest: true,
     depthWrite: false,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
+    toneMapped: true,
   });
 
-  const highCarveMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    roughness: 0.42,
-    metalness: 0.02,
+  const sharedShadowUniforms = shadowCtrl ? shadowCtrl.getSharedUniforms() : null;
+  const staticShadowGlsl = shadowCtrl
+    ? shadowCtrl.getStaticShadowFragGlsl()
+    : `varying vec4 vStaticTreeShadowCoord;\nfloat getStaticTreeShadow(vec4 c) { return 1.0; }`;
+
+  const highCarveMat = new THREE.ShaderMaterial({
+    vertexShader: HIGH_TRAIL_VERTEX_SHADER,
+    fragmentShader: buildHighTrailFragmentShader(staticShadowGlsl),
+    uniforms: {
+      uTime,
+      uLife,
+      ...sharedLightUniforms,
+      uStaticTreeShadowMap: sharedShadowUniforms ? sharedShadowUniforms.uStaticTreeShadowMap : { value: null },
+      uStaticTreeShadowMatrix: sharedShadowUniforms ? sharedShadowUniforms.uStaticTreeShadowMatrix : { value: new THREE.Matrix4() },
+      uStaticTreeShadowStrength: sharedShadowUniforms ? sharedShadowUniforms.uStaticTreeShadowStrength : { value: 0.0 },
+      uStaticTreeShadowBias: { value: -0.00015 },
+    },
     transparent: false,
     blending: THREE.CustomBlending,
     blendEquation: THREE.AddEquation,
@@ -180,157 +388,17 @@ export function buildSkiTrails(isMobile = false, sampleTerrainY = null, sampleTe
     blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
     depthTest: true,
     depthWrite: false,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
+    toneMapped: true,
   });
-  highCarveMat.customProgramCacheKey = () => 'ski_trail_carve_high_v2';
-  highCarveMat.onBeforeCompile = (shader) => {
-    shader.uniforms.uTime = uTime;
-    shader.uniforms.uLife = uLife;
-
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        attribute vec2 aUvW;
-        attribute float aBirth;
-        attribute float aAlpha;
-        attribute float aMode;
-        attribute float aSlip;
-        attribute vec2 aRight;
-        varying vec2 vUvW;
-        varying float vBirth;
-        varying float vAlpha;
-        varying float vMode;
-        varying float vSlip;
-        varying vec3 vRightView;
-        varying float vTrailViewDist;`
-      )
-      .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-        vUvW = aUvW;
-        vBirth = aBirth;
-        vAlpha = aAlpha;
-        vMode = aMode;
-        vSlip = aSlip;
-        vRightView = normalMatrix * vec3(aRight.x, 0.0, aRight.y);
-        vTrailViewDist = -(modelViewMatrix * vec4(transformed, 1.0)).z;`
-      );
-
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-        uniform float uTime;
-        uniform float uLife;
-        varying vec2 vUvW;
-        varying float vBirth;
-        varying float vAlpha;
-        varying float vMode;
-        varying float vSlip;
-        varying vec3 vRightView;
-        varying float vTrailViewDist;
-
-        // Compact-support groove-and-berm polynomial matching snowCarveShader.js -> vec3(prof, dProf_du, groove)
-        vec3 evalTrailCarveGroove(float u, float center, float hw) {
-          float d = (u - center) / hw;
-          float d2 = d * d;
-          float u2 = d2 * 0.3333333;
-          if (u2 >= 1.0) return vec3(0.0);
-          float q = 1.0 - u2;
-          float prof = (4.5 * u2 - 1.0) * q * q;
-          float dProf = q * (6.5 - 13.5 * u2) * (2.0 * d) / (3.0 * hw);
-          float gq = max(0.0, 1.0 - d2 * 0.85);
-          return vec3(prof, dProf, gq * gq);
-        }`
-      )
-      .replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-        float age = uTime - vBirth;
-        if (age < -0.01 || age > uLife || vAlpha <= 0.001) {
-          discard;
-        }
-        float fade = 1.0 - smoothstep(0.8, uLife, max(age, 0.0));
-        float s = clamp(vSlip, 0.0, 1.0);
-        float u = vUvW.x / max(vUvW.y, 1e-4);
-
-        // Ski mode (vMode < 0.5): twin grooves + skidded swath when canted
-        float skiSep = mix(0.20, 0.14, s);
-        float skiHw = mix(0.105, 0.155, s);
-        vec3 gL = evalTrailCarveGroove(u, 0.5 - skiSep, skiHw);
-        vec3 gR = evalTrailCarveGroove(u, 0.5 + skiSep, skiHw);
-        float skiProf = gL.x + gR.x;
-        float skiDProf = gL.y + gR.y;
-        float skiGroove = max(gL.z, gR.z);
-        float swathW = smoothstep(0.12, 0.68, s) * 0.72;
-        if (swathW > 0.005) {
-          vec3 gS = evalTrailCarveGroove(u, 0.5, mix(0.18, 0.26, s));
-          skiProf = mix(skiProf, skiProf + gS.x * 0.55, swathW);
-          skiDProf = mix(skiDProf, skiDProf + gS.y * 0.55, swathW);
-          skiGroove = max(skiGroove, gS.z * swathW);
-        }
-
-        // Snowboard mode (vMode >= 0.5): single carve groove widening on skid
-        vec3 snbG = evalTrailCarveGroove(u, 0.5, mix(0.165, 0.26, s));
-
-        float isSnb = step(0.5, vMode);
-        float trailProf = mix(skiProf, snbG.x, isSnb);
-        float trailDProf = mix(skiDProf, snbG.y, isSnb);
-        float trailGroove = mix(skiGroove, snbG.z, isSnb);
-        float trailDepthScale = mix(0.018, 0.026, isSnb);
-
-        // Smooth C1 coverage envelope so both grooves and raised berms fade cleanly to 0 at ribbon edges
-        float trailEnv = smoothstep(0.0, 0.30, max(trailGroove, abs(trailProf) * 1.9));
-        float distFade = smoothstep(85.0, 14.0, vTrailViewDist);
-        float trailAlpha = clamp(trailEnv * fade * min(1.0, vAlpha * 1.45) * mix(0.45, 1.0, distFade), 0.0, 0.94);
-        if (trailAlpha < 0.01) {
-          discard;
-        }
-
-        // Exact same snow albedo + cool groove AO + berm crown lift as materials.js
-        vec3 snowCol = vec3(0.985, 0.99, 1.0);
-        float grooveShade = clamp(trailGroove * 0.65 + max(-trailProf, 0.0) * 0.42, 0.0, 1.0);
-        float crownBright = clamp(max(trailProf, 0.0), 0.0, 1.0);
-        snowCol *= mix(vec3(1.0), vec3(0.91, 0.94, 0.985), grooveShade * 0.55);
-        snowCol *= (1.0 + crownBright * 0.025);
-        diffuseColor.rgb = snowCol;
-        diffuseColor.a = trailAlpha;`
-      )
-      .replace(
-        '#include <normal_fragment_maps>',
-        `#include <normal_fragment_maps>
-        vec3 rView = vRightView;
-        rView -= normal * dot(rView, normal);
-        float rLen2 = dot(rView, rView);
-        if (rLen2 > 1e-6) {
-          rView *= inversesqrt(rLen2);
-          float rawTilt = trailDProf * trailDepthScale * clamp(vAlpha * 1.25, 0.35, 1.0) * fade;
-          float tilt = rawTilt / (1.0 + 0.55 * abs(rawTilt));
-          normal = normalize(normal - rView * tilt);
-        }`
-      )
-      .replace(
-        '#include <roughnessmap_fragment>',
-        `#include <roughnessmap_fragment>
-        float winterRough = 0.42;
-        float carveRough = mix(winterRough, 0.28, clamp(trailGroove * 0.75, 0.0, 1.0));
-        carveRough = mix(carveRough, 0.78, clamp(max(trailProf, 0.0) * 0.65, 0.0, 1.0));
-        roughnessFactor = carveRough;`
-      )
-      .replace(
-        '#include <opaque_fragment>',
-        `gl_FragColor = vec4( outgoingLight, trailAlpha );`
-      );
-  };
 
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = 'CarvedSkiTrails';
   mesh.frustumCulled = false;
-  mesh.renderOrder = -1;
+  mesh.renderOrder = 2;
 
   let cursor = 0;
   let dirtyStart = -1;
@@ -553,16 +621,32 @@ export function buildSkiTrails(isMobile = false, sampleTerrainY = null, sampleTe
     }
   }
 
-  function setTimeColors(fogColor, tintColor) {
-    if (fogColor) mat.uniforms.uFogColor.value.copy(fogColor);
-    if (tintColor) mat.uniforms.uTint.value.copy(tintColor);
+  function setTimeColors(fogColor) {
+    if (fogColor) {
+      sharedLightUniforms.uFogColor.value.copy(fogColor);
+    }
+  }
+
+  function setLighting(tod) {
+    if (!tod) return;
+    if (tod.lightDir) sharedLightUniforms.uSunDir.value.copy(tod.lightDir).normalize();
+    if (tod.sunColor) {
+      sharedLightUniforms.uSunLight.value.copy(tod.sunColor).multiplyScalar(Number.isFinite(tod.sunIntensity) ? tod.sunIntensity : 1.0);
+    }
+    const hemiI = Number.isFinite(tod.hemiIntensity) ? tod.hemiIntensity : 1.0;
+    if (tod.hemiSkyColor) sharedLightUniforms.uHemiSky.value.copy(tod.hemiSkyColor).multiplyScalar(hemiI);
+    if (tod.hemiGroundColor) sharedLightUniforms.uHemiGnd.value.copy(tod.hemiGroundColor).multiplyScalar(hemiI);
+    if (tod.fillColor) {
+      sharedLightUniforms.uFillLight.value.copy(tod.fillColor).multiplyScalar(Number.isFinite(tod.fillIntensity) ? tod.fillIntensity : 0.0);
+    }
+    if (tod.fogColor) sharedLightUniforms.uFogColor.value.copy(tod.fogColor);
   }
 
   function setHighGraphics(enabled) {
     const next = Boolean(enabled);
     mesh.material = next ? highCarveMat : mat;
-    mesh.receiveShadow = next;
+    mesh.receiveShadow = false;
   }
 
-  return { mesh, highMaterial: highCarveMat, addTrailSegment, update, setTimeColors, setHighGraphics };
+  return { mesh, highMaterial: highCarveMat, addTrailSegment, update, setTimeColors, setLighting, setHighGraphics };
 }

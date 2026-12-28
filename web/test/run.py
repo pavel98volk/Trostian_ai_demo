@@ -70,7 +70,7 @@ def main() -> None:
     parser.add_argument("--build", action="store_true", help="Build web/dist before running suites (auto-enabled for --performance).")
     # Performance pass-through options
     parser.add_argument("--modes", type=str, default="low,mid,high", help="Comma-separated graphics modes (low,mid,high).")
-    parser.add_argument("--profile", type=str, default="desktop", choices=("desktop", "mobile", "both"))
+    parser.add_argument("--profile", type=str, default="desktop", choices=("desktop", "mobile", "tablet", "both", "all"))
     parser.add_argument("--gpu", type=str, default="integrated", choices=("integrated", "discrete", "both"))
     parser.add_argument("--headless", action="store_true", help="Run Chromium in headless mode (default: visible window).")
     parser.add_argument("--channel", type=str, default="chrome", choices=("chrome", "chromium"))

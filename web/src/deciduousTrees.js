@@ -547,7 +547,8 @@ export function createDeciduousMaterials(atlasTex) {
         varying vec2 vDecidUv;
         varying float vDecidLocalY;
         varying vec3 vDecidWorldPos;
-        varying float vTreeSeed;`
+        varying float vTreeSeed;
+        varying float vAlphaThresh;`
       )
       .replace(
         '#include <begin_vertex>',
@@ -563,7 +564,8 @@ export function createDeciduousMaterials(atlasTex) {
           vTreeSeed = 0.5;
         #endif
         decidWorld = modelMatrix * decidWorld;
-        vDecidWorldPos = decidWorld.xyz;`
+        vDecidWorldPos = decidWorld.xyz;
+        vAlphaThresh = mix(0.45, 0.34, smoothstep(25.0, 105.0, -(viewMatrix * decidWorld).z));`
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -577,6 +579,7 @@ export function createDeciduousMaterials(atlasTex) {
         varying float vDecidLocalY;
         varying vec3 vDecidWorldPos;
         varying float vTreeSeed;
+        varying float vAlphaThresh;
 
         ${SNOW_SQ_HASH_GLSL}`
       )
@@ -593,8 +596,7 @@ export function createDeciduousMaterials(atlasTex) {
         vec4 dm = texture2D(uDecidAtlas, vDecidUv);
         float leafGrow = smoothstep(0.28, 0.88, uSummerT);
         float coverage = mix(dm.r, max(dm.r, dm.g * leafGrow), leafGrow);
-        float alphaThresh = mix(0.45, 0.34, smoothstep(25.0, 105.0, length(vViewPosition)));
-        if (coverage < alphaThresh) discard;
+        if (coverage < vAlphaThresh) discard;
 
         // Winter palette: desaturated, slightly brighter dark grey-brown bark & twigs (~18% birch trunks)
         float isBirch = step(0.82, vTreeSeed);
@@ -645,7 +647,8 @@ export function createDeciduousMaterials(atlasTex) {
         uniform float uTreeScale;
         varying float vDecidLocalY;
         varying vec3 vDecidWorldPos;
-        varying float vTreeSeed;`
+        varying float vTreeSeed;
+        varying float vElevT;`
       )
       .replace(
         '#include <begin_vertex>',
@@ -660,7 +663,8 @@ export function createDeciduousMaterials(atlasTex) {
           vTreeSeed = 0.5;
         #endif
         decidWorld = modelMatrix * decidWorld;
-        vDecidWorldPos = decidWorld.xyz;`
+        vDecidWorldPos = decidWorld.xyz;
+        vElevT = smoothstep(${SNOW_ELEV_MIN_Y}.0, ${SNOW_ELEV_MAX_Y}.0, decidWorld.y);`
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -672,6 +676,7 @@ export function createDeciduousMaterials(atlasTex) {
         varying float vDecidLocalY;
         varying vec3 vDecidWorldPos;
         varying float vTreeSeed;
+        varying float vElevT;
 
         ${SNOW_SQ_HASH_GLSL}`
       )
@@ -679,7 +684,8 @@ export function createDeciduousMaterials(atlasTex) {
         '#include <color_fragment>',
         `#include <color_fragment>
         float leafGrow = smoothstep(0.28, 0.88, uSummerT);
-        float sqH = snowSqHash3(floor(vDecidWorldPos * 10.5));
+        vec3 sqCell = floor(vDecidWorldPos * 10.5);
+        float sqH = snowSqHash3(sqCell);
         float crownT = smoothstep(0.16, 0.88, vDecidLocalY);
 
         // Winter mottled desaturated dark grey-brown matching near card reflectance
@@ -690,12 +696,11 @@ export function createDeciduousMaterials(atlasTex) {
         winterCol = mix(winterCol, vec3(0.36, 0.37, 0.39), 0.28 * uTreeSnow * crownT);
 
         if (uTreeSnow > 0.001) {
-          float elevT = smoothstep(${SNOW_ELEV_MIN_Y}.0, ${SNOW_ELEV_MAX_Y}.0, vDecidWorldPos.y);
           float baseThresh = vDecidLocalY > 0.34 ? mix(0.84, 0.66, crownT) : 0.96;
           float summitThresh = vDecidLocalY > 0.34 ? mix(0.68, 0.42, crownT) : 0.88;
-          float thresh = mix(baseThresh, summitThresh, elevT);
+          float thresh = mix(baseThresh, summitThresh, vElevT);
           float isSnow = step(thresh, sqH);
-          float sqAlpha = mix(0.68, 1.0, snowSqHash3(floor(vDecidWorldPos * 10.5) + vec3(19.3, 7.1, 31.7)));
+          float sqAlpha = mix(0.68, 1.0, snowSqHash3(sqCell + vec3(19.3, 7.1, 31.7)));
           vec3 snowCol = mix(vec3(0.83, 0.89, 0.96), vec3(0.97, 0.985, 1.0), fract(sqH * 11.3));
           winterCol = mix(winterCol, snowCol, isSnow * sqAlpha * uTreeSnow);
         }
