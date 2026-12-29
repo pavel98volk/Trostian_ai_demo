@@ -1,7 +1,7 @@
-/* empty css               */function a(){return new Promise(d=>{const i=document.createElement("div");i.className="editor-chooser-header",i.innerHTML=`
+/* empty css               */function m({allowCancel:c=!1,signal:t=null}={}){return new Promise(d=>{if(t!=null&&t.aborted){d(null);return}const i=document.createElement("div");i.className="editor-chooser-header",i.innerHTML=`
       <span class="editor-chooser-brand">Trostian Diorama Editor</span>
       <a class="editor-chooser-back" href="./">Back to Diorama</a>
-    `;const e=document.createElement("div");e.className="editor-chooser",e.setAttribute("role","dialog"),e.setAttribute("aria-label","Choose Editor Mode");const o=document.createElement("button");o.type="button",o.className="editor-choice editor-choice-houses",o.innerHTML=`
+    `;const a=i.querySelector(".editor-chooser-back"),e=document.createElement("div");e.className="editor-chooser",e.setAttribute("role","dialog"),e.setAttribute("aria-label","Choose Editor Mode");const r=document.createElement("button");r.type="button",r.className="editor-choice editor-choice-houses",r.innerHTML=`
       <div class="editor-choice-icon" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
           <path d="M3 10.5L12 3l9 7.5" />
@@ -14,7 +14,7 @@
         Place and edit 3D huts and ski lift pylons on the mountain, then export <code>houses.json</code> and <code>lifts_sim.json</code>.
       </p>
       <span class="editor-choice-cta">Open Houses &amp; Lifts Editor</span>
-    `;const t=document.createElement("button");t.type="button",t.className="editor-choice editor-choice-popups",t.innerHTML=`
+    `;const n=document.createElement("button");n.type="button",n.className="editor-choice editor-choice-popups",n.innerHTML=`
       <div class="editor-choice-icon" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
           <path d="M21 12a8 8 0 0 1-8 8H5l-2 2 1-4.5A8 8 0 1 1 21 12z" />
@@ -27,4 +27,4 @@
         Right-click houses, lifts, or terrain to edit rich HTML info popups with live preview and export <code>info_bubbles.json</code>.
       </p>
       <span class="editor-choice-cta">Open Popups Editor</span>
-    `,e.appendChild(o),e.appendChild(t),document.body.appendChild(e),document.body.appendChild(i);let s=!1;const n=r=>{s||(s=!0,e.classList.add("is-leaving"),i.remove(),window.setTimeout(()=>{e.remove(),d(r)},220))};o.addEventListener("click",()=>n("houses")),t.addEventListener("click",()=>n("popups"))})}export{a as showEditorChooser};
+    `,e.appendChild(r),e.appendChild(n),document.body.appendChild(e),document.body.appendChild(i);let l=!1;const p=()=>s(null,{immediate:!0}),u=o=>{c&&o.key==="Escape"&&(o.preventDefault(),o.stopImmediatePropagation(),s(null))},s=(o,{immediate:h=!1}={})=>{if(!l){if(l=!0,window.removeEventListener("keydown",u,!0),t&&t.removeEventListener("abort",p),i.remove(),h){e.remove(),d(o);return}e.classList.add("is-leaving"),window.setTimeout(()=>{e.remove(),d(o)},220)}};t&&t.addEventListener("abort",p,{once:!0}),c&&a&&a.addEventListener("click",o=>{o.preventDefault(),s(null)}),window.addEventListener("keydown",u,!0),r.addEventListener("click",()=>s("houses")),n.addEventListener("click",()=>s("popups"))})}export{m as showEditorChooser};
