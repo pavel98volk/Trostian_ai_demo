@@ -228,6 +228,7 @@ export function createHud({
   getFollowingMedic = () => false,
   getFollowedSkierId,
   isModalOpen = () => false,
+  shouldIgnoreShortcuts = () => false,
   onSelectViewMode,
   onTimeChange,
   onToggleDof,
@@ -257,7 +258,9 @@ export function createHud({
   const menuFollowDogBtn = document.querySelector('#menu-dropdown [data-action="follow-dog"]');
   const menuFollowMedicBtn = document.querySelector('#menu-dropdown [data-action="follow-medic"]');
   const menuSwitchSeasonBtn = document.querySelector('#menu-dropdown [data-action="switch-season"]');
-  const menuOpenEditorLink = document.querySelector('#menu-dropdown [data-action="open-editor"]');
+  const menuExtensionsEl = document.getElementById('menu-extensions');
+  const extensionTopBarSlot = document.getElementById('extension-topbar-slot');
+  const extensionUiRoot = document.getElementById('extension-ui-root');
   const weatherOptionsEl = document.getElementById('weather-options');
   const weatherOptions = Array.from(document.querySelectorAll('#weather-options .weather-opt'));
   const graphicsSlider = document.getElementById('graphics-slider');
@@ -396,10 +399,13 @@ export function createHud({
     }
   }
 
+  let currentDofActive = false;
+
   function setDofActive(enabled) {
-    if (!dofToggleBtn) return;
-    dofToggleBtn.classList.toggle('is-active', Boolean(enabled));
-    dofToggleBtn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+    currentDofActive = Boolean(enabled);
+    if (!dofToggleBtn || dofClickOverride) return;
+    dofToggleBtn.classList.toggle('is-active', currentDofActive);
+    dofToggleBtn.setAttribute('aria-pressed', currentDofActive ? 'true' : 'false');
   }
 
   function setSpeedScale(scale, fastScale = 10) {
@@ -576,13 +582,145 @@ export function createHud({
     });
   }
 
+  let dofBtnSnapshot = null;
+  let dofClickOverride = null;
+
+  const EXT_POLICY_CLASSES = [
+    'ext-hide-dof',
+    'ext-keep-dof-in-map',
+    'ext-hide-speed',
+    'ext-hide-mode-slider',
+    'ext-hide-time-slider',
+    'ext-hide-follow-pill',
+    'ext-hide-menu',
+    'ext-hide-mode-follow',
+    'ext-hide-menu-dog',
+    'ext-hide-menu-medic',
+    'ext-hide-menu-season',
+  ];
+
+  function applyExtensionUiPolicy(policy = null) {
+    const cls = document.body.classList;
+    for (let i = 0; i < EXT_POLICY_CLASSES.length; i++) {
+      cls.remove(EXT_POLICY_CLASSES[i]);
+    }
+    if (dofBtnSnapshot && dofToggleBtn) {
+      dofToggleBtn.innerHTML = dofBtnSnapshot.innerHTML;
+      if (dofBtnSnapshot.ariaLabel !== null) dofToggleBtn.setAttribute('aria-label', dofBtnSnapshot.ariaLabel);
+      else dofToggleBtn.removeAttribute('aria-label');
+      if (dofBtnSnapshot.title !== null) dofToggleBtn.setAttribute('title', dofBtnSnapshot.title);
+      else dofToggleBtn.removeAttribute('title');
+      dofToggleBtn.classList.toggle('is-active', currentDofActive);
+      dofToggleBtn.setAttribute('aria-pressed', currentDofActive ? 'true' : 'false');
+      dofBtnSnapshot = null;
+    }
+    dofClickOverride = null;
+
+    if (policy) {
+      const hides = Array.isArray(policy.hide) ? policy.hide : [];
+      for (let i = 0; i < hides.length; i++) {
+        const key = hides[i];
+        if (key === 'info-bubbles') continue;
+        const clsName = `ext-hide-${key}`;
+        if (EXT_POLICY_CLASSES.includes(clsName)) {
+          cls.add(clsName);
+        }
+      }
+      if (policy.keepDofInMap) {
+        cls.add('ext-keep-dof-in-map');
+      }
+      if (policy.dofButtonOverride && dofToggleBtn) {
+        dofBtnSnapshot = {
+          innerHTML: dofToggleBtn.innerHTML,
+          ariaLabel: dofToggleBtn.getAttribute('aria-label'),
+          title: dofToggleBtn.getAttribute('title'),
+        };
+        const ov = policy.dofButtonOverride;
+        if (ov.ariaLabel) dofToggleBtn.setAttribute('aria-label', ov.ariaLabel);
+        if (ov.title) dofToggleBtn.setAttribute('title', ov.title);
+        dofToggleBtn.removeAttribute('aria-pressed');
+        dofToggleBtn.classList.remove('is-active');
+        if (ov.iconSvg) dofToggleBtn.innerHTML = ov.iconSvg;
+        dofClickOverride = typeof ov.onClick === 'function' ? ov.onClick : null;
+      }
+    }
+
+    requestAnimationFrame(() => repositionThumb());
+  }
+
+  let extManifests = [];
+  let extCallbacks = { onActivate: null, onExit: null };
+  let activeExtMeta = null;
+
+  function renderExtensionMenuEntries() {
+    if (!menuExtensionsEl) return;
+    menuExtensionsEl.innerHTML = '';
+
+    if (activeExtMeta) {
+      const exitBtn = document.createElement('button');
+      exitBtn.type = 'button';
+      exitBtn.className = 'menu-item is-exit-extension';
+      exitBtn.setAttribute('role', 'menuitem');
+      exitBtn.setAttribute('data-action', 'exit-extension');
+      exitBtn.innerHTML = `
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+          <polyline points="16 17 21 12 16 7" />
+          <line x1="21" y1="12" x2="9" y2="12" />
+        </svg>
+        <span></span>
+      `;
+      exitBtn.querySelector('span').textContent = `Exit ${activeExtMeta.label}`;
+      exitBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setMenuOpen(false);
+        extCallbacks.onExit?.();
+      });
+      menuExtensionsEl.appendChild(exitBtn);
+    }
+
+    for (let i = 0; i < extManifests.length; i++) {
+      const m = extManifests[i];
+      if (!m?.menu || m.id === activeExtMeta?.id) continue;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'menu-item';
+      btn.setAttribute('role', 'menuitem');
+      btn.setAttribute('data-ext-id', m.id);
+      if (m.menu.iconSvg) {
+        btn.innerHTML = `${m.menu.iconSvg}<span></span>`;
+      } else {
+        btn.innerHTML = '<span></span>';
+      }
+      btn.querySelector('span').textContent = m.menu.label || m.label;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setMenuOpen(false);
+        extCallbacks.onActivate?.(m.id);
+      });
+      menuExtensionsEl.appendChild(btn);
+    }
+  }
+
+  function setExtensionMenuEntries(manifests, { onActivate, onExit } = {}) {
+    extManifests = Array.isArray(manifests) ? manifests : [];
+    extCallbacks = { onActivate, onExit };
+    renderExtensionMenuEntries();
+  }
+
+  function setActiveExtension(meta) {
+    activeExtMeta = meta || null;
+    renderExtensionMenuEntries();
+  }
+
   // DoF toggle button & Map North compass button
   if (dofToggleBtn) {
     dofToggleBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
     dofToggleBtn.addEventListener('pointerup', (e) => e.stopPropagation());
     dofToggleBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      onToggleDof();
+      if (dofClickOverride) dofClickOverride();
+      else onToggleDof();
     });
   }
   if (speedToggleBtn) {
@@ -715,12 +853,6 @@ export function createHud({
       onSwitchSeason();
     });
   }
-  if (menuOpenEditorLink) {
-    menuOpenEditorLink.addEventListener('click', (e) => {
-      e.stopPropagation();
-      setMenuOpen(false);
-    });
-  }
   for (const btn of weatherOptions) {
     btn.addEventListener('pointerdown', (e) => e.stopPropagation());
     btn.addEventListener('click', (e) => {
@@ -795,8 +927,11 @@ export function createHud({
   });
 
   window.addEventListener('keydown', (e) => {
-    if (uiHidden || isModalOpen()) return;
-    if (document.activeElement?.closest('input, textarea, select, [contenteditable="true"], .ql-editor')) {
+    if (uiHidden || isModalOpen() || shouldIgnoreShortcuts()) return;
+    if (
+      document.activeElement?.isContentEditable ||
+      document.activeElement?.closest('input, textarea, select, [contenteditable="true"]')
+    ) {
       return;
     }
     if (e.key === 'Escape' && (menuOpen || locationsMenuOpen)) {
@@ -863,5 +998,10 @@ export function createHud({
     setFpsText,
     setMapModeActive,
     setCompassAngle,
+    applyExtensionUiPolicy,
+    setExtensionMenuEntries,
+    setActiveExtension,
+    getExtensionTopBarSlot: () => extensionTopBarSlot,
+    getExtensionUiRoot: () => extensionUiRoot,
   };
 }

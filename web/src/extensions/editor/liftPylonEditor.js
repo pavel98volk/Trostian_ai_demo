@@ -18,7 +18,7 @@ import {
   setLiftTypePreset,
   syncLiftGeometryFromPylons,
   UNIT_PER_M,
-} from '../liftPylonsConfig.js';
+} from '../../liftPylonsConfig.js';
 
 function round2(n) {
   return Math.round((Number(n) || 0) * 100) / 100;

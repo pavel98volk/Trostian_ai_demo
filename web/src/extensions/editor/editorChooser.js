@@ -2,16 +2,22 @@ import './editor.css';
 
 /**
  * Displays the fullscreen split-screen editor chooser (`houses` vs `popups`).
- * Resolves with the chosen editor kind before any editor-specific JS/libs are loaded.
+ * Resolves with the chosen editor kind (or `null` if cancelled when `allowCancel` is true)
+ * before any editor-specific JS/libs are loaded.
  */
-export function showEditorChooser() {
+export function showEditorChooser({ allowCancel = false, signal = null } = {}) {
   return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve(null);
+      return;
+    }
     const header = document.createElement('div');
     header.className = 'editor-chooser-header';
     header.innerHTML = `
       <span class="editor-chooser-brand">Trostian Diorama Editor</span>
       <a class="editor-chooser-back" href="./">Back to Diorama</a>
     `;
+    const backLink = header.querySelector('.editor-chooser-back');
 
     const root = document.createElement('div');
     root.className = 'editor-chooser';
@@ -60,16 +66,42 @@ export function showEditorChooser() {
     document.body.appendChild(header);
 
     let chosen = false;
-    const choose = (kind) => {
+    const onAbort = () => choose(null, { immediate: true });
+    const onKeyDown = (e) => {
+      if (allowCancel && e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        choose(null);
+      }
+    };
+    const choose = (kind, { immediate = false } = {}) => {
       if (chosen) return;
       chosen = true;
-      root.classList.add('is-leaving');
+      window.removeEventListener('keydown', onKeyDown, true);
+      if (signal) signal.removeEventListener('abort', onAbort);
       header.remove();
+      if (immediate) {
+        root.remove();
+        resolve(kind);
+        return;
+      }
+      root.classList.add('is-leaving');
       window.setTimeout(() => {
         root.remove();
         resolve(kind);
       }, 220);
     };
+
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    if (allowCancel && backLink) {
+      backLink.addEventListener('click', (e) => {
+        e.preventDefault();
+        choose(null);
+      });
+    }
+    window.addEventListener('keydown', onKeyDown, true);
 
     housesBtn.addEventListener('click', () => choose('houses'));
     popupsBtn.addEventListener('click', () => choose('popups'));

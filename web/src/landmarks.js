@@ -136,12 +136,9 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
   const woodGeos = [];
   const darkGeos = [];
   const snowRoofGeos = [];
-  const windowGeos = [];
-  const hutVertRanges = [];
   const towerGeos = [];
   const antennaGeos = [];
   const carGeos = [];
-  const chimneyOrigins = [];
 
   const qRot = new THREE.Quaternion();
   const sOne = new THREE.Vector3(1, 1, 1);
@@ -149,34 +146,15 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
   const vPos = new THREE.Vector3();
   const eul = new THREE.Euler();
 
-  const huts = opts.skipHouses ? [] : (opts.houses || []);
-  const houseTargets = { woodGeos, darkGeos, snowRoofGeos, windowGeos, chimneyOrigins };
+  const housesGroup = new THREE.Group();
+  housesGroup.name = 'StaticHouses';
+  group.add(housesGroup);
+
   const countVerts = (arr) => {
     let s = 0;
     for (let k = 0; k < arr.length; k++) s += arr[k].attributes.position.count;
     return s;
   };
-  for (let hutIdx = 0; hutIdx < huts.length; hutIdx++) {
-    const wStart = enableExpHutBreak ? countVerts(woodGeos) : 0;
-    const dStart = enableExpHutBreak ? countVerts(darkGeos) : 0;
-    const sStart = enableExpHutBreak ? countVerts(snowRoofGeos) : 0;
-    const winStart = enableExpHutBreak ? countVerts(windowGeos) : 0;
-    try {
-      appendHouseGeometry(huts[hutIdx], hutIdx, houseTargets, {
-        localOrigin: false,
-        sampleTerrainY,
-      });
-    } finally {
-      if (enableExpHutBreak) {
-        hutVertRanges[hutIdx] = {
-          wood: [wStart, countVerts(woodGeos)],
-          dark: [dStart, countVerts(darkGeos)],
-          snow: [sStart, countVerts(snowRoofGeos)],
-          win: [winStart, countVerts(windowGeos)],
-        };
-      }
-    }
-  }
 
   // Boarding platform centered on 12-та станція chairlift pole with world-space square snow shader
   const midSt = landmarksData.mid_station;
@@ -372,57 +350,45 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
     sampleTerrainY
   );
 
-  // Build merged static meshes
-  let woodMesh = null;
+  // Shared materials reused across both static houses and non-house landmarks
+  const woodMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.86,
+    metalness: 0.02,
+  });
+  const darkMat = new THREE.MeshStandardMaterial({
+    color: 0x2d2926,
+    roughness: 0.88,
+    metalness: 0.12,
+  });
+  const snowRoofMat = new THREE.MeshStandardMaterial({
+    color: 0xf1f6fc,
+    roughness: 0.62,
+    metalness: 0.02,
+  });
+
+  // Build merged static meshes for non-house landmarks (bridge, cars)
   if (woodGeos.length > 0) {
-    const woodMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      roughness: 0.86,
-      metalness: 0.02,
-    });
-    woodMesh = new THREE.Mesh(mergeColoredGeometriesList(woodGeos), woodMat);
-    woodMesh.castShadow = true;
-    woodMesh.receiveShadow = true;
-    group.add(woodMesh);
+    const bridgeWoodMesh = new THREE.Mesh(mergeColoredGeometriesList(woodGeos), woodMat);
+    bridgeWoodMesh.castShadow = true;
+    bridgeWoodMesh.receiveShadow = true;
+    group.add(bridgeWoodMesh);
   }
 
-  let darkMat = null;
-  let darkMesh = null;
   if (darkGeos.length > 0) {
-    darkMat = new THREE.MeshStandardMaterial({
-      color: 0x2d2926,
-      roughness: 0.88,
-      metalness: 0.12,
-    });
-    darkMesh = new THREE.Mesh(mergeGeometriesList(darkGeos), darkMat);
-    darkMesh.castShadow = true;
-    darkMesh.receiveShadow = true;
-    group.add(darkMesh);
+    const landmarkDarkMesh = new THREE.Mesh(mergeGeometriesList(darkGeos), darkMat);
+    landmarkDarkMesh.castShadow = true;
+    landmarkDarkMesh.receiveShadow = true;
+    group.add(landmarkDarkMesh);
   }
 
-  let snowRoofMesh = null;
+  let landmarkSnowRoofMesh = null;
   if (snowRoofGeos.length > 0) {
-    const snowRoofMat = new THREE.MeshStandardMaterial({
-      color: 0xf1f6fc,
-      roughness: 0.62,
-      metalness: 0.02,
-    });
-    snowRoofMesh = new THREE.Mesh(mergeGeometriesList(snowRoofGeos), snowRoofMat);
-    snowRoofMesh.castShadow = true;
-    snowRoofMesh.receiveShadow = true;
-    group.add(snowRoofMesh);
-  }
-
-  let windowMat = null;
-  let setWindowNightGlow = null;
-  let windowMesh = null;
-  if (windowGeos.length > 0) {
-    const winMatCtrl = createBuildingWindowMaterial();
-    windowMat = winMatCtrl.mat;
-    setWindowNightGlow = winMatCtrl.setNightGlow;
-    windowMesh = new THREE.Mesh(mergeWindowGeometriesList(windowGeos), windowMat);
-    group.add(windowMesh);
+    landmarkSnowRoofMesh = new THREE.Mesh(mergeGeometriesList(snowRoofGeos), snowRoofMat);
+    landmarkSnowRoofMesh.castShadow = true;
+    landmarkSnowRoofMesh.receiveShadow = true;
+    group.add(landmarkSnowRoofMesh);
   }
 
   const radioTowerSnowOpts = {
@@ -495,15 +461,122 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
   }
   group.add(winterCarsGroup);
 
+  let isSummerSeason = false;
+  let smokeEnabled = true;
+  let housesVisible = true;
+  let snowVisible = true;
+  let lastFogColor = new THREE.Color('#d6e3ef');
+  let lastTintColor = new THREE.Color('#ffffff');
+  let lastFogDensity = 0.00112;
+  let lastNightIntensity = null;
+  let lastNightHours = null;
+
+  let houseWoodMesh = null;
+  let houseDarkMesh = null;
+  let houseSnowRoofMesh = null;
+  let houseWindowMesh = null;
+  let setWindowNightGlow = null;
+  let hutVertRanges = [];
   let smokeMat = null;
   let smokeMesh = null;
-  if (chimneyOrigins.length > 0) {
-    const res = buildChimneySmokeMesh(chimneyOrigins);
-    if (res.mesh) {
-      group.add(res.mesh);
-      smokeMesh = res.mesh;
-      smokeMat = res.mat;
+  let housesBuilt = false;
+
+  function syncSmokeVisibility() {
+    if (smokeMesh) smokeMesh.visible = !isSummerSeason && smokeEnabled && housesVisible;
+  }
+
+  function buildStaticHouses(hutsList, shadowCtrl = null) {
+    if (housesBuilt || !Array.isArray(hutsList) || hutsList.length === 0) return;
+    housesBuilt = true;
+
+    const hWoodGeos = [];
+    const hDarkGeos = [];
+    const hSnowRoofGeos = [];
+    const hWindowGeos = [];
+    const hChimneyOrigins = [];
+    const houseTargets = {
+      woodGeos: hWoodGeos,
+      darkGeos: hDarkGeos,
+      snowRoofGeos: hSnowRoofGeos,
+      windowGeos: hWindowGeos,
+      chimneyOrigins: hChimneyOrigins,
+    };
+
+    for (let hutIdx = 0; hutIdx < hutsList.length; hutIdx++) {
+      const wStart = enableExpHutBreak ? countVerts(hWoodGeos) : 0;
+      const dStart = enableExpHutBreak ? countVerts(hDarkGeos) : 0;
+      const sStart = enableExpHutBreak ? countVerts(hSnowRoofGeos) : 0;
+      const winStart = enableExpHutBreak ? countVerts(hWindowGeos) : 0;
+      try {
+        appendHouseGeometry(hutsList[hutIdx], hutIdx, houseTargets, {
+          localOrigin: false,
+          sampleTerrainY,
+        });
+      } finally {
+        if (enableExpHutBreak) {
+          hutVertRanges[hutIdx] = {
+            wood: [wStart, countVerts(hWoodGeos)],
+            dark: [dStart, countVerts(hDarkGeos)],
+            snow: [sStart, countVerts(hSnowRoofGeos)],
+            win: [winStart, countVerts(hWindowGeos)],
+          };
+        }
+      }
     }
+
+    if (hWoodGeos.length > 0) {
+      houseWoodMesh = new THREE.Mesh(mergeColoredGeometriesList(hWoodGeos), woodMat);
+      houseWoodMesh.castShadow = true;
+      houseWoodMesh.receiveShadow = true;
+      housesGroup.add(houseWoodMesh);
+    }
+    if (hDarkGeos.length > 0) {
+      houseDarkMesh = new THREE.Mesh(mergeGeometriesList(hDarkGeos), darkMat);
+      houseDarkMesh.castShadow = true;
+      houseDarkMesh.receiveShadow = true;
+      housesGroup.add(houseDarkMesh);
+    }
+    if (hSnowRoofGeos.length > 0) {
+      houseSnowRoofMesh = new THREE.Mesh(mergeGeometriesList(hSnowRoofGeos), snowRoofMat);
+      houseSnowRoofMesh.castShadow = true;
+      houseSnowRoofMesh.receiveShadow = true;
+      houseSnowRoofMesh.visible = snowVisible;
+      housesGroup.add(houseSnowRoofMesh);
+    }
+    if (hWindowGeos.length > 0) {
+      const winMatCtrl = createBuildingWindowMaterial();
+      setWindowNightGlow = winMatCtrl.setNightGlow;
+      if (lastNightIntensity !== null) {
+        setWindowNightGlow(lastNightIntensity, lastNightHours);
+      }
+      houseWindowMesh = new THREE.Mesh(mergeWindowGeometriesList(hWindowGeos), winMatCtrl.mat);
+      housesGroup.add(houseWindowMesh);
+    }
+    for (const g of hWoodGeos) g.dispose();
+    for (const g of hDarkGeos) g.dispose();
+    for (const g of hSnowRoofGeos) g.dispose();
+    for (const g of hWindowGeos) g.dispose();
+
+    if (hChimneyOrigins.length > 0) {
+      const res = buildChimneySmokeMesh(hChimneyOrigins);
+      if (res.mesh) {
+        res.mat.uniforms.uFogColor.value.copy(lastFogColor);
+        res.mat.uniforms.uTint.value.copy(lastTintColor);
+        res.mat.uniforms.uFogDensity.value = lastFogDensity;
+        group.add(res.mesh);
+        smokeMesh = res.mesh;
+        smokeMat = res.mat;
+        syncSmokeVisibility();
+      }
+    }
+
+    if (shadowCtrl) {
+      shadowCtrl.attachToScene(housesGroup);
+    }
+  }
+
+  if (!opts.skipHouses && Array.isArray(opts.houses) && opts.houses.length > 0) {
+    buildStaticHouses(opts.houses, null);
   }
 
   function updateLandmarks(elapsedSec) {
@@ -517,12 +590,16 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
   }
 
   function setNightGlow(intensity, hours) {
+    lastNightIntensity = intensity;
+    lastNightHours = hours;
     if (setWindowNightGlow) {
       setWindowNightGlow(intensity, hours);
     }
   }
 
   function setTimeColors(fogColor, tintColor) {
+    if (fogColor) lastFogColor.copy(fogColor);
+    if (tintColor) lastTintColor.copy(tintColor);
     if (smokeMat) {
       if (fogColor) smokeMat.uniforms.uFogColor.value.copy(fogColor);
       if (tintColor) smokeMat.uniforms.uTint.value.copy(tintColor);
@@ -530,21 +607,29 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
   }
 
   function setFogDensity(density) {
-    if (smokeMat && Number.isFinite(density)) {
-      smokeMat.uniforms.uFogDensity.value = density;
+    if (Number.isFinite(density)) {
+      lastFogDensity = density;
+      if (smokeMat) smokeMat.uniforms.uFogDensity.value = density;
     }
   }
 
   function setSnowVisible(visible) {
-    if (snowRoofMesh) snowRoofMesh.visible = Boolean(visible);
-    if (monumentCtrl) monumentCtrl.setSnowVisible(visible);
+    snowVisible = Boolean(visible);
+    if (houseSnowRoofMesh) houseSnowRoofMesh.visible = snowVisible;
+    if (landmarkSnowRoofMesh) landmarkSnowRoofMesh.visible = snowVisible;
+    if (monumentCtrl) monumentCtrl.setSnowVisible(snowVisible);
   }
 
-  let isSummerSeason = false;
-  let smokeEnabled = true;
+  function setHousesVisible(visible) {
+    housesVisible = Boolean(visible);
+    housesGroup.visible = housesVisible;
+    syncSmokeVisibility();
+  }
 
-  function syncSmokeVisibility() {
-    if (smokeMesh) smokeMesh.visible = !isSummerSeason && smokeEnabled;
+  function ensureHousesBuilt(hutsList, shadowCtrl = null) {
+    if (!housesBuilt) {
+      buildStaticHouses(hutsList, shadowCtrl);
+    }
   }
 
   function setSmokeVisible(visible) {
@@ -569,11 +654,23 @@ export function buildLandmarks(landmarksData, metalMat, sampleTerrainY, snowMixU
       posAttr.array.fill(0, pair[0] * 3, pair[1] * 3);
       posAttr.needsUpdate = true;
     };
-    zeroRange(woodMesh, rng.wood);
-    zeroRange(darkMesh, rng.dark);
-    zeroRange(snowRoofMesh, rng.snow);
-    zeroRange(windowMesh, rng.win);
+    zeroRange(houseWoodMesh, rng.wood);
+    zeroRange(houseDarkMesh, rng.dark);
+    zeroRange(houseSnowRoofMesh, rng.snow);
+    zeroRange(houseWindowMesh, rng.win);
   }
 
-  return { group, updateLandmarks, setNightGlow, setTimeColors, setFogDensity, setSnowVisible, setSmokeVisible, setSeason, hideHut };
+  return {
+    group,
+    updateLandmarks,
+    setNightGlow,
+    setTimeColors,
+    setFogDensity,
+    setSnowVisible,
+    setHousesVisible,
+    ensureHousesBuilt,
+    setSmokeVisible,
+    setSeason,
+    hideHut,
+  };
 }

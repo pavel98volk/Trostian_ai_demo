@@ -169,15 +169,46 @@ body.is-map-mode #dof-toggle-btn,
 body.is-map-mode #speed-toggle-btn {
   display: none;
 }
-body.is-editor-mode.is-map-mode #dof-toggle-btn {
+body.ext-hide-dof #dof-toggle-btn {
+  display: none !important;
+}
+body.ext-keep-dof-in-map.is-map-mode #dof-toggle-btn {
   display: inline-flex;
 }
-body.is-editor-mode #speed-toggle-btn,
-body.is-editor-mode #mode-slider .mode-btn[data-mode="follow"],
-body.is-editor-mode #menu-dropdown [data-action="follow-dog"],
-body.is-editor-mode #menu-dropdown [data-action="follow-medic"],
-body.is-editor-mode #menu-dropdown [data-action="open-editor"] {
+body.ext-hide-speed #speed-toggle-btn,
+body.ext-hide-mode-slider #mode-slider,
+body.ext-hide-time-slider #time-slider-wrap,
+body.ext-hide-follow-pill #follow-pill,
+body.ext-hide-menu #menu-wrap,
+body.ext-hide-mode-follow #mode-slider .mode-btn[data-mode="follow"],
+body.ext-hide-menu-dog #menu-dropdown [data-action="follow-dog"],
+body.ext-hide-menu-medic #menu-dropdown [data-action="follow-medic"],
+body.ext-hide-menu-season #menu-dropdown [data-action="switch-season"] {
   display: none !important;
+}
+#extension-topbar-slot {
+  display: inline-flex;
+  align-items: center;
+}
+#extension-topbar-slot:empty {
+  display: none;
+}
+#extension-ui-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 25;
+}
+#menu-extensions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+#menu-extensions:empty {
+  display: none;
+}
+#menu-extensions .menu-item.is-exit-extension {
+  color: #fca5a5;
 }
 #speed-toggle-btn {
   font-size: 11px;

@@ -251,6 +251,7 @@
             </button>
           </div>
         </nav>
+        <div id="extension-topbar-slot" aria-label="Mode Controls"></div>
         <div id="locations-dropdown" role="menu" aria-label="Locations">
           <button class="menu-item" type="button" role="menuitem" data-location="top">Summit</button>
           <button class="menu-item" type="button" role="menuitem" data-location="seat">Chairlift</button>
@@ -291,13 +292,7 @@
               </svg>
               <span id="season-menu-label">Switch to Summer</span>
             </button>
-            <a class="menu-item" role="menuitem" href="./?editor" data-action="open-editor">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M12 20h9" />
-                <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
-              </svg>
-              <span>Editor</span>
-            </a>
+            <div id="menu-extensions" role="none"></div>
             <div class="menu-weather" id="menu-weather">
               <div id="weather-options" class="weather-row" role="radiogroup" aria-label="Weather">
                 <button class="weather-opt is-active" type="button" role="radio" aria-checked="true" aria-label="Clear" title="Clear" data-weather="clear">
@@ -377,6 +372,7 @@
       </div>
       <div id="hud-toast" role="status" aria-live="polite"></div>
     </div>
+    <div id="extension-ui-root"></div>
     <div id="fly-hint" aria-hidden="true"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><kbd>Shift</kbd><kbd>Space</kbd><kbd class="fly-hint-mouse"><svg viewBox="0 0 20 24" width="14" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2A7 7 0 0 0 3 9v1.5h7Z" fill="currentColor" stroke="none" /><rect x="3" y="2" width="14" height="20" rx="7" /><line x1="10" y1="2" x2="10" y2="10.5" /><line x1="3" y1="10.5" x2="17" y2="10.5" /></svg></kbd></div>
     <div id="drag-hint" aria-hidden="true">
       <div class="drag-hint-stage">

@@ -456,6 +456,7 @@ export function createInfoBubbleSystem({
   defaultLocale = 'uk',
   onModalChange = null,
 } = {}) {
+  let enabled = true;
   let currentLocale = locale || defaultLocale || 'uk';
   let fallbackLocale = defaultLocale || 'uk';
   let modalChangeHandler = typeof onModalChange === 'function' ? onModalChange : null;
@@ -1255,7 +1256,28 @@ export function createInfoBubbleSystem({
     return true;
   }
 
+  function setEnabled(next) {
+    const flag = Boolean(next);
+    if (flag === enabled) return;
+    enabled = flag;
+    if (!enabled) {
+      closeModal();
+      for (const entry of bubbles.values()) {
+        if (entry.isOpen) {
+          entry.isOpen = false;
+          entry.el.classList.remove('is-opening');
+        }
+        setDomVisible(entry, false);
+        setMapBadgeVisible(entry, false);
+      }
+      root.style.display = 'none';
+    } else {
+      root.style.display = '';
+    }
+  }
+
   function update(camera, { hidden = false, mapMode = false, dt = 1 / 60 } = {}) {
+    if (!enabled) return;
     camera.updateMatrixWorld();
     const viewW = window.innerWidth;
     const viewH = window.innerHeight;
@@ -1546,6 +1568,7 @@ export function createInfoBubbleSystem({
    * Picks dismissed buildings (exact 3D ray-vs-OBB with screen-space fallback) or dismissed lift poles (exact 3D ray-vs-segment hit).
    */
   function pickBuildingAtClientXY(clientX, clientY, camera, maxPx = 42) {
+    if (!enabled) return null;
     const viewW = window.innerWidth;
     const viewH = window.innerHeight;
     _pickNdc.set((clientX / viewW) * 2 - 1, -(clientY / viewH) * 2 + 1);
@@ -1750,6 +1773,8 @@ export function createInfoBubbleSystem({
     setLocale,
     getLocale: () => currentLocale,
     setDefaultLocale,
+    setEnabled,
+    isEnabled: () => enabled,
     update,
     pickBuildingAtClientXY,
     getBubbleState,

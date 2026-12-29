@@ -1,16 +1,15 @@
 import * as THREE from 'three';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import './editor.css';
-import { buildSingleHouseGroup, createHouseMaterials } from '../houseMeshes.js';
-import { HOUSE_FLAGS } from '../housesConfig.js';
-import { createWoodCloseSvg } from '../infoBubbles.js';
+import { buildSingleHouseGroup, createHouseMaterials } from './editableHouses.js';
+import { HOUSE_FLAGS } from '../../housesConfig.js';
+import { createWoodCloseSvg } from '../../infoBubbles.js';
 import {
   createEditorContextMenu,
   createEditorToolbar,
   createInstructionsModal,
   downloadJsonFile,
   isTypingInEditable,
-  replaceApertureWithInfoButton,
   slugifyId,
 } from './editorCommon.js';
 import { createLiftPylonEditor } from './liftPylonEditor.js';
@@ -42,10 +41,9 @@ export function initHouseEditor({
   isMapMode,
   isExternalModalOpen,
   onSwitchEditor,
+  onExit,
   onHousesChanged,
 }) {
-  replaceApertureWithInfoButton();
-
   const ctxMenu = createEditorContextMenu();
   const helpModal = createInstructionsModal({
     title: 'Houses & Lifts Editor — Instructions',
@@ -1005,11 +1003,9 @@ export function initHouseEditor({
       hud.showToast(`Exported ${config.houses.length} houses to houses.json`, 2400);
     },
     onSwitchEditor: () => {
-      const anyDirty = dirty || Boolean(liftPylonEditor?.isDirty());
-      if (!anyDirty || window.confirm('Switch editor? Any unexported changes will be lost.')) {
-        onSwitchEditor?.();
-      }
+      onSwitchEditor?.();
     },
+    onExit,
   });
 
   if (liftPylonEditor) {
@@ -1023,10 +1019,12 @@ export function initHouseEditor({
       liftPylonEditor.clearDirty();
       hud.showToast(`Exported ${out.length} lifts to lifts_sim.json`, 2400);
     });
-    toolbar.el.insertBefore(exportLiftsBtn, toolbar.el.lastElementChild);
+    const switchBtnEl = toolbar.el.querySelector('[data-editor-action="switch"]');
+    toolbar.el.insertBefore(exportLiftsBtn, switchBtnEl || toolbar.el.lastElementChild);
   }
 
   return {
+    isDirty: () => dirty || Boolean(liftPylonEditor?.isDirty()),
     isModalOpen: () => modelModalOpen || helpModal.isOpen(),
     toggleInstructions: () => helpModal.toggle(),
     onMapModeChange(mapActive) {

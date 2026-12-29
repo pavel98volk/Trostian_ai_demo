@@ -1,4 +1,4 @@
-import { createWoodCloseSvg } from '../infoBubbles.js';
+import { createWoodCloseSvg } from '../../infoBubbles.js';
 
 export function isTypingInEditable(target = document.activeElement) {
   return Boolean(target?.closest?.('input, textarea, select, [contenteditable="true"], .ql-editor'));
@@ -33,26 +33,6 @@ export function downloadJsonFile(filename, data) {
   a.click();
   a.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-/**
- * Replaces the HUD aperture (`#dof-toggle-btn`) icon with an `'i'` instructions button.
- */
-export function replaceApertureWithInfoButton() {
-  const btn = document.getElementById('dof-toggle-btn');
-  if (!btn) return null;
-  btn.setAttribute('aria-label', 'Editor Instructions');
-  btn.setAttribute('title', 'Editor Instructions');
-  btn.removeAttribute('aria-pressed');
-  btn.classList.remove('is-active');
-  btn.innerHTML = `
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <circle cx="12" cy="12" r="9" />
-      <line x1="12" y1="11" x2="12" y2="16" />
-      <circle cx="12" cy="7.5" r="0.7" fill="currentColor" stroke="none" />
-    </svg>
-  `;
-  return btn;
 }
 
 export function createEditorContextMenu() {
@@ -228,7 +208,15 @@ export function createInstructionsModal({ title, intro, items }) {
   };
 }
 
-export function createEditorToolbar({ modeName, kind, exportLabel, onExport, onSwitchEditor, extraEl = null }) {
+export function createEditorToolbar({
+  modeName,
+  kind,
+  exportLabel,
+  onExport,
+  onSwitchEditor,
+  onExit = null,
+  extraEl = null,
+}) {
   const bar = document.createElement('div');
   bar.className = 'editor-toolbar';
 
@@ -251,9 +239,20 @@ export function createEditorToolbar({ modeName, kind, exportLabel, onExport, onS
   const switchBtn = document.createElement('button');
   switchBtn.type = 'button';
   switchBtn.className = 'editor-btn';
+  switchBtn.setAttribute('data-editor-action', 'switch');
   switchBtn.textContent = 'Switch Editor';
   switchBtn.addEventListener('click', onSwitchEditor);
   bar.appendChild(switchBtn);
+
+  if (typeof onExit === 'function') {
+    const exitBtn = document.createElement('button');
+    exitBtn.type = 'button';
+    exitBtn.className = 'editor-btn';
+    exitBtn.setAttribute('data-editor-action', 'exit');
+    exitBtn.textContent = 'Exit';
+    exitBtn.addEventListener('click', onExit);
+    bar.appendChild(exitBtn);
+  }
 
   bar.addEventListener('pointerdown', (e) => e.stopPropagation());
   bar.addEventListener('pointerup', (e) => e.stopPropagation());

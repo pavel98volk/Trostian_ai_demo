@@ -6,6 +6,7 @@ Real-time Three.js WebGL diorama of Mount Trostian (Slavsko, Ukraine) with Pytho
 
 - **Dev server:** `cd web && npm run dev` (`predev` runs `validate-configs` + `chunk-trees`)
 - **Production build:** `cd web && npm run build` (`prebuild` runs `validate-configs` + `chunk-trees`, outputs `web/dist/`)
+- **Extension isolation check:** `cd web && npm run check-extensions` (run after `npm run build` when touching extensions or core seams)
 - **Deploy (GitHub Pages):** `cd web && npm run deploy` (manual `gh-pages` CLI deploy to `gh-pages` branch)
 - **Rebuild terrain & stage into `web/`:** `.venv/bin/python build_terrain.py --resort Trostian` (uses `config/Trostian/` + location-agnostic `terrain_builder/`; pass `--rebuild-sim` to also run `web/sim_builder/` + `chunk-trees`)
 - **Rebuild terrain stages directly:** `.venv/bin/python terrain_builder/build.py --config config/Trostian/terrain.yaml --stages heightmaps,horizon,summer,trees`
@@ -28,6 +29,7 @@ Real-time Three.js WebGL diorama of Mount Trostian (Slavsko, Ukraine) with Pytho
 
 - **Preserve real resort quirks and details:** The app reflects long iterative work modeling Mount Trostian's real details (chairlift + `12-та станція` mid-station, active/broken/ghost T-bars, spring & snow bridge, landmarks, mountain dog, sleighers, pedestrians, tower climber, seasonal/time-of-day modes). Optimize *how* they run; never drop or dumb down resort details/behaviors unless explicitly asked.
 - **Stop code rot:** Actively remove dead/unused code and redundant work in areas you touch. Do not expand large monoliths (`web/src/skiers.js` ~6.5k LOC, `main.js` / `lifts.js` ~2k LOC each) indiscriminately—extract focused, readable helpers/modules when adding non-trivial logic.
+- **Core vs. Extensions boundary:** Core code/assets live in `web/src/*.js` and `web/public/assets/*`; lazy-loaded exclusive-mode extensions live in `web/src/extensions/<id>/` and `web/public/assets/extensions/<id>/` (registered via dynamic `import()` in `web/src/extensions/registry.js`). Read [web/src/extensions/README.md](web/src/extensions/README.md) before touching extensions.
 
 ## Collaboration & Escalation
 

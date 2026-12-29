@@ -52,8 +52,9 @@ import { createFramePacer } from './framePacer.js';
 import { createInfoBubbleSystem } from './infoBubbles.js';
 import { loadConfigs } from './config_uploader.js';
 import { resolveHousesData } from './housesConfig.js';
-import { createEditableHousesManager } from './houseMeshes.js';
 import { registerConfiguredBubbles } from './infoBubblesConfig.js';
+import { EXTENSION_REGISTRY, matchExtensionFromUrl } from './extensions/registry.js';
+import { createExtensionHost } from './extensions/host.js';
 import {
   buildGoogleMapsSatelliteUrl,
   buildShareMapUrl,
@@ -89,20 +90,20 @@ async function init() {
   if (params.get('mobile') === '1') {
     document.body.classList.add('force-mobile');
   }
-  const isEditorMode = params.has('editor');
-  const rawEditorKind = params.get('editor');
-  let editorKind = rawEditorKind === 'houses' || rawEditorKind === 'popups' ? rawEditorKind : null;
-  if (isEditorMode) {
-    document.body.classList.add('is-editor-mode');
-    if (!editorKind) {
-      const loaderEl = document.getElementById('loader');
-      if (loaderEl) loaderEl.style.visibility = 'hidden';
-      const { showEditorChooser } = await import('./editor/editorChooser.js');
-      editorKind = await showEditorChooser();
-      const nextUrl = new URL(window.location.href);
-      nextUrl.searchParams.set('editor', editorKind);
-      window.history.replaceState(null, '', nextUrl.toString());
-      if (loaderEl) loaderEl.style.visibility = '';
+  const bootMatch = matchExtensionFromUrl(params);
+  let bootActiveManifest = bootMatch ? bootMatch.manifest : null;
+  let bootExtPayload = null;
+  if (bootActiveManifest) {
+    if (typeof bootActiveManifest.beforeBoot === 'function') {
+      bootExtPayload = await bootActiveManifest.beforeBoot({
+        params,
+        loaderEl: document.getElementById('loader'),
+      });
+      if (bootExtPayload === null) {
+        bootActiveManifest = null;
+      }
+    } else {
+      bootExtPayload = { paramKey: bootMatch.paramKey, paramValue: bootMatch.paramValue };
     }
   }
   const mapModeParam = params.get('map_mode');
@@ -185,7 +186,7 @@ async function init() {
 
   const texLoader = new THREE.TextureLoader();
   const assetUrl = (name) => `${import.meta.env.BASE_URL}assets/${name}`;
-  const skipSkiGraph = startInMapMode || isEditorMode;
+  const skipSkiGraph = startInMapMode || Boolean(bootActiveManifest?.bootSkipSim);
   const loaderTotal = skipSkiGraph ? 14 : 15;
   let loaderDone = 0;
   const tick = (pr) => Promise.resolve(pr).then((v) => { window.__loader?.progress(++loaderDone / loaderTotal); return v; });
@@ -520,18 +521,22 @@ async function init() {
   scene.add(liftsCtrl.group);
 
   // 4b. Landmarks: Houses (from houses.json), Grey 50m Radio Tower, 12-та станція Mid-Station, Wooden Bridge & Spring
-  const editableHouses = isEditorMode
-    ? createEditableHousesManager({ housesConfig, sampleTerrainY, shadowCtrl })
-    : null;
-  const resolvedHouses = editableHouses ? null : resolveHousesData(housesConfig, sampleTerrainY);
+  const resolvedHouses = resolveHousesData(housesConfig, sampleTerrainY);
+  const skipInitialHouses = Boolean(bootActiveManifest?.bootSkipHouses);
   landmarksCtrl = buildLandmarks(landmarksData, metalMat, sampleTerrainY, terrMat.userData.snowMixUniform, {
-    enableExpHutBreak: ENABLE_CENTER_EXPERIMENT_SLEIGHER && !isEditorMode,
-    houses: resolvedHouses ? resolvedHouses.activeHouses : [],
-    skipHouses: isEditorMode,
+    enableExpHutBreak: ENABLE_CENTER_EXPERIMENT_SLEIGHER,
+    houses: resolvedHouses.activeHouses,
+    skipHouses: skipInitialHouses,
   });
   scene.add(landmarksCtrl.group);
-  if (editableHouses) {
-    scene.add(editableHouses.group);
+
+  function setStaticHousesVisible(visible) {
+    if (visible) {
+      landmarksCtrl.ensureHousesBuilt(resolvedHouses.activeHouses, shadowCtrl);
+      landmarksCtrl.setHousesVisible(true);
+    } else {
+      landmarksCtrl.setHousesVisible(false);
+    }
   }
 
   // 4c. Map Mode Overlay (trail & lift ribbons + 2D labels canvas)
@@ -556,15 +561,19 @@ async function init() {
     locale: initialLocale,
     defaultLocale: infoBubblesConfig?.defaultLocale || 'uk',
   });
-  registerConfiguredBubbles({
-    infoBubbles,
-    bubblesConfig: infoBubblesConfig,
-    housesById: editableHouses ? editableHouses.getResolvedByIdMap() : resolvedHouses.byId,
-    landmarksData,
-    liftsData,
-    liftsCtrl,
-    sampleTerrainY,
-  });
+  function refreshInfoBubbles(customHousesById = null) {
+    infoBubbles.clearAll();
+    registerConfiguredBubbles({
+      infoBubbles,
+      bubblesConfig: infoBubblesConfig,
+      housesById: customHousesById || resolvedHouses.byId,
+      landmarksData,
+      liftsData,
+      liftsCtrl,
+      sampleTerrainY,
+    });
+  }
+  refreshInfoBubbles();
 
   // Inject semi-baked static tree shadow lookup across static scene materials (skip trees themselves)
   shadowCtrl.attachToScene(scene, {
@@ -690,9 +699,42 @@ async function init() {
     }
   }
 
-  let activeEditor = null;
   let isGizmoDragging = false;
-  const isAnyModalOpen = () => infoBubbles.isModalOpen() || Boolean(activeEditor?.isModalOpen?.());
+  let simPaused = false;
+  let cachedExtContext = null;
+
+  function syncExtensionUrl(manifest, instance) {
+    if (!manifest || manifest.syncUrl === false) return;
+    const nextUrl = new URL(window.location.href);
+    nextUrl.searchParams.delete('ext');
+    for (const alias of manifest.urlParams || []) {
+      nextUrl.searchParams.delete(alias);
+    }
+    const customParams = instance?.getUrlParams?.();
+    if (customParams && typeof customParams === 'object') {
+      for (const [k, v] of Object.entries(customParams)) {
+        if (v === null || v === undefined) nextUrl.searchParams.delete(k);
+        else nextUrl.searchParams.set(k, String(v));
+      }
+    } else if (manifest.urlParams && manifest.urlParams.length > 0) {
+      nextUrl.searchParams.set(manifest.urlParams[0], '1');
+    } else {
+      nextUrl.searchParams.set('ext', manifest.id);
+    }
+    window.history.replaceState(null, '', nextUrl.toString());
+  }
+
+  function clearExtensionUrl(manifest) {
+    if (!manifest || manifest.syncUrl === false) return;
+    const nextUrl = new URL(window.location.href);
+    nextUrl.searchParams.delete('ext');
+    for (const alias of manifest.urlParams || []) {
+      nextUrl.searchParams.delete(alias);
+    }
+    window.history.replaceState(null, '', nextUrl.toString());
+  }
+
+  const isAnyModalOpen = () => infoBubbles.isModalOpen() || extensionHost.isModalOpen();
 
   const hud = createHud({
     timeMinH: TIME_MIN_H,
@@ -702,15 +744,10 @@ async function init() {
     getFollowingMedic: () => followingMedicId !== null,
     getFollowedSkierId: () => followedSkierId,
     isModalOpen: isAnyModalOpen,
+    shouldIgnoreShortcuts: () => extensionHost.blocksCoreShortcuts(),
     onSelectViewMode: (mode, westVariant) => selectViewMode(mode, westVariant),
     onTimeChange: (hours, immediateBake) => applyTimeOfDay(hours, { immediateBake }),
-    onToggleDof: () => {
-      if (isEditorMode) {
-        activeEditor?.toggleInstructions?.();
-      } else {
-        setDofEnabled(!dofEnabled);
-      }
-    },
+    onToggleDof: () => setDofEnabled(!dofEnabled),
     onToggleSpeed: () => setSimTimeScale(simTimeScale > 1 ? 1 : fastSimTimeScale),
     onFollowDog: () => enterFollowDogMode(),
     onFollowMedic: () => enterFollowMedicMode(),
@@ -723,6 +760,186 @@ async function init() {
   hud.setGraphicsQuality(effectiveGraphicsQuality, { locked: false, mapAuto: mapAutoGraphicsActive });
   hud.setWeather(getEffectiveWeather(), { loading: false, mapAuto: mapAutoWeatherActive });
   hud.setSpeedScale(simTimeScale, fastSimTimeScale);
+
+  function getExtensionContext() {
+    if (cachedExtContext) return cachedExtContext;
+    cachedExtContext = {
+      scene,
+      camera,
+      renderer,
+      domElement: renderer.domElement,
+      isMobile,
+      terrain: {
+        sampleY: sampleTerrainY,
+        sampleNormal: sampleTerrainNormal,
+        bounds: { widthU, heightU, zMinU, zMaxU },
+        getVisibleMeshes: () => terrainCtrl.getVisibleMeshes(),
+        ctrl: terrainCtrl,
+      },
+      world: {
+        landmarksData,
+        liftsData,
+        housesConfig,
+        infoBubblesConfig,
+        mapRoutesData,
+        meta,
+        getLiftsCtrl: () => liftsCtrl,
+        rebuildLifts,
+        landmarksCtrl,
+        infoBubbles,
+        shadowCtrl,
+        forestCtrl,
+        viewCuller,
+        resolvedHouses,
+        refreshInfoBubbles,
+        setStaticHousesVisible,
+      },
+      sim: {
+        isInitialized: () => simInitialized,
+        ensureInitialized: ensureSimulationInitialized,
+        setPaused: (paused) => {
+          simPaused = Boolean(paused);
+        },
+        isPaused: () => simPaused,
+        setVisible: setSimulationVisible,
+        getSkiersCtrl: () => skiersCtrl,
+        getDogCtrl: () => dogCtrl,
+        getMedicsCtrl: () => medicsCtrl,
+        getTrailsCtrl: () => trailsCtrl,
+        getSprayCtrl: () => sprayCtrl,
+        getTimeScale: () => simTimeScale,
+        setTimeScale: setSimTimeScale,
+      },
+      cameraCtrl: {
+        controls,
+        mountCam,
+        isMapMode: () => mapMode,
+        exitMapMode,
+        exitFlyMode: exitFlyCleanup,
+        selectViewMode,
+        returnToMountView,
+        focusOnWorldPos,
+        followPosition,
+        setGizmoDragging: (dragging) => {
+          isGizmoDragging = Boolean(dragging);
+          syncControlsEnabled();
+        },
+        syncControlsEnabled,
+        getCameraPose: () => ({
+          position: camera.position.toArray(),
+          quaternion: camera.quaternion.toArray(),
+          fov: camera.fov,
+        }),
+        setCameraPose: ({ position, quaternion, fov } = {}) => {
+          if (Array.isArray(position) && position.length === 3) {
+            camera.position.set(position[0], position[1], position[2]);
+          }
+          if (Array.isArray(quaternion) && quaternion.length === 4) {
+            camera.quaternion.set(quaternion[0], quaternion[1], quaternion[2], quaternion[3]);
+          }
+          if (Number.isFinite(fov) && Math.abs(camera.fov - fov) > 1e-4) {
+            camera.fov = fov;
+            camera.updateProjectionMatrix();
+          }
+        },
+      },
+      environment: {
+        getTimeOfDay: () => currentTimeH,
+        getLastTod: () => lastActiveTod,
+        setTimeOfDay: applyTimeOfDay,
+        getSeason: () => currentSeason,
+        getSeasonProgress: () => seasonProgress,
+        getSnowMix: () => terrMat.userData.snowMixUniform.value,
+        getWeather: getEffectiveWeather,
+        setWeather,
+        getGraphicsQuality: () => effectiveGraphicsQuality,
+        wakeMapRender,
+      },
+      hud,
+      ui: {
+        root: hud.getExtensionUiRoot(),
+        topBarSlot: hud.getExtensionTopBarSlot(),
+      },
+      assets: {
+        url: assetUrl,
+        extensionUrl: (extId, relPath) => assetUrl(`extensions/${extId}/${relPath}`),
+      },
+      url: {
+        sync: () => extensionHost.syncActiveUrl(),
+      },
+      exit: (opts) => extensionHost.deactivate(opts),
+    };
+    return cachedExtContext;
+  }
+
+  const extensionHost = createExtensionHost({
+    getContext: getExtensionContext,
+    hud,
+    onBeforeActivate: async (instance) => {
+      hud.closeMenus();
+      closeCtxMenu();
+      mapCtxMenu.close();
+      infoBubbles.closeModal();
+      if (instance.uiPolicy?.hide?.includes('info-bubbles')) {
+        infoBubbles.setEnabled(false);
+      }
+      if (instance.simMode === 'static') {
+        simPaused = true;
+        setSimulationVisible(false);
+      }
+      if (instance.cameraOwnership === 'extension') {
+        if (mapMode) exitMapMode({ keepOverlayForFade: false });
+        if (flyMode) exitFlyCleanup();
+        setFollowedSkierId(null);
+        followingDog = false;
+        followingMedicId = null;
+        inspectTarget = null;
+        customFocusPoint = null;
+        transMode = 'none';
+        transFromMap = false;
+        hud.setFollowPillVisible(false);
+      } else if (instance.disallowedViewModes?.includes(activeMode)) {
+        returnToMountView(true);
+      }
+      syncControlsEnabled();
+      wakeMapRender();
+    },
+    onAfterDeactivate: async (prevInstance, prevManifest, { restoreUrl } = {}) => {
+      infoBubbles.setEnabled(true);
+      if (prevInstance.simMode === 'static') {
+        simPaused = false;
+        if (!simInitialized && !mapMode) {
+          await ensureSimulationInitialized();
+        }
+        setSimulationVisible(!mapMode);
+      }
+      if (prevInstance.cameraOwnership === 'extension') {
+        restore3DControls();
+        controls.enablePan = false;
+        controls.minDistance = MOUNT_MIN_DIST;
+        controls.maxDistance = MOUNT_MAX_DIST;
+        controls.minPolarAngle = MOUNT_MIN_POLAR;
+        controls.maxPolarAngle = MOUNT_MAX_POLAR;
+        mountCam.syncFromCamera(camera.position, controls.target);
+        updateModeSliderUI('mount', false);
+      } else if (!mapMode && inspectTarget !== null) {
+        controls.enablePan = false;
+        controls.minDistance = 4.5;
+      }
+      isGizmoDragging = false;
+      syncControlsEnabled();
+      wakeMapRender();
+      if (restoreUrl) {
+        clearExtensionUrl(prevManifest);
+      }
+    },
+    onUrlSync: syncExtensionUrl,
+  });
+
+  hud.setExtensionMenuEntries(EXTENSION_REGISTRY, {
+    onActivate: (id) => extensionHost.activate(id),
+    onExit: () => extensionHost.deactivate(),
+  });
 
   function isUkrainianLocale() {
     const loc = String(infoBubbles?.getLocale?.() || initialLocale || 'uk').toLowerCase();
@@ -838,9 +1055,7 @@ async function init() {
       );
       scene.add(skiersCtrl.group);
 
-      const activeHousesList = resolvedHouses
-        ? resolvedHouses.activeHouses
-        : Array.from(editableHouses.getResolvedByIdMap().values());
+      const activeHousesList = resolvedHouses.activeHouses;
 
       if (simConfig?.dog?.enabled !== false) {
         dogCtrl = buildMountainDog({
@@ -906,8 +1121,38 @@ async function init() {
     return simInitPromise;
   }
 
-  if (!startInMapMode && !isEditorMode) {
+  if (!startInMapMode && !bootActiveManifest?.bootSkipSim) {
     await ensureSimulationInitialized();
+  }
+
+  function rebuildLifts({ housesById = null } = {}) {
+    const prevCenterConfig = liftsCtrl.centerConfig ? { ...liftsCtrl.centerConfig } : undefined;
+    const prevActive = new Map();
+    for (const ls of liftsCtrl.liftSimData || []) {
+      prevActive.set(ls.id, ls.active);
+    }
+    liftsCtrl.dispose?.();
+    liftsCtrl = buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat, {
+      sampleTerrainNormal,
+      snowMixUniform: terrMat.userData.snowMixUniform,
+      sunDirUniform: terrMat.userData.sunDirUniform,
+      enableExpPoleShader: ENABLE_CENTER_EXPERIMENT_SLEIGHER,
+      ...(prevCenterConfig ? { centerConfig: prevCenterConfig } : {}),
+    });
+    for (const [id, active] of prevActive.entries()) {
+      liftsCtrl.setLiftActive(id, active);
+    }
+    const snowMix = terrMat.userData.snowMixUniform.value;
+    liftsCtrl.setSnowVisible(snowMix > 0.35);
+    liftsCtrl.setSeason(currentSeason === 'summer' ? 'summer' : 'winter');
+    const tod = evaluateTimeOfDay(currentTimeH, seasonProgress);
+    liftsCtrl.setTimeColors(tod.fogColor, tod.trailTint, tod.sunIntensity);
+    scene.add(liftsCtrl.group);
+    shadowCtrl.attachToScene(liftsCtrl.group);
+    liftsCtrl.updateCarrierVisuals(viewCuller);
+    wakeMapRender();
+    refreshInfoBubbles(housesById);
+    return liftsCtrl;
   }
 
   function ensureShrubs() {
@@ -917,7 +1162,7 @@ async function init() {
       summerImg: summerTex.image,
       surfaceImg: surfaceTex.image,
       roadImg: roadTex.image,
-      houses: resolvedHouses ? resolvedHouses.activeHouses : Array.from(editableHouses.getResolvedByIdMap().values()),
+      houses: resolvedHouses.activeHouses,
       streamField,
       widthU,
       heightU,
@@ -943,8 +1188,8 @@ async function init() {
 
     const showRoofSnow = snowMix > 0.35;
     landmarksCtrl.setSnowVisible(showRoofSnow);
-    if (editableHouses) editableHouses.setSnowVisible(showRoofSnow);
     liftsCtrl.setSnowVisible(showRoofSnow);
+    extensionHost.getActive()?.onSeasonVisualsChange?.(snowMix, p);
 
     if (shrubsCtrl || (p > 0.74 && summerTex)) {
       const sh = ensureShrubs();
@@ -1013,8 +1258,8 @@ async function init() {
     if (horizonTreesCtrl) horizonTreesCtrl.setTimeColors(tod);
     horizonAtmo.setTimeOfDay(tod, seasonProgress);
     landmarksCtrl.setNightGlow(tod.windowEmissive, tod.hours);
-    if (editableHouses) editableHouses.setNightGlow(tod.windowEmissive, tod.hours);
     if (skiersCtrl) skiersCtrl.setNightGlow(tod.windowEmissive);
+    extensionHost.getActive()?.onTimeOfDayChange?.(tod, tod.hours);
     shadowCtrl.setStaticShadowStrength(lowGraphics ? 0.0 : tod.staticShadowStrength * shadowScale);
 
     hud.setTimeDisplay(currentTimeH, tod.formatted);
@@ -1247,7 +1492,7 @@ async function init() {
 
     mapMode = true;
     syncControlsEnabled();
-    activeEditor?.onMapModeChange?.(true);
+    extensionHost.getActive()?.onMapModeChange?.(true);
     if (mapAutoLowTimer) {
       clearTimeout(mapAutoLowTimer);
       mapAutoLowTimer = 0;
@@ -1350,7 +1595,7 @@ async function init() {
     mapMode = false;
     mapAutoGraphicsActive = false;
     mapAutoWeatherActive = false;
-    activeEditor?.onMapModeChange?.(false);
+    extensionHost.getActive()?.onMapModeChange?.(false);
     hud.setMapModeActive(false);
     if (!keepOverlayForFade) {
       mapOverlay.setFade(1);
@@ -1361,7 +1606,7 @@ async function init() {
     syncControlsEnabled();
     applyEffectiveGraphics();
     applyEffectiveWeather();
-    if (simInitialized) {
+    if (simInitialized && !simPaused) {
       setSimulationVisible(true);
     }
   }
@@ -1432,10 +1677,56 @@ async function init() {
     followingMedicId === null;
 
   function syncControlsEnabled() {
+    const activeExt = extensionHost.getActive();
+    if (activeExt?.cameraOwnership === 'extension') {
+      controls.enabled = false;
+      mountCam.setEnabled(false);
+      return;
+    }
     const blocked = isAnyModalOpen() || isGizmoDragging;
     const useMount = isMountViewActive();
     controls.enabled = !blocked && !flyMode && !useMount;
     mountCam.setEnabled(!blocked && useMount);
+  }
+
+  function focusOnWorldPos(x, y, z, dist = 6.5) {
+    if (mapMode) exitMapMode({ keepOverlayForFade: false });
+    if (flyMode) exitFlyCleanup();
+    const offset = new THREE.Vector3().subVectors(camera.position, controls.target);
+    if (offset.lengthSq() < 1e-4) offset.set(1, 0.7, 1);
+    offset.normalize().multiplyScalar(dist);
+    inspectTarget = new THREE.Vector3(x, y, z);
+    transMode = 'none';
+    const ctrlOv = extensionHost.getActive()?.controlsOverride;
+    controls.enablePan = Boolean(ctrlOv?.enablePan);
+    controls.zoomToCursor = false;
+    controls.minDistance = ctrlOv?.minDistance ?? 4.5;
+    controls.maxDistance = 140;
+    controls.minPolarAngle = THREE.MathUtils.degToRad(15);
+    controls.maxPolarAngle = THREE.MathUtils.degToRad(84);
+    controls.rotateSpeed = DEFAULT_ROTATE_SPEED;
+    controls.zoomSpeed = DEFAULT_ZOOM_SPEED;
+    controls.target.copy(inspectTarget);
+    camera.position.copy(inspectTarget).add(offset);
+    const camGroundY = sampleTerrainY(camera.position.x, camera.position.z);
+    if (camera.position.y < camGroundY + 1.5) camera.position.y = camGroundY + 1.5;
+    syncControlsEnabled();
+    controls.update();
+  }
+
+  function followPosition(targetPos, dt, { yOffset = 0.25, minGroundClearance = 1.1, rate = 12 } = {}) {
+    if (!targetPos) return;
+    const followAlpha = Math.min(1, dt * rate);
+    sFollowGoal.set(targetPos.x, targetPos.y + yOffset, targetPos.z);
+    sSkierDelta.subVectors(sFollowGoal, controls.target);
+    controls.target.addScaledVector(sSkierDelta, followAlpha);
+    camera.position.addScaledVector(sSkierDelta, followAlpha);
+    controls.update();
+    const camGroundY = sampleTerrainY(camera.position.x, camera.position.z);
+    if (camera.position.y < camGroundY + minGroundClearance) {
+      camera.position.y = camGroundY + minGroundClearance;
+      camera.lookAt(controls.target);
+    }
   }
   const flyKeys = new Set();
   const flyEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -1934,9 +2225,10 @@ async function init() {
     inspectTarget = new THREE.Vector3(tx, ty, tz);
     syncControlsEnabled();
 
-    controls.enablePan = isEditorMode;
+    const ctrlOv = extensionHost.getActive()?.controlsOverride;
+    controls.enablePan = Boolean(ctrlOv?.enablePan);
     controls.zoomToCursor = false;
-    controls.minDistance = isEditorMode ? 2.0 : 4.5;
+    controls.minDistance = ctrlOv?.minDistance ?? 4.5;
     controls.maxDistance = 120;
     controls.minPolarAngle = THREE.MathUtils.degToRad(18);
     controls.maxPolarAngle = THREE.MathUtils.degToRad(82);
@@ -2015,7 +2307,7 @@ async function init() {
 
   async function selectViewMode(mode, westVariant = 'high') {
     hud.closeMenus();
-    if (isEditorMode && mode === 'follow') return;
+    if (!extensionHost.allowsViewMode(mode)) return;
     if (mode === 'map') {
       enterMapMode();
       return;
@@ -2024,7 +2316,7 @@ async function init() {
     if (mapMode) {
       exitMapMode({ keepOverlayForFade: mode !== 'fly' });
     }
-    if (!simInitialized && !isEditorMode) {
+    if (!simInitialized && !simPaused) {
       await ensureSimulationInitialized();
     }
     if (mode === 'mount') {
@@ -2123,8 +2415,8 @@ async function init() {
             if (skiersCtrl) skiersCtrl.setSeason('winter');
             if (medicsCtrl) medicsCtrl.setSeason('winter');
             landmarksCtrl.setSeason('winter');
-            if (dogCtrl) dogCtrl.group.visible = !mapMode;
-            if (trailsCtrl) trailsCtrl.mesh.visible = !mapMode;
+            if (dogCtrl) dogCtrl.group.visible = !mapMode && !simPaused;
+            if (trailsCtrl) trailsCtrl.mesh.visible = !mapMode && !simPaused;
             hud.setDogButtonVisible(true);
             hud.setMedicButtonVisible(Boolean(medicsCtrl && medicsCtrl.hasActiveTeams()));
             hud.setWeatherSummerMode(false);
@@ -2422,6 +2714,13 @@ async function init() {
   const ctxSummonBtn = document.getElementById('ctx-summon-sleigher');
   let pendingSummonPt = null;
   let ctxShareTimer = 0;
+  let ctxExtContainer = null;
+  if (ctxMenuEl) {
+    ctxExtContainer = document.createElement('div');
+    ctxExtContainer.id = 'ctx-ext-items';
+    ctxExtContainer.style.display = 'contents';
+    ctxMenuEl.appendChild(ctxExtContainer);
+  }
   const closeCtxMenu = () => {
     if (ctxShareTimer) {
       window.clearTimeout(ctxShareTimer);
@@ -2430,11 +2729,12 @@ async function init() {
     if (ctxMenuEl) ctxMenuEl.classList.remove('is-open');
     if (ctxShareBtn) ctxShareBtn.classList.remove('is-copied');
     if (ctxShareStatusEl) ctxShareStatusEl.textContent = '';
+    if (ctxExtContainer) ctxExtContainer.innerHTML = '';
     pendingSummonPt = null;
   };
-  if (!isEditorMode && ctxMenuEl && ctxShareBtn) {
+  if (ctxMenuEl && ctxShareBtn) {
     renderer.domElement.addEventListener('contextmenu', (e) => {
-      if (mapMode || isAnyModalOpen()) return;
+      if (mapMode || isAnyModalOpen() || extensionHost.handlesContextMenu(false)) return;
       e.preventDefault();
       const rightMoved = isRightDown && Math.hypot(e.clientX - rightDownX, e.clientY - rightDownY) > 6;
       isRightDown = false;
@@ -2450,7 +2750,10 @@ async function init() {
       if (ctxShareStatusEl) ctxShareStatusEl.textContent = '';
 
       let hitTerrainPt = null;
-      if (ENABLE_CENTER_EXPERIMENT_SLEIGHER && currentSeason === 'winter' && simInitialized) {
+      const hasExtCtxEntries = EXTENSION_REGISTRY.some((m) => m.contextMenuEntries?.length > 0);
+      if (
+        (hasExtCtxEntries || (ENABLE_CENTER_EXPERIMENT_SLEIGHER && currentSeason === 'winter' && simInitialized))
+      ) {
         const rect = renderer.domElement.getBoundingClientRect();
         const xPx = e.clientX - rect.left;
         const yPx = e.clientY - rect.top;
@@ -2459,9 +2762,39 @@ async function init() {
         const hits = raycaster.intersectObjects(terrainCtrl.getVisibleMeshes(), false);
         if (hits.length > 0) hitTerrainPt = hits[0].point.clone();
       }
-      pendingSummonPt = hitTerrainPt;
+      pendingSummonPt = ENABLE_CENTER_EXPERIMENT_SLEIGHER && currentSeason === 'winter' && simInitialized
+        ? hitTerrainPt
+        : null;
       if (ctxSummonBtn) {
-        ctxSummonBtn.style.display = hitTerrainPt ? '' : 'none';
+        ctxSummonBtn.style.display = pendingSummonPt ? '' : 'none';
+      }
+
+      if (ctxExtContainer) {
+        ctxExtContainer.innerHTML = '';
+        const ctxInfo = { season: currentSeason, hitPoint: hitTerrainPt, simInitialized };
+        for (let mi = 0; mi < EXTENSION_REGISTRY.length; mi++) {
+          const manifest = EXTENSION_REGISTRY[mi];
+          const entries = manifest.contextMenuEntries;
+          if (!entries || entries.length === 0) continue;
+          for (let ei = 0; ei < entries.length; ei++) {
+            const entry = entries[ei];
+            if (typeof entry.when === 'function' && !entry.when(ctxInfo)) continue;
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'menu-item';
+            btn.setAttribute('role', 'menuitem');
+            btn.textContent = entry.label;
+            btn.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+            btn.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              const pt = hitTerrainPt;
+              closeCtxMenu();
+              btn.blur();
+              extensionHost.activate(manifest.id, { ...(entry.payload || {}), spawnPoint: pt });
+            });
+            ctxExtContainer.appendChild(btn);
+          }
+        }
       }
 
       ctxMenuEl.classList.add('is-open');
@@ -2531,30 +2864,28 @@ async function init() {
     }
   });
 
-  if (!isEditorMode) {
-    renderer.domElement.addEventListener('contextmenu', (e) => {
-      if (!mapMode || isAnyModalOpen()) return;
-      e.preventDefault();
-      const rightMoved = isRightDown && Math.hypot(e.clientX - rightDownX, e.clientY - rightDownY) > 6;
-      isRightDown = false;
-      if (rightMoved) return;
+  renderer.domElement.addEventListener('contextmenu', (e) => {
+    if (!mapMode || isAnyModalOpen() || extensionHost.handlesContextMenu(true)) return;
+    e.preventDefault();
+    const rightMoved = isRightDown && Math.hypot(e.clientX - rightDownX, e.clientY - rightDownY) > 6;
+    isRightDown = false;
+    if (rightMoved) return;
 
-      closeCtxMenu();
-      hud.closeMenus();
+    closeCtxMenu();
+    hud.closeMenus();
 
-      const rect = renderer.domElement.getBoundingClientRect();
-      const xPx = e.clientX - rect.left;
-      const yPx = e.clientY - rect.top;
-      pointerNdc.set((xPx / rect.width) * 2 - 1, -(yPx / rect.height) * 2 + 1);
-      raycaster.setFromCamera(pointerNdc, camera);
-      const hits = raycaster.intersectObjects([...terrainCtrl.getVisibleMeshes(), horMesh], false);
-      const hitPt = hits.length > 0 ? hits[0].point : controls.target;
-      mapCtxMenu.openAt(e.clientX, e.clientY, hitPt);
-    });
-  }
+    const rect = renderer.domElement.getBoundingClientRect();
+    const xPx = e.clientX - rect.left;
+    const yPx = e.clientY - rect.top;
+    pointerNdc.set((xPx / rect.width) * 2 - 1, -(yPx / rect.height) * 2 + 1);
+    raycaster.setFromCamera(pointerNdc, camera);
+    const hits = raycaster.intersectObjects([...terrainCtrl.getVisibleMeshes(), horMesh], false);
+    const hitPt = hits.length > 0 ? hits[0].point : controls.target;
+    mapCtxMenu.openAt(e.clientX, e.clientY, hitPt);
+  });
 
   renderer.domElement.addEventListener('pointermove', (e) => {
-    if (isMobile || isPointerDown || isAnyModalOpen() || isGizmoDragging) return;
+    if (isMobile || isPointerDown || isAnyModalOpen() || isGizmoDragging || extensionHost.handlesCanvasClick()) return;
     if (mapMode) {
       renderer.domElement.style.cursor = 'grab';
       return;
@@ -2567,7 +2898,7 @@ async function init() {
   renderer.domElement.addEventListener('pointerup', (e) => {
     isPointerDown = false;
     if (e.button === 2) isRightDown = false;
-    if (isAnyModalOpen() || isGizmoDragging) return;
+    if (isAnyModalOpen() || isGizmoDragging || extensionHost.handlesCanvasClick()) return;
     const moveDist = Math.hypot(e.clientX - downX, e.clientY - downY);
     const pressMs = performance.now() - downTime;
     if (moveDist > 6 || pressMs > 260 || e.button === 2 || mapMode) return;
@@ -2704,6 +3035,7 @@ async function init() {
       controls.maxDistance = Math.max(mapFitDist * 1.75, 520);
       mapOverlay.update(camera, camera.position.distanceTo(controls.target), mapFitDist, true);
     }
+    extensionHost.getActive()?.onResize?.();
   });
 
   function focusPoint(x, y, z, dist, polarDeg, azimDeg) {
@@ -2757,9 +3089,15 @@ async function init() {
     },
     landmarks: landmarksData,
     configs: appConfigs,
-    houses: resolvedHouses ? resolvedHouses.activeHouses : Array.from(editableHouses.getResolvedByIdMap().values()),
+    houses: resolvedHouses.activeHouses,
     housesConfig,
     infoBubblesConfig,
+    extensions: {
+      list: () => EXTENSION_REGISTRY.map((m) => m.id),
+      getActiveId: () => extensionHost.getActiveId(),
+      activate: (id, payload) => extensionHost.activate(id, payload),
+      deactivate: (opts) => extensionHost.deactivate(opts),
+    },
     enterFollowMode,
     enterFollowDogMode,
     enterFollowMedicMode,
@@ -2961,6 +3299,22 @@ async function init() {
 
   const sSkierDelta = new THREE.Vector3();
   const sFollowGoal = new THREE.Vector3();
+  const sExtShadowFocus = new THREE.Vector3();
+  const sExtShadowOpts = { halfSizeOverride: null };
+  let sDefaultRenderFocusDist = 20;
+  let sDefaultRenderFogBlur = 0;
+  let sDefaultRenderDt = 0.016;
+  const runDefaultRender = () =>
+    macroDof.render(scene, camera, {
+      active: dofEnabled && !mapMode,
+      focusDist: sDefaultRenderFocusDist,
+      isDog: followingDog || followingMedicId !== null,
+      fogBlur: sDefaultRenderFogBlur,
+      fogBlurNear: sWeatherMod.fogBlurNear,
+      fogBlurFar: sWeatherMod.fogBlurFar,
+      dt: sDefaultRenderDt,
+    });
+  const sExtRenderCtx = { renderer, scene, camera, dt: 0, defaultRender: runDefaultRender };
 
   let lastT = performance.now();
   let fpsFrameCount = 0;
@@ -2985,6 +3339,7 @@ async function init() {
     const intervalMs = now - lastT;
     const dt = Math.min(0.05, intervalMs / 1000);
     lastT = now;
+    const activeExt = extensionHost.getActive();
 
     fpsFrameCount++;
     const fpsElapsed = now - fpsLastTime;
@@ -3037,8 +3392,8 @@ async function init() {
           if (skiersCtrl) skiersCtrl.setSeason('winter');
           if (medicsCtrl) medicsCtrl.setSeason('winter');
           landmarksCtrl.setSeason('winter');
-          if (dogCtrl) dogCtrl.group.visible = !mapMode;
-          if (trailsCtrl) trailsCtrl.mesh.visible = !mapMode;
+          if (dogCtrl) dogCtrl.group.visible = !mapMode && !simPaused;
+          if (trailsCtrl) trailsCtrl.mesh.visible = !mapMode && !simPaused;
           hud.setDogButtonVisible(true);
           hud.setMedicButtonVisible(Boolean(medicsCtrl && medicsCtrl.hasActiveTeams()));
         }
@@ -3047,7 +3402,7 @@ async function init() {
       }
     }
 
-    if (!mapMode && simInitialized) {
+    if (!mapMode && simInitialized && !simPaused) {
       const MAX_SIM_STEP = 0.05;
       const maxSubsteps = isMobile ? 5 : 10;
       const rawSimDt = dt * simTimeScale;
@@ -3062,6 +3417,10 @@ async function init() {
       for (let sub = 0; sub < substeps; sub++) {
         const isFinalSubstep = sub === substeps - 1;
         simTimeSec += stepDt;
+
+        if (activeExt?.onBeforeSimStep) {
+          activeExt.onBeforeSimStep(stepDt, simTimeSec);
+        }
 
         const tLifts0 = profiler ? performance.now() : 0;
         liftsCtrl.advanceLifts(stepDt);
@@ -3106,14 +3465,20 @@ async function init() {
       const tAtmo0 = profiler ? performance.now() : 0;
       atmoCtrl.updateAtmosphere(totalSimDt);
       if (profiler) profiler.record('atmosphere', performance.now() - tAtmo0);
-    } else if (!mapMode && isEditorMode) {
+    } else if (!mapMode && simPaused) {
       simTimeSec += dt;
       landmarksCtrl.updateLandmarks(simTimeSec);
       liftsCtrl.updateCarrierVisuals(viewCuller);
     }
 
+    if (activeExt?.onFrame) {
+      activeExt.onFrame(dt, simTimeSec, now);
+    }
+
     const tCtrl0 = profiler ? performance.now() : 0;
-    if (flyMode) {
+    if (activeExt?.cameraOwnership === 'extension') {
+      activeExt.onCameraUpdate?.(dt, simTimeSec);
+    } else if (flyMode) {
       updateFlyCamera(dt);
     } else if (transMode === 'to_map') {
       transElapsed += dt;
@@ -3376,7 +3741,7 @@ async function init() {
         }
       }
     } else if (inspectTarget !== null) {
-      if (isEditorMode) {
+      if (activeExt?.controlsOverride?.enablePan) {
         controls.update();
         inspectTarget.copy(controls.target);
       } else {
@@ -3406,7 +3771,14 @@ async function init() {
 
     const tShad0 = profiler ? performance.now() : 0;
     if (!lowGraphics && !mapMode) {
-      if (flyMode) {
+      sExtShadowOpts.halfSizeOverride = null;
+      if (activeExt?.getShadowFocus && activeExt.getShadowFocus(sExtShadowFocus, sExtShadowOpts)) {
+        shadowCtrl.updateDynamicShadow(
+          camera,
+          sExtShadowFocus,
+          sExtShadowOpts.halfSizeOverride !== null ? sExtShadowOpts : undefined
+        );
+      } else if (flyMode) {
         const groundY = sampleTerrainY(camera.position.x, camera.position.z);
         const agl = Math.max(0, camera.position.y - groundY);
         const dFocus = THREE.MathUtils.clamp(agl * 1.5, 4.0, 14.0);
@@ -3502,15 +3874,23 @@ async function init() {
       !mapMode && !lowGraphics && weatherCtrl && sWeatherMod.active
         ? sWeatherMod.fogBlurStrength
         : 0.0;
-    macroDof.render(scene, camera, {
-      active: dofEnabled && !mapMode,
-      focusDist: subjectFocusDist,
-      isDog: followingDog || followingMedicId !== null,
-      fogBlur: fogBlurActive,
-      fogBlurNear: sWeatherMod.fogBlurNear,
-      fogBlurFar: sWeatherMod.fogBlurFar,
-      dt,
-    });
+    if (activeExt?.onRender) {
+      sDefaultRenderFocusDist = subjectFocusDist;
+      sDefaultRenderFogBlur = fogBlurActive;
+      sDefaultRenderDt = dt;
+      sExtRenderCtx.dt = dt;
+      activeExt.onRender(sExtRenderCtx);
+    } else {
+      macroDof.render(scene, camera, {
+        active: dofEnabled && !mapMode,
+        focusDist: subjectFocusDist,
+        isDog: followingDog || followingMedicId !== null,
+        fogBlur: fogBlurActive,
+        fogBlurNear: sWeatherMod.fogBlurNear,
+        fogBlurFar: sWeatherMod.fogBlurFar,
+        dt,
+      });
+    }
     if (profiler) {
       profiler.endGpuFrame();
       const nowEnd = performance.now();
@@ -3522,7 +3902,7 @@ async function init() {
     const canSleepInMap =
       mapIdleSleepEnabled &&
       mapMode &&
-      !isEditorMode &&
+      !activeExt?.preventMapIdleSleep &&
       transMode === 'none' &&
       !transFromMap &&
       seasonPhase === 'idle' &&
@@ -3605,141 +3985,22 @@ async function init() {
     }
   }
   syncControlsEnabled();
-  if (isEditorMode) {
-    const focusOnWorldPos = (x, y, z, dist = 6.5) => {
-      if (mapMode) exitMapMode({ keepOverlayForFade: false });
-      if (flyMode) exitFlyCleanup();
-      const offset = new THREE.Vector3().subVectors(camera.position, controls.target);
-      if (offset.lengthSq() < 1e-4) offset.set(1, 0.7, 1);
-      offset.normalize().multiplyScalar(dist);
-      inspectTarget = new THREE.Vector3(x, y, z);
-      transMode = 'none';
-      controls.enablePan = true;
-      controls.zoomToCursor = false;
-      controls.minDistance = 2.0;
-      controls.maxDistance = 140;
-      controls.minPolarAngle = THREE.MathUtils.degToRad(15);
-      controls.maxPolarAngle = THREE.MathUtils.degToRad(84);
-      controls.rotateSpeed = DEFAULT_ROTATE_SPEED;
-      controls.zoomSpeed = DEFAULT_ZOOM_SPEED;
-      controls.target.copy(inspectTarget);
-      camera.position.copy(inspectTarget).add(offset);
-      const camGroundY = sampleTerrainY(camera.position.x, camera.position.z);
-      if (camera.position.y < camGroundY + 1.5) camera.position.y = camGroundY + 1.5;
-      syncControlsEnabled();
-      controls.update();
-    };
-    const switchEditor = () => {
-      const nextUrl = new URL(window.location.href);
-      nextUrl.search = '?editor';
-      window.location.href = nextUrl.toString();
-    };
-    if (editorKind === 'houses') {
-      const rebuildLifts = () => {
-        const prevCenterConfig = liftsCtrl.centerConfig ? { ...liftsCtrl.centerConfig } : undefined;
-        const prevActive = new Map();
-        for (const ls of liftsCtrl.liftSimData || []) {
-          prevActive.set(ls.id, ls.active);
-        }
-        liftsCtrl.dispose?.();
-        liftsCtrl = buildSkiLifts(liftsData, metalMat, sampleTerrainY, ghostMat, {
-          sampleTerrainNormal,
-          snowMixUniform: terrMat.userData.snowMixUniform,
-          sunDirUniform: terrMat.userData.sunDirUniform,
-          enableExpPoleShader: ENABLE_CENTER_EXPERIMENT_SLEIGHER,
-          ...(prevCenterConfig ? { centerConfig: prevCenterConfig } : {}),
-        });
-        for (const [id, active] of prevActive.entries()) {
-          liftsCtrl.setLiftActive(id, active);
-        }
-        const snowMix = terrMat.userData.snowMixUniform.value;
-        liftsCtrl.setSnowVisible(snowMix > 0.35);
-        liftsCtrl.setSeason(currentSeason === 'summer' ? 'summer' : 'winter');
-        const tod = evaluateTimeOfDay(currentTimeH, seasonProgress);
-        liftsCtrl.setTimeColors(tod.fogColor, tod.trailTint, tod.sunIntensity);
-        scene.add(liftsCtrl.group);
-        shadowCtrl.attachToScene(liftsCtrl.group);
-        liftsCtrl.updateCarrierVisuals(viewCuller);
-        wakeMapRender();
-        infoBubbles.clearAll();
-        registerConfiguredBubbles({
-          infoBubbles,
-          bubblesConfig: infoBubblesConfig,
-          housesById: editableHouses.getResolvedByIdMap(),
-          landmarksData,
-          liftsData,
-          liftsCtrl,
-          sampleTerrainY,
-        });
-        return liftsCtrl;
-      };
-      const { initHouseEditor } = await import('./editor/houseEditor.js');
-      activeEditor = initHouseEditor({
-        scene,
-        camera,
-        renderer,
-        terrainCtrl,
-        editableHouses,
-        liftsData,
-        getLiftsCtrl: () => liftsCtrl,
-        rebuildLifts,
-        sampleTerrainY,
-        hud,
-        focusOnWorldPos,
-        setGizmoDragging: (dragging) => {
-          isGizmoDragging = Boolean(dragging);
-          syncControlsEnabled();
-        },
-        isMapMode: () => mapMode,
-        isExternalModalOpen: () => infoBubbles.isModalOpen(),
-        onSwitchEditor: switchEditor,
-        onHousesChanged: () => {
-          wakeMapRender();
-          infoBubbles.clearAll();
-          registerConfiguredBubbles({
-            infoBubbles,
-            bubblesConfig: infoBubblesConfig,
-            housesById: editableHouses.getResolvedByIdMap(),
-            landmarksData,
-            liftsData,
-            liftsCtrl,
-            sampleTerrainY,
-          });
-        },
-      });
-    } else if (editorKind === 'popups') {
-      const { initPopupEditor } = await import('./editor/popupEditor.js');
-      activeEditor = initPopupEditor({
-        camera,
-        renderer,
-        terrainCtrl,
-        editableHouses,
-        infoBubbles,
-        infoBubblesConfig,
-        landmarksData,
-        liftsData,
-        liftsCtrl,
-        sampleTerrainY,
-        hud,
-        isExternalModalOpen: () => false,
-        onSwitchEditor: switchEditor,
-      });
-    }
+  if (bootActiveManifest) {
+    await extensionHost.activate(bootActiveManifest.id, bootExtPayload);
   }
   scheduleNextFrame();
   // Hide the loading screen after the first rendered frame
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
       window.__loader?.finish();
-      if (!isEditorMode) {
-        startDragHint({
-          domElement: renderer.domElement,
-          isBlocked: () => isAnyModalOpen(),
-        });
-        startUiHelper({
-          isBlocked: () => isAnyModalOpen(),
-        });
-      }
+      const isHintBlocked = () => isAnyModalOpen() || extensionHost.isActive();
+      startDragHint({
+        domElement: renderer.domElement,
+        isBlocked: isHintBlocked,
+      });
+      startUiHelper({
+        isBlocked: isHintBlocked,
+      });
     })
   );
 }

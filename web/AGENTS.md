@@ -7,9 +7,21 @@ Mount Trostian Three.js WebGL simulator (`src/`), runtime assets (`public/assets
 - **Dev server:** `npm run dev` (runs `validate-configs` + `chunk-trees` first)
 - **Production build:** `npm run build` (runs `validate-configs` + `chunk-trees` + Vite build to `dist/`)
 - **Config validation only:** `npm run validate-configs`
+- **Extension isolation check:** `npm run check-extensions` (verifies zero static imports in `src/extensions/registry.js` and no leaked extension code in `dist/assets/index-*.js`)
 - **Validation suite:** `python3 test/run.py --validation` (must print `success`)
 - **Health report:** `python3 test/run.py --health`
 - **Deploy (GitHub Pages):** `npm run deploy` (manual `gh-pages` CLI deploy to `gh-pages` branch)
+
+## Core vs. Extensions
+
+| Kind | Code & CSS | Runtime Assets | Loaded When |
+|---|---|---|---|
+| **Core diorama** | `src/*.js`, `src/styles.css` | `public/assets/*` | Initial page load |
+| **Extension `<id>`** | `src/extensions/<id>/` | `public/assets/extensions/<id>/` | Lazy-loaded on activation only |
+
+- Read [src/extensions/README.md](src/extensions/README.md) before creating or editing any extension.
+- **Never** statically import extension implementation modules from `src/extensions/registry.js` or core `src/*.js` files — always use dynamic `() => import('./<id>/index.js')`.
+- Run `npm run check-extensions` after `npm run build` whenever touching `src/extensions/` or core seams.
 
 ## Testing Rules
 

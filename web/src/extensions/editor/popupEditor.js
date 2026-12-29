@@ -2,15 +2,14 @@ import * as THREE from 'three';
 import Quill from 'quill';
 import 'quill/dist/quill.snow.css';
 import './editor.css';
-import { createWoodBadgeSvg, createWoodCloseSvg } from '../infoBubbles.js';
-import { registerConfiguredBubbles, sanitizeBubbleHtml } from '../infoBubblesConfig.js';
+import { createWoodBadgeSvg, createWoodCloseSvg } from '../../infoBubbles.js';
+import { registerConfiguredBubbles, sanitizeBubbleHtml } from '../../infoBubblesConfig.js';
 import {
   createEditorContextMenu,
   createEditorToolbar,
   createInstructionsModal,
   downloadJsonFile,
   isTypingInEditable,
-  replaceApertureWithInfoButton,
   slugifyId,
 } from './editorCommon.js';
 
@@ -167,9 +166,8 @@ export function initPopupEditor({
   hud,
   isExternalModalOpen,
   onSwitchEditor,
+  onExit,
 }) {
-  replaceApertureWithInfoButton();
-
   const workingConfig = structuredClone(
     infoBubblesConfig || { version: 1, defaultLocale: 'uk', bubbles: [] }
   );
@@ -985,13 +983,13 @@ export function initPopupEditor({
       hud.showToast(`Exported ${outConfig.bubbles.length} popups to info_bubbles.json`, 2400);
     },
     onSwitchEditor: () => {
-      if (!dirty || window.confirm('Switch editor? Any unexported popup changes will be lost.')) {
-        onSwitchEditor?.();
-      }
+      onSwitchEditor?.();
     },
+    onExit,
   });
 
   return {
+    isDirty: () => dirty,
     isModalOpen: () => editorOpen || helpModal.isOpen(),
     toggleInstructions: () => helpModal.toggle(),
     onMapModeChange(mapActive) {

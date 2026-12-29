@@ -6,6 +6,7 @@
   "scripts": {
     "validate-configs": "node test/validation/validate-configs.mjs",
     "chunk-trees": "node scripts/chunk-trees.mjs",
+    "check-extensions": "node scripts/check-extensions.mjs",
     "predev": "npm run validate-configs && npm run chunk-trees",
     "dev": "vite",
     "prebuild": "npm run validate-configs && npm run chunk-trees",
