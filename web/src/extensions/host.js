@@ -49,6 +49,7 @@ export function createExtensionHost({
     } finally {
       clearExtensionSlots();
       hud?.applyExtensionUiPolicy?.(null);
+      hud?.setExtensionMenuActions?.([]);
       hud?.setActiveExtension?.(null);
       applyBodyClasses(prev.id, false);
       try {

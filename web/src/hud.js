@@ -651,6 +651,7 @@ export function createHud({
   let extManifests = [];
   let extCallbacks = { onActivate: null, onExit: null };
   let activeExtMeta = null;
+  let extMenuActions = [];
 
   function renderExtensionMenuEntries() {
     if (!menuExtensionsEl) return;
@@ -677,6 +678,37 @@ export function createHud({
         extCallbacks.onExit?.();
       });
       menuExtensionsEl.appendChild(exitBtn);
+
+      if (extMenuActions.length > 0) {
+        for (let i = 0; i < extMenuActions.length; i++) {
+          const act = extMenuActions[i];
+          if (!act) continue;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'menu-item';
+          btn.setAttribute('role', 'menuitem');
+          btn.setAttribute('data-ext-action', act.id || String(i));
+          if (act.iconSvg) {
+            btn.innerHTML = `${act.iconSvg}<span></span>`;
+          } else {
+            btn.innerHTML = '<span></span>';
+          }
+          btn.querySelector('span').textContent = act.label || '';
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            setMenuOpen(false);
+            act.onClick?.();
+          });
+          menuExtensionsEl.appendChild(btn);
+        }
+        const hasOtherExtensions = extManifests.some((m) => m?.menu && m.id !== activeExtMeta?.id);
+        if (hasOtherExtensions) {
+          const div = document.createElement('div');
+          div.className = 'menu-divider';
+          div.setAttribute('role', 'separator');
+          menuExtensionsEl.appendChild(div);
+        }
+      }
     }
 
     for (let i = 0; i < extManifests.length; i++) {
@@ -710,6 +742,12 @@ export function createHud({
 
   function setActiveExtension(meta) {
     activeExtMeta = meta || null;
+    if (!activeExtMeta) extMenuActions = [];
+    renderExtensionMenuEntries();
+  }
+
+  function setExtensionMenuActions(actions) {
+    extMenuActions = Array.isArray(actions) ? actions : [];
     renderExtensionMenuEntries();
   }
 
@@ -1000,6 +1038,7 @@ export function createHud({
     setCompassAngle,
     applyExtensionUiPolicy,
     setExtensionMenuEntries,
+    setExtensionMenuActions,
     setActiveExtension,
     getExtensionTopBarSlot: () => extensionTopBarSlot,
     getExtensionUiRoot: () => extensionUiRoot,

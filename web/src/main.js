@@ -434,6 +434,7 @@ async function init() {
   let baseSceneFogDensity = NORMAL_FOG_DENSITY;
   let weatherWasActive = false;
   let weatherCtrl = null;
+  let extWeatherWind = null;
   let weatherLoadPromise = null;
   let weatherLoadingTarget = null;
   const sWeatherMod = {
@@ -852,6 +853,10 @@ async function init() {
         getSnowMix: () => terrMat.userData.snowMixUniform.value,
         getWeather: getEffectiveWeather,
         setWeather,
+        setWeatherWind: (wind) => {
+          extWeatherWind = wind || null;
+          weatherCtrl?.setWindOverride?.(extWeatherWind);
+        },
         getGraphicsQuality: () => effectiveGraphicsQuality,
         wakeMapRender,
       },
@@ -927,6 +932,8 @@ async function init() {
         controls.minDistance = 4.5;
       }
       isGizmoDragging = false;
+      extWeatherWind = null;
+      weatherCtrl?.setWindOverride?.(null);
       syncControlsEnabled();
       wakeMapRender();
       if (restoreUrl) {
@@ -2462,6 +2469,9 @@ async function init() {
         });
         weatherLoadPromise = null;
         weatherLoadingTarget = null;
+        if (extWeatherWind !== null) {
+          weatherCtrl.setWindOverride?.(extWeatherWind);
+        }
         const target = getEffectiveWeather();
         weatherCtrl.setWeather(target);
         hud.setWeather(target, { loading: false, mapAuto: mapMode && mapAutoWeatherActive });
@@ -3304,9 +3314,9 @@ async function init() {
   let sDefaultRenderFocusDist = 20;
   let sDefaultRenderFogBlur = 0;
   let sDefaultRenderDt = 0.016;
-  const runDefaultRender = () =>
+  const runDefaultRender = ({ disableDof = false } = {}) =>
     macroDof.render(scene, camera, {
-      active: dofEnabled && !mapMode,
+      active: !disableDof && dofEnabled && !mapMode,
       focusDist: sDefaultRenderFocusDist,
       isDog: followingDog || followingMedicId !== null,
       fogBlur: sDefaultRenderFogBlur,

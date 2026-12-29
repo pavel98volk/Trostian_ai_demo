@@ -15,12 +15,19 @@ const FORBIDDEN_ENTRY_MARKERS = [
   'createEditableHousesManager',
   'editor-toolbar',
   'editor-chooser',
+  'createFpvPhysics',
+  'createFpvCollisions',
+  'showControllerWizard',
+  'showFpvInputChooser',
 ];
 
 const FORBIDDEN_ENTRY_CSS_MARKERS = [
   '.editor-toolbar',
   '.editor-chooser',
   '.ql-editor',
+  '.fpv-chooser',
+  '.fpv-wizard',
+  '.fpv-telemetry',
 ];
 
 function fail(msg) {

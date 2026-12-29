@@ -391,6 +391,27 @@ export function createWeatherEffects({
   let lastSubmersion = 0.0;
   let lastCamDist = 200.0;
 
+  // Optional external wind override (e.g. FPV drone weather wind sync)
+  let hasWindOverride = false;
+  const sWindOverride = { x: 0.72, z: 0.28, fallScale: 1.0 };
+  let curWindX = 0.72;
+  let curWindZ = 0.28;
+  let curFallScale = 1.0;
+  let snowWindOffX = 0.0;
+  let snowWindOffZ = 0.0;
+  let snowFallOff = 0.0;
+
+  function setWindOverride(cfg) {
+    if (!cfg || typeof cfg !== 'object') {
+      hasWindOverride = false;
+      return;
+    }
+    if (Number.isFinite(cfg.x)) sWindOverride.x = cfg.x;
+    if (Number.isFinite(cfg.z)) sWindOverride.z = cfg.z;
+    sWindOverride.fallScale = Number.isFinite(cfg.fallScale) ? cfg.fallScale : 1.0;
+    hasWindOverride = true;
+  }
+
   // Pre-allocated scratch colors / vectors
   const sFogCol = new THREE.Color('#d2e2f2');
   const sLitCol = new THREE.Color('#ffffff');
@@ -1101,6 +1122,8 @@ export function createWeatherEffects({
           uCameraPos: { value: new THREE.Vector3() },
           uBoxSize: { value: new THREE.Vector3(def.box[0], def.box[1], def.box[2]) },
           uWind: { value: new THREE.Vector2(0.72 * def.windMul, 0.28 * def.windMul) },
+          uWindOffset: { value: new THREE.Vector2(0.0, 0.0) },
+          uFallOffset: { value: 0.0 },
           uWorldSize: { value: def.worldSize },
           uViewportHalfH: { value: defaultViewportHalfH },
           uSizeClamp: { value: new THREE.Vector2(def.minPx, def.maxPx) },
@@ -1115,6 +1138,8 @@ export function createWeatherEffects({
           uniform vec3 uCameraPos;
           uniform vec3 uBoxSize;
           uniform vec2 uWind;
+          uniform vec2 uWindOffset;
+          uniform float uFallOffset;
           uniform float uWorldSize;
           uniform float uViewportHalfH;
           uniform vec2 uSizeClamp;
@@ -1140,9 +1165,9 @@ export function createWeatherEffects({
             float gustSway = sin(uTime * 0.35 + (position.x * 0.08 + position.z * 0.06)) * 0.45;
 
             vec3 p = position;
-            p.x += uWind.x * uTime + flutterX + gustSway;
-            p.y -= fallSpeed * uTime;
-            p.z += uWind.y * uTime + flutterZ + gustSway * 0.38;
+            p.x += uWindOffset.x + flutterX + gustSway;
+            p.y -= fallSpeed * uFallOffset;
+            p.z += uWindOffset.y + flutterZ + gustSway * 0.38;
 
             // Toroidal wrap around full camera position for strong 3D fly-through parallax
             vec3 halfBox = uBoxSize * 0.5;
@@ -1226,11 +1251,13 @@ export function createWeatherEffects({
         uOpacity: { value: 0.0 },
         uCloudNoise: { value: cloudNoiseTex },
         uFogColor: { value: new THREE.Color('#dce6f0') },
+        uWindDir: { value: new THREE.Vector2(0.93, 0.36) },
       },
       vertexShader: /* glsl */ `
         attribute vec3 aInstPos;
         attribute vec4 aInstParams;
         uniform float uTime;
+        uniform vec2 uWindDir;
         varying vec2 vUv;
         varying float vDist;
         varying float vPhase;
@@ -1238,8 +1265,9 @@ export function createWeatherEffects({
           vUv = uv;
           vPhase = aInstParams.z;
           vec3 center = aInstPos;
-          center.x += sin(uTime * aInstParams.w + aInstParams.z) * 18.0;
-          center.z += cos(uTime * aInstParams.w * 0.65 + aInstParams.z) * 12.0;
+          float sway = sin(uTime * aInstParams.w + aInstParams.z) * 18.0;
+          center.x += uWindDir.x * sway;
+          center.z += uWindDir.y * sway;
           vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
           vec3 camUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
           vec3 wp = center + camRight * (position.x * aInstParams.x) + camUp * (position.y * aInstParams.y);
@@ -1290,14 +1318,38 @@ export function createWeatherEffects({
         for (const t of tiers) sum += t.def.counts[key];
         return sum;
       },
-      update(w, camera, viewportHalfH) {
+      update(w, camera, viewportHalfH, stepDt = 0.016) {
         const vis = w > 0.004;
         grp.visible = vis;
         if (!vis) return;
+
+        const tgtWX = hasWindOverride ? sWindOverride.x : 0.72;
+        const tgtWZ = hasWindOverride ? sWindOverride.z : 0.28;
+        const tgtFall = hasWindOverride ? sWindOverride.fallScale : 1.0;
+        const lerpA = Math.min(1.0, stepDt * 4.5);
+        curWindX += (tgtWX - curWindX) * lerpA;
+        curWindZ += (tgtWZ - curWindZ) * lerpA;
+        curFallScale += (tgtFall - curFallScale) * lerpA;
+        snowWindOffX += curWindX * stepDt;
+        snowWindOffZ += curWindZ * stepDt;
+        snowFallOff += curFallScale * stepDt;
+
+        const wLen = Math.hypot(curWindX, curWindZ);
+        if (wLen > 0.01) {
+          wMat.uniforms.uWindDir.value.set(curWindX / wLen, curWindZ / wLen);
+        } else {
+          wMat.uniforms.uWindDir.value.set(0.93, 0.36);
+        }
+
         for (const t of tiers) {
           t.mat.uniforms.uTime.value = elapsed;
           t.mat.uniforms.uOpacity.value = w;
           t.mat.uniforms.uCameraPos.value.copy(camera.position);
+          t.mat.uniforms.uWindOffset.value.set(
+            snowWindOffX * t.def.windMul,
+            snowWindOffZ * t.def.windMul
+          );
+          t.mat.uniforms.uFallOffset.value = snowFallOff;
           if (Number.isFinite(viewportHalfH) && viewportHalfH > 1.0) {
             t.mat.uniforms.uViewportHalfH.value = viewportHalfH;
           }
@@ -1396,7 +1448,7 @@ export function createWeatherEffects({
     // Update lazy sub-effects
     if (foggyCtrl) foggyCtrl.update(wFog, camDist);
     if (cloudsBelowCtrl) cloudsBelowCtrl.update(wBelow, submersion);
-    if (snowfallCtrl) snowfallCtrl.update(wSnow, camera, viewportHalfH);
+    if (snowfallCtrl) snowfallCtrl.update(wSnow, camera, viewportHalfH, clampedDt);
 
     // Combine normalized atmosphere modulation into reusable scratch object
     const fogTargetDensity = FOGGY_DENSITY;
@@ -1508,6 +1560,7 @@ export function createWeatherEffects({
   return {
     group: rootGroup,
     setWeather,
+    setWindOverride,
     setQuality,
     setCeilingMeters,
     update,

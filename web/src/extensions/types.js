@@ -30,6 +30,16 @@
  */
 
 /**
+ * Optional item rendered inside `#menu-dropdown` by the currently active extension.
+ * Automatically cleared when the extension unmounts.
+ * @typedef {Object} ExtensionMenuAction
+ * @property {string} id
+ * @property {string} label
+ * @property {string} [iconSvg]
+ * @property {() => void} onClick
+ */
+
+/**
  * Optional item contributed to the 3D terrain right-click context menu (`#ctx-menu`).
  * @typedef {Object} ExtensionContextMenuEntry
  * @property {string} id
@@ -164,6 +174,7 @@
  *   getSnowMix: () => number,
  *   getWeather: () => string,
  *   setWeather: (weather: string) => void,
+ *   setWeatherWind: (wind: { x: number, z: number, fallScale?: number } | null) => void,
  *   getGraphicsQuality: () => string,
  *   wakeMapRender: () => void,
  * }} environment

@@ -47,6 +47,32 @@ export const EXTENSION_REGISTRY = [
     },
     load: () => import('./editor/index.js'),
   },
+  {
+    id: 'fpv',
+    label: 'FPV Drone',
+    urlParams: ['fpv'],
+    syncUrl: true,
+    menu: {
+      label: 'FPV Drone',
+      iconSvg: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="5.5" cy="5.5" r="3" />
+        <circle cx="18.5" cy="5.5" r="3" />
+        <circle cx="5.5" cy="18.5" r="3" />
+        <circle cx="18.5" cy="18.5" r="3" />
+        <path d="M8 8l8 8M16 8l-8 8" />
+        <rect x="9.5" y="9.5" width="5" height="5" rx="1.2" />
+      </svg>`,
+    },
+    contextMenuEntries: [
+      {
+        id: 'fpv-fly-here',
+        label: 'Fly Drone Here',
+        payload: {},
+        when: (info) => Boolean(info.hitPoint),
+      },
+    ],
+    load: () => import('./fpv/index.js'),
+  },
 ];
 
 /**
