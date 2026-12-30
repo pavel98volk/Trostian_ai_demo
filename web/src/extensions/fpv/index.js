@@ -258,7 +258,7 @@ export function createExtension(ctx) {
     }
   }
 
-  function beginFlightFromWait({ autoArm = true, fromStick = false } = {}) {
+  function beginFlightFromWait({ autoArm = true, fromInput = false } = {}) {
     if (phase !== 'waiting_start' || disposed) return;
     phase = 'flying';
     ui?.hideStartPopup();
@@ -268,7 +268,7 @@ export function createExtension(ctx) {
       if (mode === 'keyboard') {
         input.resetKeyboardThrottle(physics.state.mode === 'hold' ? 0.5 : 0.28);
         physics.arm(0, ctx.terrain.sampleY);
-      } else if (mode === 'joystick' && fromStick) {
+      } else if (mode === 'joystick' || fromInput) {
         physics.arm(0, ctx.terrain.sampleY);
       } else {
         const curThr = input.poll(0, physics.state.mode).throttle01;
@@ -281,13 +281,24 @@ export function createExtension(ctx) {
     if (!physics) return;
     physics.resetAt(spawnPosU, spawnYawRad);
     physics.state.aglM = Math.max(0, (spawnPosU.y - ctx.terrain.sampleY(spawnPosU.x, spawnPosU.z)) * 10.0);
-    input?.resetKeyboardThrottle(physics.state.mode === 'hold' ? 0.5 : 0.28);
+    input?.resetForWait(physics.state.mode === 'hold' ? 0.5 : 0.28);
     touchPad?.reset();
+    syncTouchPadForMode(physics.state.mode);
     effects?.reset();
     groundDust?.reset();
+    lastImpactBoost = 0;
     physics.writeCameraPose(ctx.camera, getEffectiveTiltDeg(), 0, 0, 0);
-    if (phase === 'waiting_start') {
+    if (phase !== 'modal') {
+      phase = 'waiting_start';
+      ctx.sim.setPaused(true);
+      if (input?.getInputMode() === 'controller') {
+        lastArmSwitch = input.poll(0, physics.state.mode).armSwitchState;
+      } else {
+        lastArmSwitch = null;
+      }
+      syncTouchPadVisibility();
       updateStartPopupText();
+      ui?.updateStatus(0.1, physics.state);
     }
   }
 
@@ -635,17 +646,26 @@ export function createExtension(ctx) {
 
       if (inp.resetPressed) {
         resetDrone();
+        syncWeatherSnowWind();
+        physics.writeCameraPose(ctx.camera, getEffectiveTiltDeg(), 0, 0, 0);
+        ui.updateStatus(0.1, physics.state);
+        return;
       }
 
       if (phase === 'waiting_start') {
         const armSwitchTurnedOn =
           inp.armSwitchState === true && lastArmSwitch !== true;
         lastArmSwitch = inp.armSwitchState;
+        const axisArmBlocksAutoStart = inp.armSwitchState === false;
+        const firstInputTriggered =
+          !axisArmBlocksAutoStart && (inp.anyFlightInput || inp.flyUpActive);
 
-        if (inp.armTogglePressed || armSwitchTurnedOn || inp.flyUpActive) {
+        if (inp.armTogglePressed || armSwitchTurnedOn || firstInputTriggered) {
           beginFlightFromWait({
             autoArm: true,
-            fromStick: Boolean(inp.flyUpActive && !inp.armTogglePressed && !armSwitchTurnedOn),
+            fromInput: Boolean(
+              firstInputTriggered && !inp.armTogglePressed && !armSwitchTurnedOn
+            ),
           });
           syncWeatherSnowWind();
           physics.writeCameraPose(ctx.camera, getEffectiveTiltDeg(), 0, 0, 0);

@@ -123,6 +123,27 @@ export function listConnectedGamepads() {
   return out;
 }
 
+const FLIGHT_KEY_CODES = new Set([
+  'KeyW',
+  'KeyA',
+  'KeyS',
+  'KeyD',
+  'KeyQ',
+  'KeyE',
+  'Space',
+  'ShiftLeft',
+  'ShiftRight',
+  'KeyC',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'KeyI',
+  'KeyJ',
+  'KeyK',
+  'KeyL',
+]);
+
 /**
  * Manages Keyboard, Touch Joystick, and Gamepad API input polling, calibration
  * profiles, and human-readable prompt labels for the ready-to-start popup.
@@ -146,6 +167,7 @@ export function createFpvInput({ isMobile = false, touchPad = null } = {}) {
   let resetKeyLatched = false;
   let modeReqLatched = null;
   let spaceLatchedInWait = false;
+  let anyFlightKeyLatched = false;
 
   // Gamepad edge tracking
   let prevArmBtn = false;
@@ -165,6 +187,7 @@ export function createFpvInput({ isMobile = false, touchPad = null } = {}) {
     modeRequest: null, // 'hold' | 'angle' | 'acro' | null
     modeCyclePressed: false,
     flyUpActive: false,
+    anyFlightInput: false,
     gamepadConnected: false,
     activeGamepadName: '',
   };
@@ -182,6 +205,7 @@ export function createFpvInput({ isMobile = false, touchPad = null } = {}) {
       else if (code === 'Digit2') modeReqLatched = 'angle';
       else if (code === 'Digit3') modeReqLatched = 'acro';
       else if (code === 'Space') spaceLatchedInWait = true;
+      if (FLIGHT_KEY_CODES.has(code)) anyFlightKeyLatched = true;
     }
     if (
       code === 'Space' ||
@@ -309,25 +333,17 @@ export function createFpvInput({ isMobile = false, touchPad = null } = {}) {
 
   function getStartPromptParts(flightMode) {
     if (inputMode === 'joystick') {
-      if (flightMode === 'hold') {
-        return {
-          armText: 'ARM',
-          flyUpText: 'Left Stick Up',
-          summary: 'Tap ARM or push Left Stick up to start',
-        };
-      }
       return {
         armText: 'ARM',
-        flyUpText: 'Left Stick Up',
-        summary: 'Tap ARM or push Throttle (left stick) up to start',
+        flyUpText: 'Left Stick',
+        summary: 'Move a joystick or tap ARM to fly',
       };
     }
     if (inputMode === 'keyboard') {
-      const flyUpKey = flightMode === 'hold' ? 'Space' : 'W';
       return {
         armText: 'F',
-        flyUpText: flyUpKey,
-        summary: `Press F to arm or ${flyUpKey} to fly up`,
+        flyUpText: flightMode === 'hold' ? 'Space' : 'W',
+        summary: 'Press any flight key or F to arm & fly',
       };
     }
     const gp = resolveActiveGamepad();
@@ -342,8 +358,8 @@ export function createFpvInput({ isMobile = false, touchPad = null } = {}) {
     const btnLabel = prof?.arm ? `Button ${prof.arm.index}` : 'ARM Button';
     return {
       armText: btnLabel,
-      flyUpText: 'Throttle Up',
-      summary: `Press ${btnLabel} or push Throttle up to start`,
+      flyUpText: 'Sticks',
+      summary: `Press ${btnLabel} or move sticks to start`,
     };
   }
 
@@ -354,6 +370,7 @@ export function createFpvInput({ isMobile = false, touchPad = null } = {}) {
     out.modeRequest = null;
     out.modeCyclePressed = false;
     out.flyUpActive = false;
+    out.anyFlightInput = false;
 
     if (enabled) {
       if (resetKeyLatched) {
@@ -369,6 +386,7 @@ export function createFpvInput({ isMobile = false, touchPad = null } = {}) {
       modeReqLatched = null;
       armKeyLatched = false;
       spaceLatchedInWait = false;
+      anyFlightKeyLatched = false;
     }
 
     if (inputMode === 'controller') {
@@ -439,6 +457,12 @@ export function createFpvInput({ isMobile = false, touchPad = null } = {}) {
           out.armTogglePressed = true;
           armKeyLatched = false;
         }
+        out.anyFlightInput =
+          out.flyUpActive ||
+          Math.abs(out.yaw) > 0.22 ||
+          Math.abs(out.pitch) > 0.22 ||
+          Math.abs(out.roll) > 0.22;
+        anyFlightKeyLatched = false;
         return out;
       }
 
@@ -490,6 +514,17 @@ export function createFpvInput({ isMobile = false, touchPad = null } = {}) {
         out.flyUpActive = Boolean(left?.active) && t01 > 0.30;
       }
       spaceLatchedInWait = false;
+      anyFlightKeyLatched = false;
+      const leftMoved =
+        Boolean(left?.active) &&
+        (Math.abs(out.yaw) > 0.06 ||
+          (flightMode === 'hold'
+            ? Math.abs(out.throttleCentered) > 0.12
+            : out.throttle01 > 0.12));
+      const rightMoved =
+        Boolean(right?.active) &&
+        (Math.abs(out.pitch) > 0.06 || Math.abs(out.roll) > 0.06);
+      out.anyFlightInput = out.flyUpActive || leftMoved || rightMoved;
       return out;
     }
 
@@ -526,7 +561,9 @@ export function createFpvInput({ isMobile = false, touchPad = null } = {}) {
       out.throttleCentered = up;
       out.throttle01 = clamp(0.5 + up * 0.5, 0, 1);
       out.flyUpActive = up > 0 || (allowKeyboardInWait && (keys.has('Space') || spaceLatchedInWait));
+      out.anyFlightInput = out.flyUpActive || anyFlightKeyLatched;
       spaceLatchedInWait = false;
+      anyFlightKeyLatched = false;
       kbYaw = 0;
       kbPitch = 0;
       kbRoll = 0;
@@ -567,7 +604,9 @@ export function createFpvInput({ isMobile = false, touchPad = null } = {}) {
       out.pitch = kbPitch;
       out.roll = kbRoll;
       out.flyUpActive = thrUp;
+      out.anyFlightInput = out.flyUpActive || anyFlightKeyLatched;
       spaceLatchedInWait = false;
+      anyFlightKeyLatched = false;
     }
 
     return out;
@@ -578,6 +617,18 @@ export function createFpvInput({ isMobile = false, touchPad = null } = {}) {
     kbYaw = 0;
     kbPitch = 0;
     kbRoll = 0;
+  }
+
+  function resetForWait(throttleVal = 0.28) {
+    keys.clear();
+    kbThrottle = clamp(throttleVal, 0, 1);
+    kbYaw = 0;
+    kbPitch = 0;
+    kbRoll = 0;
+    armKeyLatched = false;
+    resetKeyLatched = false;
+    spaceLatchedInWait = false;
+    anyFlightKeyLatched = false;
   }
 
   function dispose() {
@@ -603,6 +654,7 @@ export function createFpvInput({ isMobile = false, touchPad = null } = {}) {
     getArmLabel,
     getStartPromptParts,
     resetKeyboardThrottle,
+    resetForWait,
     dispose,
   };
 }
