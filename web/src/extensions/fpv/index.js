@@ -443,7 +443,7 @@ export function createExtension(ctx) {
       physics.writeCameraPose(mountCtx.camera, getEffectiveTiltDeg(), 0, 0, 0);
 
       input = createFpvInput();
-      effects = createFpvEffects(mountCtx.ui.root);
+      effects = createFpvEffects({ isMobile: mountCtx.isMobile });
       effects.setEnabled(settings.closePassFx);
       groundDust = createFpvGroundDust(mountCtx.scene, { isMobile: mountCtx.isMobile });
       lensPass = createFpvLensPass({ renderer: mountCtx.renderer, isMobile: mountCtx.isMobile });
@@ -585,7 +585,8 @@ export function createExtension(ctx) {
         physics.state.speedMps,
         physics.state.closestDistU,
         physics.state.propwashIntensity,
-        sCamVelM
+        sCamVelM,
+        physics.state.aglM
       );
 
       // Update rotor-wash snow/dust plume under the drone near terrain

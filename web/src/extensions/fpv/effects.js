@@ -1,13 +1,44 @@
 /**
- * Subtle anime-style close-pass edge speed lines, dynamic FOV kick,
+ * Subtle anime-style close-pass edge flyby wedges, dynamic FOV kick,
  * propwash micro-tremor, and impact camera shake/flash.
- * No audio. Zero per-frame allocations.
+ * No audio. Zero per-frame pool allocations.
  */
-export function createFpvEffects(uiRoot) {
+const TWO_PI = Math.PI * 2;
+const POOL_SIZE = 8;
+const MIN_ANGLE_SEP = 0.78; // ~45 deg minimum angular separation between active wedges
+const FEATHER = 0.22; // traveling reveal/hide gradient feather width
+const HEAD_END_P = 0.48; // normalized lifetime when central -> border reveal finishes
+const TAIL_START_P = 0.36; // normalized lifetime when central -> border hide begins
+const BASE_DUR_LOW = 0.39; // ~5% faster than 0.41 s
+const BASE_DUR_SPAN = 0.133; // ~5% faster than 0.14 s
+const ALT_FADE_MAX_M = 10.0; // flyby wedges fade to invisible at 10 m AGL
+
+function clamp01(v) {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function baseDurationForSpeed(speedNorm) {
+  return BASE_DUR_LOW - BASE_DUR_SPAN * (speedNorm > 1 ? 1 : speedNorm);
+}
+
+function evalEnvelope(t, tail0, tail1, head0, head1) {
+  const aTail = t <= tail0 ? 0 : t >= tail1 ? 1 : (t - tail0) / (tail1 - tail0);
+  const aHead = t >= head1 ? 0 : t <= head0 ? 1 : (head1 - t) / (head1 - head0);
+  return aTail < aHead ? aTail : aHead;
+}
+
+export function createFpvEffects({ isMobile = false } = {}) {
   const canvas = document.createElement('canvas');
   canvas.className = 'fpv-fx-canvas';
   canvas.setAttribute('aria-hidden', 'true');
-  uiRoot.appendChild(canvas);
+  // Mount directly on body before #hud-stack so DOM order and z-index (5)
+  // sit strictly behind #hud-stack (20) and #extension-ui-root (25).
+  const hudStack = document.getElementById('hud-stack');
+  if (hudStack && hudStack.parentNode === document.body) {
+    document.body.insertBefore(canvas, hudStack);
+  } else {
+    document.body.appendChild(canvas);
+  }
 
   const ctx = canvas.getContext('2d');
   let width = 1;
@@ -15,11 +46,10 @@ export function createFpvEffects(uiRoot) {
   let dpr = 1;
 
   // Effect state
-  let passIntensity = 0; // 0..1 smoothed close-pass anime line intensity
+  let passIntensity = 0; // 0..1 smoothed close-pass anime wedge intensity
   let shakeMag = 0;
   let crashFlash = 0;
   let clock = 0;
-  let streamPhase = 0;
   let foeOffX = 0;
   let foeOffY = 0;
   let flowDir = 1;
@@ -27,23 +57,24 @@ export function createFpvEffects(uiRoot) {
   let lastWasDirty = false;
   let currentFovOffset = 0;
 
-  // Pre-allocated triangular anime close-pass wedge seeds (wider near screen corners)
-  const LINE_COUNT = 52;
-  const lineAngles = new Float32Array(LINE_COUNT);
-  const lineSpeeds = new Float32Array(LINE_COUNT);
-  const lineSeeds = new Float32Array(LINE_COUNT);
-  const lineReach = new Float32Array(LINE_COUNT);
-  const lineWidthScale = new Float32Array(LINE_COUNT);
-  for (let i = 0; i < LINE_COUNT; i++) {
-    const h1 = Math.sin(i * 12.9898 + 0.3) * 0.5 + 0.5;
-    const h2 = Math.sin(i * 78.233 + 1.9) * 0.5 + 0.5;
-    const h3 = Math.sin(i * 37.719 + 4.1) * 0.5 + 0.5;
-    lineAngles[i] = (i / LINE_COUNT) * Math.PI * 2 + (h1 - 0.5) * 0.19;
-    lineSpeeds[i] = 1.7 + h2 * 2.4;
-    lineSeeds[i] = h3;
-    lineReach[i] = 0.56 + h1 * 0.22; // varied inner tip depth
-    lineWidthScale[i] = 0.55 + h2 * 1.15; // varied wedge width
-  }
+  // Pre-allocated staggered flyby triangle pool (only a few active at a time)
+  const maxActive = isMobile ? 5 : 7;
+  const slotActive = new Uint8Array(POOL_SIZE);
+  const slotProgress = new Float32Array(POOL_SIZE);
+  const slotDuration = new Float32Array(POOL_SIZE);
+  const slotAngle = new Float32Array(POOL_SIZE);
+  const slotReach = new Float32Array(POOL_SIZE);
+  const slotWidthScale = new Float32Array(POOL_SIZE);
+  const slotAlphaScale = new Float32Array(POOL_SIZE);
+  const slotDir = new Int8Array(POOL_SIZE);
+  const slotPassAmp = new Float32Array(POOL_SIZE);
+  let activeCount = 0;
+  let spawnAccum = 0;
+
+  // Pre-allocated stop sorting/dedup buffers for linear reveal/hide gradient
+  const stopBuf = new Float32Array(6);
+  const stopDedup = new Float32Array(6);
+  const envBuf = new Float32Array(6);
 
   // Reusable output object (zero allocations)
   const shakeOut = {
@@ -54,8 +85,116 @@ export function createFpvEffects(uiRoot) {
     impactBoost: 0,
   };
 
+  function clearPool() {
+    slotActive.fill(0);
+    activeCount = 0;
+    spawnAccum = 0;
+  }
+
+  function clearCanvas() {
+    if (lastWasDirty && ctx) {
+      ctx.clearRect(0, 0, width, height);
+      lastWasDirty = false;
+    }
+  }
+
+  function pickWellSpacedAngle() {
+    if (activeCount === 0) return Math.random() * TWO_PI;
+
+    let bestAngle = 0;
+    let bestMinDist = -1;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const cand = Math.random() * TWO_PI;
+      let minDist = Math.PI;
+      for (let i = 0; i < POOL_SIZE; i++) {
+        if (!slotActive[i]) continue;
+        const diff = cand - slotAngle[i];
+        const d = Math.abs(Math.atan2(Math.sin(diff), Math.cos(diff)));
+        if (d < minDist) minDist = d;
+      }
+      if (minDist >= MIN_ANGLE_SEP) return cand;
+      if (minDist > bestMinDist) {
+        bestMinDist = minDist;
+        bestAngle = cand;
+      }
+    }
+    return bestAngle;
+  }
+
+  function spawnTriangle(avgDur, intensity) {
+    let slot = -1;
+    for (let i = 0; i < POOL_SIZE; i++) {
+      if (!slotActive[i]) {
+        slot = i;
+        break;
+      }
+    }
+    if (slot < 0) return;
+
+    slotActive[slot] = 1;
+    slotProgress[slot] = 0;
+    slotDuration[slot] = avgDur * (0.82 + Math.random() * 0.38);
+    slotAngle[slot] = pickWellSpacedAngle();
+    slotReach[slot] = 0.52 + Math.random() * 0.20;
+    slotWidthScale[slot] = 0.65 + Math.random() * 0.80;
+    slotAlphaScale[slot] = 0.70 + Math.random() * 0.30;
+    slotDir[slot] = flowDir;
+    slotPassAmp[slot] = intensity;
+    activeCount++;
+  }
+
+  function computeEnvelopeStops(tail0, tail1, head0, head1) {
+    stopBuf[0] = 0;
+    stopBuf[1] = clamp01(tail0);
+    stopBuf[2] = clamp01(tail1);
+    stopBuf[3] = clamp01(head0);
+    stopBuf[4] = clamp01(head1);
+    stopBuf[5] = 1;
+
+    // In-place insertion sort for 6 stops
+    for (let i = 1; i < 6; i++) {
+      const key = stopBuf[i];
+      let j = i - 1;
+      while (j >= 0 && stopBuf[j] > key) {
+        stopBuf[j + 1] = stopBuf[j];
+        j--;
+      }
+      stopBuf[j + 1] = key;
+    }
+
+    let count = 0;
+    let lastStop = -1;
+    for (let i = 0; i < 6; i++) {
+      const t = stopBuf[i];
+      if (t - lastStop < 1e-4) continue;
+      lastStop = t;
+      stopDedup[count] = t;
+      envBuf[count] = evalEnvelope(t, tail0, tail1, head0, head1);
+      count++;
+    }
+    return count;
+  }
+
+  function buildGradientFromStops(x0, y0, x1, y1, count, r, g, b, peakAlpha) {
+    const grad = ctx.createLinearGradient(x0, y0, x1, y1);
+    for (let i = 0; i < count; i++) {
+      grad.addColorStop(stopDedup[i], `rgba(${r}, ${g}, ${b}, ${(peakAlpha * envBuf[i]).toFixed(3)})`);
+    }
+    return grad;
+  }
+
+  function fillWedge(tipX, tipY, baseX, baseY, perpX, perpY, halfW, fillStyle) {
+    ctx.fillStyle = fillStyle;
+    ctx.beginPath();
+    ctx.moveTo(tipX, tipY);
+    ctx.lineTo(baseX + perpX * halfW, baseY + perpY * halfW);
+    ctx.lineTo(baseX - perpX * halfW, baseY - perpY * halfW);
+    ctx.closePath();
+    ctx.fill();
+  }
+
   function resize() {
-    dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    dpr = isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
     width = Math.max(1, window.innerWidth);
     height = Math.max(1, window.innerHeight);
     canvas.width = Math.round(width * dpr);
@@ -63,16 +202,16 @@ export function createFpvEffects(uiRoot) {
     canvas.style.width = `${width}px`;
     canvas.style.height = `${height}px`;
     if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    lastWasDirty = true;
+    lastWasDirty = false;
   }
 
   function setEnabled(next) {
     enabled = Boolean(next);
-    if (!enabled && lastWasDirty && ctx) {
-      ctx.clearRect(0, 0, width, height);
-      lastWasDirty = false;
+    if (!enabled) {
+      clearPool();
       passIntensity = 0;
       crashFlash = 0;
+      clearCanvas();
     }
   }
 
@@ -86,14 +225,7 @@ export function createFpvEffects(uiRoot) {
     }
   }
 
-  function clearCanvas() {
-    if (lastWasDirty && ctx) {
-      ctx.clearRect(0, 0, width, height);
-      lastWasDirty = false;
-    }
-  }
-
-  function update(dt, speedMps, closestDistU, propwashIntensity, camVelM = null) {
+  function update(dt, speedMps, closestDistU, propwashIntensity, camVelM = null, aglM = 0) {
     clock += dt;
 
     // Velocity-directed Focus of Expansion (relative to camera view direction)
@@ -119,9 +251,7 @@ export function createFpvEffects(uiRoot) {
     foeOffX += (rawFoeX - foeOffX) * foeA;
     foeOffY += (rawFoeY - foeOffY) * foeA;
 
-    // Speed-scaled wedge animation phase (41.667 m/s = 150 km/h)
     const speedNorm = Math.min(1.4, speedMps / 41.667);
-    streamPhase += dt * (0.35 + 1.95 * speedNorm) * flowDir;
 
     // Speed-reactive horizontal FOV kick (subtle +0° to +4.5° — avoids IMAX stretch)
     const targetFovOff = enabled ? Math.min(4.5, Math.max(0, (speedMps - 12.0) * 0.18)) : 0;
@@ -145,11 +275,15 @@ export function createFpvEffects(uiRoot) {
       shakeOut.roll = 0;
     }
 
+    // Smooth altitude fade: 1 at ground, 0.5 at 5 m, strictly 0 at >= 10 m AGL
+    const altT = clamp01(aglM / ALT_FADE_MAX_M);
+    const altFade = 1 - altT * altT * (3 - 2 * altT);
+
     // Varied triangular anime close-pass trigger:
     // - Open air: starts at 80 km/h (22.222 m/s), reaches full visibility at 150 km/h (41.667 m/s)
     // - Near surfaces: skimming within 4.2 m (0.42 u) above ~23 km/h (6.5 m/s)
     let targetPass = 0;
-    if (enabled) {
+    if (enabled && altFade > 0.002) {
       const proxTerm =
         closestDistU < 0.42 && speedMps > 6.5
           ? Math.pow(Math.max(0, 1 - closestDistU / 0.42), 0.85) *
@@ -161,7 +295,7 @@ export function createFpvEffects(uiRoot) {
         const t = Math.min(1, (speedMps - 22.222) / (41.667 - 22.222));
         highSpeedTerm = t * (0.7 + 0.3 * t);
       }
-      targetPass = Math.max(proxTerm, highSpeedTerm);
+      targetPass = Math.max(proxTerm, highSpeedTerm) * altFade;
     }
 
     const rate = targetPass > passIntensity ? 12.0 : 4.2;
@@ -170,13 +304,36 @@ export function createFpvEffects(uiRoot) {
 
     crashFlash = Math.max(0, crashFlash - dt * 1.45);
 
-    if (!ctx) return shakeOut;
-    if (!enabled && crashFlash <= 0.005) {
-      clearCanvas();
-      return shakeOut;
+    // Advance active flyby triangle slots
+    for (let i = 0; i < POOL_SIZE; i++) {
+      if (!slotActive[i]) continue;
+      slotProgress[i] += dt / slotDuration[i];
+      if (slotProgress[i] >= 1) {
+        slotActive[i] = 0;
+        activeCount--;
+      }
     }
 
-    if (passIntensity <= 0.008 && crashFlash <= 0.005) {
+    // Staggered spawn: at most 1 new wedge per frame, scaling ~2..maxActive
+    if (enabled && passIntensity > 0.012) {
+      const targetActive = Math.max(
+        1,
+        Math.min(maxActive, Math.round(1.3 + passIntensity * (maxActive - 1.3)))
+      );
+      const avgDur = baseDurationForSpeed(speedNorm);
+      const spawnRate = (targetActive / avgDur) * 0.90;
+      spawnAccum = Math.min(1.5, spawnAccum + dt * spawnRate);
+      if (spawnAccum >= 1 && activeCount < targetActive) {
+        spawnTriangle(avgDur, passIntensity);
+        spawnAccum -= 1;
+      }
+    } else {
+      spawnAccum = 0;
+    }
+
+    const drawWedges = enabled && activeCount > 0 && altFade > 0.002;
+    if (!ctx) return shakeOut;
+    if (!drawWedges && crashFlash <= 0.005) {
       clearCanvas();
       return shakeOut;
     }
@@ -190,18 +347,26 @@ export function createFpvEffects(uiRoot) {
     const originX = cx + foeOffX * (width * 0.42);
     const originY = cy + foeOffY * (height * 0.42);
 
-    // Varied tapering triangular wedges anchored to viewport edges, pointing toward Focus of Expansion
-    if (passIntensity > 0.008) {
-      const baseAlpha = 0.28 + 0.46 * passIntensity;
+    // Draw active staggered flyby wedges with traveling central -> border reveal & fade
+    if (drawWedges) {
+      for (let i = 0; i < POOL_SIZE; i++) {
+        if (!slotActive[i]) continue;
+        const p = slotProgress[i];
+        if (p <= 0.001 || p >= 0.999) continue;
 
-      for (let i = 0; i < LINE_COUNT; i++) {
-        const rawPulse = (streamPhase * lineSpeeds[i] + lineSeeds[i]) % 1.0;
-        const pulse = rawPulse < 0 ? rawPulse + 1.0 : rawPulse;
-        const flicker = Math.sin(pulse * Math.PI);
-        const alpha = baseAlpha * flicker * (0.42 + 0.58 * lineSeeds[i]);
-        if (alpha < 0.025) continue;
+        // Head sweeps 0 -> 1 + FEATHER across p in [0, HEAD_END_P]
+        const hT = clamp01(p / HEAD_END_P);
+        const hE = hT * (0.75 + 0.25 * hT);
+        const head1 = hE * (1.0 + FEATHER);
+        const head0 = head1 - FEATHER;
 
-        const angle = lineAngles[i] + Math.sin(clock * 5.2 + i) * 0.01;
+        // Tail waits until TAIL_START_P, then sweeps -FEATHER -> 1.0 across remaining lifetime
+        const tT = clamp01((p - TAIL_START_P) / (1.0 - TAIL_START_P));
+        const tE = tT * (0.75 + 0.25 * tT);
+        const tail0 = -FEATHER + tE * (1.0 + FEATHER);
+        const tail1 = tail0 + FEATHER;
+
+        const angle = slotAngle[i] + Math.sin(clock * 4.5 + i * 1.7) * 0.006;
         const cosA = Math.cos(angle);
         const sinA = Math.sin(angle);
         const perpX = -sinA;
@@ -211,40 +376,48 @@ export function createFpvEffects(uiRoot) {
         const tx = cosA > 1e-4 ? (width - originX) / cosA : cosA < -1e-4 ? -originX / cosA : 1e6;
         const ty = sinA > 1e-4 ? (height - originY) / sinA : sinA < -1e-4 ? -originY / sinA : 1e6;
         const edgeDist = tx < ty ? tx : ty;
+        if (edgeDist <= 4) continue;
 
-        // Emphasize wedges near diagonals / corners (sin(2*angle) peaks at ±45°, ±135°)
         const cornerWeight = Math.abs(Math.sin(2 * angle));
-        const innerFrac = lineReach[i] + 0.14 * (1 - passIntensity) - 0.06 * cornerWeight + pulse * 0.07;
+        const effPass = Math.max(passIntensity, slotPassAmp[i] * 0.85);
+        const innerFrac = slotReach[i] + 0.10 * (1 - effPass) - 0.06 * cornerWeight;
         const rIn = edgeDist * innerFrac;
-        const rOut = edgeDist * (1.03 + pulse * 0.05);
+        const rOut = edgeDist * 1.04;
 
         const tipX = originX + cosA * rIn;
         const tipY = originY + sinA * rIn;
         const baseX = originX + cosA * rOut;
         const baseY = originY + sinA * rOut;
         const halfW =
-          (2.0 + passIntensity * 5.2) *
-          lineWidthScale[i] *
-          (0.55 + 1.35 * cornerWeight);
+          (2.2 + effPass * 5.0) *
+          slotWidthScale[i] *
+          (0.58 + 1.25 * cornerWeight);
+        const alpha = (0.30 + 0.42 * effPass) * slotAlphaScale[i] * altFade;
+        if (alpha < 0.008) continue;
+
+        // Forward: central tip -> outer border; reverse: outer border -> central tip
+        const gX0 = slotDir[i] >= 0 ? tipX : baseX;
+        const gY0 = slotDir[i] >= 0 ? tipY : baseY;
+        const gX1 = slotDir[i] >= 0 ? baseX : tipX;
+        const gY1 = slotDir[i] >= 0 ? baseY : tipY;
+
+        // Sort & evaluate reveal/hide envelope stops once per wedge
+        const stopCount = computeEnvelopeStops(tail0, tail1, head0, head1);
 
         // Subtle dark contrast wedge underneath so bright tips read over snow & sky
-        const haloW = halfW + 1.6;
-        ctx.fillStyle = `rgba(12, 24, 46, ${(alpha * 0.36).toFixed(3)})`;
-        ctx.beginPath();
-        ctx.moveTo(tipX, tipY);
-        ctx.lineTo(baseX + perpX * haloW, baseY + perpY * haloW);
-        ctx.lineTo(baseX - perpX * haloW, baseY - perpY * haloW);
-        ctx.closePath();
-        ctx.fill();
+        const haloAlpha = alpha * 0.38;
+        if (haloAlpha >= 0.03) {
+          fillWedge(
+            tipX, tipY, baseX, baseY, perpX, perpY, halfW + 1.6,
+            buildGradientFromStops(gX0, gY0, gX1, gY1, stopCount, 12, 24, 46, haloAlpha)
+          );
+        }
 
         // Crisp tapering anime wedge
-        ctx.fillStyle = `rgba(244, 250, 255, ${alpha.toFixed(3)})`;
-        ctx.beginPath();
-        ctx.moveTo(tipX, tipY);
-        ctx.lineTo(baseX + perpX * halfW, baseY + perpY * halfW);
-        ctx.lineTo(baseX - perpX * halfW, baseY - perpY * halfW);
-        ctx.closePath();
-        ctx.fill();
+        fillWedge(
+          tipX, tipY, baseX, baseY, perpX, perpY, halfW,
+          buildGradientFromStops(gX0, gY0, gX1, gY1, stopCount, 244, 250, 255, alpha)
+        );
       }
     }
 
@@ -264,6 +437,7 @@ export function createFpvEffects(uiRoot) {
   }
 
   function reset() {
+    clearPool();
     passIntensity = 0;
     shakeMag = 0;
     crashFlash = 0;
@@ -275,6 +449,7 @@ export function createFpvEffects(uiRoot) {
   }
 
   function dispose() {
+    clearPool();
     canvas.remove();
   }
 
