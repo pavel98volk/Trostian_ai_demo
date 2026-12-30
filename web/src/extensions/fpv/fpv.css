@@ -167,6 +167,7 @@
   box-shadow: 0 8px 26px rgba(0, 0, 0, 0.28);
   color: #f1f5f9;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   pointer-events: none;
   z-index: 18;
 }
@@ -197,6 +198,7 @@
   align-items: baseline;
   gap: 4px;
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .fpv-tel-item strong {
@@ -263,7 +265,8 @@
 .fpv-banner {
   position: fixed;
   left: 50%;
-  top: 66px;
+  top: auto;
+  bottom: max(68px, calc(env(safe-area-inset-bottom, 0px) + 58px));
   transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
@@ -279,6 +282,17 @@
   font-weight: 600;
   pointer-events: auto;
   z-index: 18;
+}
+
+/* Improved mobile touch joystick label contrast over bright snow */
+.fpv-touch-pad .touch-joy-label {
+  color: #f8fafc;
+  background: rgba(10, 18, 32, 0.56);
+  padding: 2px 7px;
+  border-radius: 999px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
 }
 
 .fpv-banner[hidden] {
@@ -1009,21 +1023,13 @@
   .fpv-guide-canvas {
     margin: 0 auto;
   }
-  .fpv-mode-btn {
-    padding: 4px 8px;
-    font-size: 11px;
-  }
-  .fpv-arm-pill {
-    padding: 5px 8px;
-    font-size: 10px;
-  }
   .fpv-telemetry {
     gap: 9px;
     padding: 6px 12px;
   }
 }
 
-/* Mobile portrait & ?mobile=1 layout (core #hud-stack moves to bottom, #menu-wrap to top-right) */
+/* Mobile portrait & ?mobile=1 layout */
 @media (max-width: 600px) {
   .fpv-telemetry {
     top: calc(10px + env(safe-area-inset-top, 0px));
@@ -1032,20 +1038,13 @@
     padding: 5px 10px;
     max-width: calc(100vw - 96px);
   }
-  .fpv-tel-mode {
-    font-size: 10px;
-  }
-  .fpv-tel-sep {
-    height: 12px;
-  }
-  .fpv-tel-item strong {
-    font-size: 12.5px;
-  }
-  .fpv-tel-item small {
-    font-size: 9px;
-  }
+  .fpv-tel-mode { font-size: 10px; }
+  .fpv-tel-sep { height: 12px; }
+  .fpv-tel-item strong { font-size: 12.5px; }
+  .fpv-tel-item small { font-size: 9px; }
   .fpv-banner {
     top: calc(48px + env(safe-area-inset-top, 0px));
+    bottom: auto;
     max-width: calc(100vw - 24px);
     flex-wrap: wrap;
     justify-content: center;
@@ -1056,124 +1055,41 @@
     bottom: auto;
     padding: 12px 14px;
   }
-  .fpv-topbar {
-    gap: 5px;
-    max-width: calc(100vw - 16px);
-  }
-  .fpv-mode-btn {
-    padding: 4px 8px;
-    font-size: 11px;
-  }
-  .fpv-arm-pill {
-    padding: 5px 8px;
-    font-size: 10px;
-  }
-  .fpv-input-pill {
-    padding: 5px 8px;
-  }
+  .fpv-topbar { gap: 5px; max-width: calc(100vw - 16px); }
+  .fpv-mode-btn { padding: 4px 8px; font-size: 11px; }
+  .fpv-arm-pill { padding: 5px 8px; font-size: 10px; }
+  .fpv-input-pill { padding: 5px 8px; }
   .fpv-settings-popover {
     top: calc(50px + env(safe-area-inset-top, 0px));
     right: calc(10px + env(safe-area-inset-right, 0px));
     max-height: calc(100dvh - 110px);
   }
-  .fpv-chooser {
-    max-height: 92dvh;
-    overflow-y: auto;
-  }
-  .fpv-choice {
-    padding: 22px 18px;
-    gap: 8px;
-  }
+  .fpv-chooser { max-height: 92dvh; overflow-y: auto; }
+  .fpv-choice { padding: 22px 18px; gap: 8px; }
 }
 
-body.force-mobile .fpv-telemetry {
-  top: calc(10px + env(safe-area-inset-top, 0px));
-  bottom: auto;
-  gap: 7px;
-  padding: 5px 10px;
-  max-width: calc(100vw - 96px);
-}
-body.force-mobile .fpv-tel-mode {
-  font-size: 10px;
-}
-body.force-mobile .fpv-tel-sep {
-  height: 12px;
-}
-body.force-mobile .fpv-tel-item strong {
-  font-size: 12.5px;
-}
-body.force-mobile .fpv-tel-item small {
-  font-size: 9px;
-}
-body.force-mobile .fpv-banner {
-  top: calc(48px + env(safe-area-inset-top, 0px));
-  max-width: calc(100vw - 24px);
-  flex-wrap: wrap;
-  justify-content: center;
-  text-align: center;
-}
-body.force-mobile .fpv-start-popup {
-  top: calc(52px + env(safe-area-inset-top, 0px));
-  bottom: auto;
-  padding: 12px 14px;
-}
-body.force-mobile .fpv-topbar {
-  gap: 5px;
-  max-width: calc(100vw - 16px);
-}
-body.force-mobile .fpv-mode-btn {
-  padding: 4px 8px;
-  font-size: 11px;
-}
-body.force-mobile .fpv-arm-pill {
-  padding: 5px 8px;
-  font-size: 10px;
-}
-body.force-mobile .fpv-input-pill {
-  padding: 5px 8px;
-}
-body.force-mobile .fpv-settings-popover {
-  top: calc(50px + env(safe-area-inset-top, 0px));
-  right: calc(10px + env(safe-area-inset-right, 0px));
-  max-height: calc(100dvh - 110px);
-}
-body.force-mobile .fpv-chooser {
-  max-height: 92dvh;
-  overflow-y: auto;
-}
-body.force-mobile .fpv-choice {
-  padding: 22px 18px;
-  gap: 8px;
-}
+/* Override desktop vars when ?mobile=1 forces mobile layout on wide viewports */
+body.force-mobile .fpv-telemetry { top: calc(10px + env(safe-area-inset-top, 0px)); bottom: auto; gap: 7px; padding: 5px 10px; max-width: calc(100vw - 96px); }
+body.force-mobile .fpv-tel-mode { font-size: 10px; }
+body.force-mobile .fpv-tel-sep { height: 12px; }
+body.force-mobile .fpv-tel-item strong { font-size: 12.5px; }
+body.force-mobile .fpv-tel-item small { font-size: 9px; }
+body.force-mobile .fpv-banner { top: calc(48px + env(safe-area-inset-top, 0px)); bottom: auto; max-width: calc(100vw - 24px); flex-wrap: wrap; justify-content: center; text-align: center; }
+body.force-mobile .fpv-start-popup { top: calc(52px + env(safe-area-inset-top, 0px)); bottom: auto; padding: 12px 14px; }
+body.force-mobile .fpv-topbar { gap: 5px; max-width: calc(100vw - 16px); }
+body.force-mobile .fpv-mode-btn { padding: 4px 8px; font-size: 11px; }
+body.force-mobile .fpv-arm-pill { padding: 5px 8px; font-size: 10px; }
+body.force-mobile .fpv-input-pill { padding: 5px 8px; }
+body.force-mobile .fpv-settings-popover { top: calc(50px + env(safe-area-inset-top, 0px)); right: calc(10px + env(safe-area-inset-right, 0px)); max-height: calc(100dvh - 110px); }
+body.force-mobile .fpv-chooser { max-height: 92dvh; overflow-y: auto; }
+body.force-mobile .fpv-choice { padding: 22px 18px; gap: 8px; }
 
 /* Mobile landscape (core #hud-stack stays at top, joysticks at bottom left/right) */
 @media (max-height: 460px) and (min-width: 601px) {
-  body:not(.force-mobile) .fpv-telemetry {
-    top: auto;
-    bottom: max(12px, env(safe-area-inset-bottom, 0px));
-    gap: 8px;
-    padding: 5px 12px;
-  }
-  body:not(.force-mobile) .fpv-start-popup {
-    top: 54%;
-    bottom: auto;
-    transform: translate(-50%, -50%);
-    padding: 10px 14px;
-  }
-  body:not(.force-mobile) .fpv-banner {
-    top: calc(92px + env(safe-area-inset-top, 0px));
-  }
-  body:not(.force-mobile) .fpv-settings-popover {
-    top: calc(10px + env(safe-area-inset-top, 0px));
-    right: calc(10px + env(safe-area-inset-right, 0px));
-    max-height: calc(100dvh - 20px);
-  }
-  body:not(.force-mobile) .fpv-chooser {
-    max-height: 92dvh;
-    overflow-y: auto;
-  }
-  body:not(.force-mobile) .fpv-choice {
-    padding: 18px 16px;
-    gap: 6px;
-  }
+  body:not(.force-mobile) .fpv-telemetry { top: auto; bottom: max(12px, env(safe-area-inset-bottom, 0px)); gap: 8px; padding: 5px 12px; }
+  body:not(.force-mobile) .fpv-start-popup { top: 54%; bottom: auto; transform: translate(-50%, -50%); padding: 10px 14px; }
+  body:not(.force-mobile) .fpv-banner { top: calc(92px + env(safe-area-inset-top, 0px)); bottom: auto; }
+  body:not(.force-mobile) .fpv-settings-popover { top: calc(10px + env(safe-area-inset-top, 0px)); right: calc(10px + env(safe-area-inset-right, 0px)); max-height: calc(100dvh - 20px); }
+  body:not(.force-mobile) .fpv-chooser { max-height: 92dvh; overflow-y: auto; }
+  body:not(.force-mobile) .fpv-choice { padding: 18px 16px; gap: 6px; }
 }

@@ -21,10 +21,8 @@ function createSoftPuffTexture() {
 
 /**
  * Lightweight rotor-wash snow/dust particle plume emitted under the drone when
- * hovering or skimming close to the ground. Positioned slightly ahead of the
- * drone so low-altitude dust is subtly caught by the lower fringe of the FPV lens.
- *
- * Zero per-frame allocations; hides the Points mesh when inactive (0 draw calls).
+ * hovering or skimming close to the ground, plus outward impact bursts on terrain
+ * hits. Zero per-frame allocations; hides the Points mesh when inactive.
  */
 export function createFpvGroundDust(scene, { isMobile = false } = {}) {
   const MAX_PARTICLES = isMobile ? 32 : 56;
@@ -36,7 +34,6 @@ export function createFpvGroundDust(scene, { isMobile = false } = {}) {
   const maxAge = new Float32Array(MAX_PARTICLES);
   const alive = new Uint8Array(MAX_PARTICLES);
 
-  // Park unused particles far below terrain
   for (let i = 0; i < MAX_PARTICLES; i++) {
     positions[i * 3 + 1] = -9999;
   }
@@ -68,6 +65,7 @@ export function createFpvGroundDust(scene, { isMobile = false } = {}) {
   let spawnCursor = 0;
   let spawnAccum = 0;
   let activeCount = 0;
+  let burstOpacityBoost = 0;
 
   function spawnOne(dronePosU, droneFwd, groundY, intensity) {
     const i = spawnCursor;
@@ -101,6 +99,39 @@ export function createFpvGroundDust(scene, { isMobile = false } = {}) {
     velY[i] = (0.24 + Math.random() * 0.52) * (0.6 + intensity * 0.6);
   }
 
+  /**
+   * Spawns 8–18 outward snow/dust puffs from the existing ring buffer on terrain impact.
+   */
+  function triggerImpactBurst(posU, speedMps, snowMix = 1.0) {
+    if (!posU) return;
+    const normSpd = Math.max(0, Math.min(1, (speedMps - 1.0) / 14.0));
+    const count = Math.round(8 + normSpd * (isMobile ? 6 : 10));
+    for (let k = 0; k < count; k++) {
+      const i = spawnCursor;
+      spawnCursor = (spawnCursor + 1) % MAX_PARTICLES;
+      if (!alive[i]) activeCount++;
+      alive[i] = 1;
+      age[i] = 0;
+      maxAge[i] = 0.55 + Math.random() * 0.65;
+
+      const ang = (k / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
+      const rad = 0.02 + Math.random() * 0.09;
+      positions[i * 3 + 0] = posU.x + Math.cos(ang) * rad;
+      positions[i * 3 + 1] = posU.y + 0.015 + Math.random() * 0.04;
+      positions[i * 3 + 2] = posU.z + Math.sin(ang) * rad;
+
+      const outSpd = (0.55 + Math.random() * 1.15) * (0.55 + normSpd * 0.95);
+      velX[i] = Math.cos(ang) * outSpd;
+      velZ[i] = Math.sin(ang) * outSpd;
+      velY[i] = (0.35 + Math.random() * 0.68) * (0.55 + normSpd * 0.85);
+    }
+    const sm = snowMix < 0 ? 0 : snowMix > 1 ? 1 : snowMix;
+    mat.color.copy(summerDustColor).lerp(snowColor, sm);
+    burstOpacityBoost = Math.max(burstOpacityBoost, 0.72 + normSpd * 0.28);
+    posAttr.needsUpdate = true;
+    points.visible = true;
+  }
+
   function update(dt, dronePosU, droneFwd, groundY, intensity, snowMix = 1.0) {
     const clampedDt = dt > 0.05 ? 0.05 : dt;
 
@@ -115,6 +146,10 @@ export function createFpvGroundDust(scene, { isMobile = false } = {}) {
       }
     } else {
       spawnAccum = 0;
+    }
+
+    if (burstOpacityBoost > 0) {
+      burstOpacityBoost = Math.max(0, burstOpacityBoost - clampedDt * 1.15);
     }
 
     if (activeCount === 0) {
@@ -148,7 +183,8 @@ export function createFpvGroundDust(scene, { isMobile = false } = {}) {
 
     const sm = snowMix < 0 ? 0 : snowMix > 1 ? 1 : snowMix;
     mat.color.copy(summerDustColor).lerp(snowColor, sm);
-    const targetOp = (0.34 + 0.24 * sm) * Math.max(0.28, Math.min(1, intensity * 1.15));
+    const washOp = (0.34 + 0.24 * sm) * Math.max(0.28, Math.min(1, intensity * 1.15));
+    const targetOp = Math.max(washOp, burstOpacityBoost * (0.52 + 0.24 * sm));
     mat.opacity = activeCount > 0 ? targetOp : 0;
     points.visible = activeCount > 0;
   }
@@ -160,6 +196,7 @@ export function createFpvGroundDust(scene, { isMobile = false } = {}) {
     }
     activeCount = 0;
     spawnAccum = 0;
+    burstOpacityBoost = 0;
     posAttr.needsUpdate = true;
     points.visible = false;
   }
@@ -173,6 +210,7 @@ export function createFpvGroundDust(scene, { isMobile = false } = {}) {
 
   return {
     update,
+    triggerImpactBurst,
     reset,
     dispose,
   };

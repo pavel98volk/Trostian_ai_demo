@@ -1,24 +1,36 @@
 /**
- * Subtle anime-style close-pass edge flyby wedges, dynamic FOV kick,
- * propwash micro-tremor, and impact camera shake/flash.
- * No audio. Zero per-frame pool allocations.
+ * Anime-style edge speed lines, dynamic FOV kick, propwash micro-tremor,
+ * impact camera shake/flash, and minimalist toggleable FPV OSD
+ * (open-center crosshair + gravity-aligned horizon dashes).
+ * No audio. Zero per-frame heap allocations.
  */
 const TWO_PI = Math.PI * 2;
 const POOL_SIZE = 8;
-const MIN_ANGLE_SEP = 0.78; // ~45 deg minimum angular separation between active wedges
-const FEATHER = 0.22; // traveling reveal/hide gradient feather width
-const HEAD_END_P = 0.48; // normalized lifetime when central -> border reveal finishes
-const TAIL_START_P = 0.36; // normalized lifetime when central -> border hide begins
-const BASE_DUR_LOW = 0.39; // ~5% faster than 0.41 s
-const BASE_DUR_SPAN = 0.133; // ~5% faster than 0.14 s
-const ALT_FADE_MAX_M = 10.0; // flyby wedges fade to invisible at 10 m AGL
+const MIN_ANGLE_SEP = 0.78;
+const FEATHER = 0.22;
+const HEAD_END_P = 0.48;
+const TAIL_START_P = 0.36;
+const BASE_DUR_LOW = 0.40;
+const BASE_DUR_SPAN = 0.18;
+const ALT_FADE_MAX_M = 40.0;
+const SPEED_MIN_MPS = 80 / 3.6;
+const SPEED_MAX_MPS = 150 / 3.6;
+
+// Prebuilt 256-entry RGBA string LUTs (eliminates per-frame string/toFixed allocations)
+const WEDGE_LUT = new Array(256);
+const HALO_LUT = new Array(256);
+for (let i = 0; i < 256; i++) {
+  const a = (i / 255).toFixed(3);
+  WEDGE_LUT[i] = `rgba(244, 250, 255, ${a})`;
+  HALO_LUT[i] = `rgba(12, 24, 46, ${a})`;
+}
 
 function clamp01(v) {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-function baseDurationForSpeed(speedNorm) {
-  return BASE_DUR_LOW - BASE_DUR_SPAN * (speedNorm > 1 ? 1 : speedNorm);
+function baseDurationForSpeed(speedT) {
+  return BASE_DUR_LOW - BASE_DUR_SPAN * clamp01(speedT);
 }
 
 function evalEnvelope(t, tail0, tail1, head0, head1) {
@@ -31,8 +43,6 @@ export function createFpvEffects({ isMobile = false } = {}) {
   const canvas = document.createElement('canvas');
   canvas.className = 'fpv-fx-canvas';
   canvas.setAttribute('aria-hidden', 'true');
-  // Mount directly on body before #hud-stack so DOM order and z-index (5)
-  // sit strictly behind #hud-stack (20) and #extension-ui-root (25).
   const hudStack = document.getElementById('hud-stack');
   if (hudStack && hudStack.parentNode === document.body) {
     document.body.insertBefore(canvas, hudStack);
@@ -44,9 +54,10 @@ export function createFpvEffects({ isMobile = false } = {}) {
   let width = 1;
   let height = 1;
   let dpr = 1;
+  let cachedCrashGrad = null;
 
   // Effect state
-  let passIntensity = 0; // 0..1 smoothed close-pass anime wedge intensity
+  let passIntensity = 0;
   let shakeMag = 0;
   let crashFlash = 0;
   let clock = 0;
@@ -54,10 +65,11 @@ export function createFpvEffects({ isMobile = false } = {}) {
   let foeOffY = 0;
   let flowDir = 1;
   let enabled = true;
+  let osdEnabled = true;
   let lastWasDirty = false;
   let currentFovOffset = 0;
 
-  // Pre-allocated staggered flyby triangle pool (only a few active at a time)
+  // Pre-allocated staggered flyby triangle pool
   const maxActive = isMobile ? 5 : 7;
   const slotActive = new Uint8Array(POOL_SIZE);
   const slotProgress = new Float32Array(POOL_SIZE);
@@ -71,7 +83,7 @@ export function createFpvEffects({ isMobile = false } = {}) {
   let activeCount = 0;
   let spawnAccum = 0;
 
-  // Pre-allocated stop sorting/dedup buffers for linear reveal/hide gradient
+  // Pre-allocated stop sorting/dedup buffers
   const stopBuf = new Float32Array(6);
   const stopDedup = new Float32Array(6);
   const envBuf = new Float32Array(6);
@@ -151,7 +163,6 @@ export function createFpvEffects({ isMobile = false } = {}) {
     stopBuf[4] = clamp01(head1);
     stopBuf[5] = 1;
 
-    // In-place insertion sort for 6 stops
     for (let i = 1; i < 6; i++) {
       const key = stopBuf[i];
       let j = i - 1;
@@ -175,10 +186,11 @@ export function createFpvEffects({ isMobile = false } = {}) {
     return count;
   }
 
-  function buildGradientFromStops(x0, y0, x1, y1, count, r, g, b, peakAlpha) {
+  function buildGradientFromLut(x0, y0, x1, y1, count, lut, peakAlpha) {
     const grad = ctx.createLinearGradient(x0, y0, x1, y1);
     for (let i = 0; i < count; i++) {
-      grad.addColorStop(stopDedup[i], `rgba(${r}, ${g}, ${b}, ${(peakAlpha * envBuf[i]).toFixed(3)})`);
+      const idx = Math.round(peakAlpha * envBuf[i] * 255);
+      grad.addColorStop(stopDedup[i], lut[idx < 0 ? 0 : idx > 255 ? 255 : idx]);
     }
     return grad;
   }
@@ -193,6 +205,76 @@ export function createFpvEffects({ isMobile = false } = {}) {
     ctx.fill();
   }
 
+  function drawOsd(cx, cy, osd) {
+    if (!osd || !osd.show) return;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // 1. Subtle open-center crosshair (4 crisp ticks with dark shadow for snow readability)
+    const gap = 7;
+    const tickLen = 9;
+    ctx.strokeStyle = 'rgba(10, 18, 32, 0.58)';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(cx - gap - tickLen, cy);
+    ctx.lineTo(cx - gap, cy);
+    ctx.moveTo(cx + gap, cy);
+    ctx.lineTo(cx + gap + tickLen, cy);
+    ctx.moveTo(cx, cy - gap - tickLen);
+    ctx.lineTo(cx, cy - gap);
+    ctx.moveTo(cx, cy + gap);
+    ctx.lineTo(cx, cy + gap + tickLen);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(248, 252, 255, 0.88)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx - gap - tickLen, cy);
+    ctx.lineTo(cx - gap, cy);
+    ctx.moveTo(cx + gap, cy);
+    ctx.lineTo(cx + gap + tickLen, cy);
+    ctx.moveTo(cx, cy - gap - tickLen);
+    ctx.lineTo(cx, cy - gap);
+    ctx.moveTo(cx, cy + gap);
+    ctx.lineTo(cx, cy + gap + tickLen);
+    ctx.stroke();
+
+    // 2. Single gravity-aligned horizontal dash on each side of crosshair (angle/acro)
+    if ((osd.mode === 'angle' || osd.mode === 'acro') && osd.horizonAlpha > 0.01) {
+      const dashInner = 48;
+      const dashOuter = 88;
+
+      ctx.save();
+      ctx.globalAlpha = osd.horizonAlpha;
+      ctx.translate(cx, cy);
+      ctx.rotate(osd.horizonAngleRad);
+
+      ctx.strokeStyle = 'rgba(10, 18, 32, 0.54)';
+      ctx.lineWidth = 3.0;
+      ctx.beginPath();
+      ctx.moveTo(-dashOuter, 0);
+      ctx.lineTo(-dashInner, 0);
+      ctx.moveTo(dashInner, 0);
+      ctx.lineTo(dashOuter, 0);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(240, 249, 255, 0.86)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(-dashOuter, 0);
+      ctx.lineTo(-dashInner, 0);
+      ctx.moveTo(dashInner, 0);
+      ctx.lineTo(dashOuter, 0);
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
   function resize() {
     dpr = isMobile ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
     width = Math.max(1, window.innerWidth);
@@ -201,7 +283,18 @@ export function createFpvEffects({ isMobile = false } = {}) {
     canvas.height = Math.round(height * dpr);
     canvas.style.width = `${width}px`;
     canvas.style.height = `${height}px`;
-    if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (ctx) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const cx = width * 0.5;
+      const cy = height * 0.5;
+      const outerR = Math.hypot(cx, cy) * 1.06;
+      cachedCrashGrad = ctx.createRadialGradient(
+        cx, cy, Math.min(cx, cy) * 0.55,
+        cx, cy, outerR
+      );
+      cachedCrashGrad.addColorStop(0, 'rgba(239, 68, 68, 0)');
+      cachedCrashGrad.addColorStop(1, 'rgba(220, 38, 38, 0.38)');
+    }
     lastWasDirty = false;
   }
 
@@ -211,6 +304,13 @@ export function createFpvEffects({ isMobile = false } = {}) {
       clearPool();
       passIntensity = 0;
       crashFlash = 0;
+      if (!osdEnabled) clearCanvas();
+    }
+  }
+
+  function setOsdEnabled(next) {
+    osdEnabled = Boolean(next);
+    if (!osdEnabled && !enabled && crashFlash <= 0.005) {
       clearCanvas();
     }
   }
@@ -225,10 +325,9 @@ export function createFpvEffects({ isMobile = false } = {}) {
     }
   }
 
-  function update(dt, speedMps, closestDistU, propwashIntensity, camVelM = null, aglM = 0) {
+  function update(dt, speedMps, propwashIntensity, camVelM = null, aglM = 0, osd = null) {
     clock += dt;
 
-    // Velocity-directed Focus of Expansion (relative to camera view direction)
     let rawFoeX = 0;
     let rawFoeY = 0;
     if (camVelM && speedMps > 1.5) {
@@ -251,14 +350,10 @@ export function createFpvEffects({ isMobile = false } = {}) {
     foeOffX += (rawFoeX - foeOffX) * foeA;
     foeOffY += (rawFoeY - foeOffY) * foeA;
 
-    const speedNorm = Math.min(1.4, speedMps / 41.667);
-
-    // Speed-reactive horizontal FOV kick (subtle +0° to +4.5° — avoids IMAX stretch)
     const targetFovOff = enabled ? Math.min(4.5, Math.max(0, (speedMps - 12.0) * 0.18)) : 0;
     currentFovOffset += (targetFovOff - currentFovOffset) * Math.min(1, dt * 5.0);
     shakeOut.fovOffset = currentFovOffset;
 
-    // Compute camera shake (impact decay + subtle propwash tremor)
     shakeMag *= Math.exp(-dt * 9.5);
     if (shakeMag < 0.0005) shakeMag = 0;
     shakeOut.impactBoost = Math.min(1, crashFlash * 1.4 + shakeMag * 6.0);
@@ -275,36 +370,18 @@ export function createFpvEffects({ isMobile = false } = {}) {
       shakeOut.roll = 0;
     }
 
-    // Smooth altitude fade: 1 at ground, 0.5 at 5 m, strictly 0 at >= 10 m AGL
-    const altT = clamp01(aglM / ALT_FADE_MAX_M);
-    const altFade = 1 - altT * altT * (3 - 2 * altT);
+    // Linear altitude fade (1 at ground -> 0 at 40 m AGL)
+    const altFade = clamp01(1 - aglM / ALT_FADE_MAX_M);
 
-    // Varied triangular anime close-pass trigger:
-    // - Open air: starts at 80 km/h (22.222 m/s), reaches full visibility at 150 km/h (41.667 m/s)
-    // - Near surfaces: skimming within 4.2 m (0.42 u) above ~23 km/h (6.5 m/s)
-    let targetPass = 0;
-    if (enabled && altFade > 0.002) {
-      const proxTerm =
-        closestDistU < 0.42 && speedMps > 6.5
-          ? Math.pow(Math.max(0, 1 - closestDistU / 0.42), 0.85) *
-            Math.min(1, (speedMps - 6.5) / 18.0) *
-            0.78
-          : 0;
-      let highSpeedTerm = 0;
-      if (speedMps > 22.222) {
-        const t = Math.min(1, (speedMps - 22.222) / (41.667 - 22.222));
-        highSpeedTerm = t * (0.7 + 0.3 * t);
-      }
-      targetPass = Math.max(proxTerm, highSpeedTerm) * altFade;
-    }
-
-    const rate = targetPass > passIntensity ? 12.0 : 4.2;
-    passIntensity += (targetPass - passIntensity) * Math.min(1, dt * rate);
+    // Pure speed ramp (0 at 80 km/h -> 1 at 150 km/h)
+    const speedT = clamp01((speedMps - SPEED_MIN_MPS) / (SPEED_MAX_MPS - SPEED_MIN_MPS));
+    const targetSpeed = enabled ? speedT : 0;
+    const rate = targetSpeed > passIntensity ? 10.0 : 4.5;
+    passIntensity += (targetSpeed - passIntensity) * Math.min(1, dt * rate);
     if (passIntensity < 0.008) passIntensity = 0;
 
     crashFlash = Math.max(0, crashFlash - dt * 1.45);
 
-    // Advance active flyby triangle slots
     for (let i = 0; i < POOL_SIZE; i++) {
       if (!slotActive[i]) continue;
       slotProgress[i] += dt / slotDuration[i];
@@ -314,13 +391,12 @@ export function createFpvEffects({ isMobile = false } = {}) {
       }
     }
 
-    // Staggered spawn: at most 1 new wedge per frame, scaling ~2..maxActive
-    if (enabled && passIntensity > 0.012) {
+    if (enabled && passIntensity > 0.01 && altFade > 0.005) {
       const targetActive = Math.max(
         1,
         Math.min(maxActive, Math.round(1.3 + passIntensity * (maxActive - 1.3)))
       );
-      const avgDur = baseDurationForSpeed(speedNorm);
+      const avgDur = baseDurationForSpeed(passIntensity);
       const spawnRate = (targetActive / avgDur) * 0.90;
       spawnAccum = Math.min(1.5, spawnAccum + dt * spawnRate);
       if (spawnAccum >= 1 && activeCount < targetActive) {
@@ -331,9 +407,12 @@ export function createFpvEffects({ isMobile = false } = {}) {
       spawnAccum = 0;
     }
 
-    const drawWedges = enabled && activeCount > 0 && altFade > 0.002;
+    const drawWedges = enabled && activeCount > 0 && altFade > 0.005;
+    const drawCrash = crashFlash > 0.005 && cachedCrashGrad !== null;
+    const drawHud = osdEnabled && osd && osd.show;
+
     if (!ctx) return shakeOut;
-    if (!drawWedges && crashFlash <= 0.005) {
+    if (!drawWedges && !drawCrash && !drawHud) {
       clearCanvas();
       return shakeOut;
     }
@@ -343,24 +422,21 @@ export function createFpvEffects({ isMobile = false } = {}) {
 
     const cx = width * 0.5;
     const cy = height * 0.5;
-    const outerR = Math.hypot(cx, cy) * 1.06;
-    const originX = cx + foeOffX * (width * 0.42);
-    const originY = cy + foeOffY * (height * 0.42);
 
-    // Draw active staggered flyby wedges with traveling central -> border reveal & fade
     if (drawWedges) {
+      const originX = cx + foeOffX * (width * 0.42);
+      const originY = cy + foeOffY * (height * 0.42);
+
       for (let i = 0; i < POOL_SIZE; i++) {
         if (!slotActive[i]) continue;
         const p = slotProgress[i];
         if (p <= 0.001 || p >= 0.999) continue;
 
-        // Head sweeps 0 -> 1 + FEATHER across p in [0, HEAD_END_P]
         const hT = clamp01(p / HEAD_END_P);
         const hE = hT * (0.75 + 0.25 * hT);
         const head1 = hE * (1.0 + FEATHER);
         const head0 = head1 - FEATHER;
 
-        // Tail waits until TAIL_START_P, then sweeps -FEATHER -> 1.0 across remaining lifetime
         const tT = clamp01((p - TAIL_START_P) / (1.0 - TAIL_START_P));
         const tE = tT * (0.75 + 0.25 * tT);
         const tail0 = -FEATHER + tE * (1.0 + FEATHER);
@@ -372,15 +448,13 @@ export function createFpvEffects({ isMobile = false } = {}) {
         const perpX = -sinA;
         const perpY = cosA;
 
-        // Ray-box intersection so wedges stay pinned to viewport perimeter even when FoE shifts
         const tx = cosA > 1e-4 ? (width - originX) / cosA : cosA < -1e-4 ? -originX / cosA : 1e6;
         const ty = sinA > 1e-4 ? (height - originY) / sinA : sinA < -1e-4 ? -originY / sinA : 1e6;
         const edgeDist = tx < ty ? tx : ty;
         if (edgeDist <= 4) continue;
 
-        const cornerWeight = Math.abs(Math.sin(2 * angle));
-        const effPass = Math.max(passIntensity, slotPassAmp[i] * 0.85);
-        const innerFrac = slotReach[i] + 0.10 * (1 - effPass) - 0.06 * cornerWeight;
+        const effSpeed = Math.max(passIntensity, slotPassAmp[i] * 0.85);
+        const innerFrac = slotReach[i] + 0.10 * (1 - effSpeed);
         const rIn = edgeDist * innerFrac;
         const rOut = edgeDist * 1.04;
 
@@ -388,49 +462,46 @@ export function createFpvEffects({ isMobile = false } = {}) {
         const tipY = originY + sinA * rIn;
         const baseX = originX + cosA * rOut;
         const baseY = originY + sinA * rOut;
-        const halfW =
-          (2.2 + effPass * 5.0) *
-          slotWidthScale[i] *
-          (0.58 + 1.25 * cornerWeight);
-        const alpha = (0.30 + 0.42 * effPass) * slotAlphaScale[i] * altFade;
+        const halfW = (2.0 + effSpeed * 4.8) * slotWidthScale[i];
+        const alpha = (0.14 + 0.58 * effSpeed) * slotAlphaScale[i] * altFade;
         if (alpha < 0.008) continue;
 
-        // Forward: central tip -> outer border; reverse: outer border -> central tip
         const gX0 = slotDir[i] >= 0 ? tipX : baseX;
         const gY0 = slotDir[i] >= 0 ? tipY : baseY;
         const gX1 = slotDir[i] >= 0 ? baseX : tipX;
         const gY1 = slotDir[i] >= 0 ? baseY : tipY;
 
-        // Sort & evaluate reveal/hide envelope stops once per wedge
         const stopCount = computeEnvelopeStops(tail0, tail1, head0, head1);
 
-        // Subtle dark contrast wedge underneath so bright tips read over snow & sky
-        const haloAlpha = alpha * 0.38;
-        if (haloAlpha >= 0.03) {
-          fillWedge(
-            tipX, tipY, baseX, baseY, perpX, perpY, halfW + 1.6,
-            buildGradientFromStops(gX0, gY0, gX1, gY1, stopCount, 12, 24, 46, haloAlpha)
-          );
+        // Skip dark halo pass on mobile to halve gradient fill work
+        if (!isMobile) {
+          const haloAlpha = alpha * 0.38;
+          if (haloAlpha >= 0.03) {
+            fillWedge(
+              tipX, tipY, baseX, baseY, perpX, perpY, halfW + 1.6,
+              buildGradientFromLut(gX0, gY0, gX1, gY1, stopCount, HALO_LUT, haloAlpha)
+            );
+          }
         }
 
-        // Crisp tapering anime wedge
         fillWedge(
           tipX, tipY, baseX, baseY, perpX, perpY, halfW,
-          buildGradientFromStops(gX0, gY0, gX1, gY1, stopCount, 244, 250, 255, alpha)
+          buildGradientFromLut(gX0, gY0, gX1, gY1, stopCount, WEDGE_LUT, alpha)
         );
       }
     }
 
-    // Brief muted red vignette flash on hard crash
-    if (crashFlash > 0.005) {
-      const grd = ctx.createRadialGradient(
-        cx, cy, Math.min(cx, cy) * 0.55,
-        cx, cy, outerR
-      );
-      grd.addColorStop(0, 'rgba(239, 68, 68, 0)');
-      grd.addColorStop(1, `rgba(220, 38, 38, ${(crashFlash * 0.38).toFixed(3)})`);
-      ctx.fillStyle = grd;
+    if (drawHud) {
+      drawOsd(cx, cy, osd);
+    }
+
+    // Cached red vignette flash modulated via globalAlpha (zero per-frame gradient alloc)
+    if (drawCrash) {
+      ctx.save();
+      ctx.globalAlpha = crashFlash;
+      ctx.fillStyle = cachedCrashGrad;
       ctx.fillRect(0, 0, width, height);
+      ctx.restore();
     }
 
     return shakeOut;
@@ -450,6 +521,7 @@ export function createFpvEffects({ isMobile = false } = {}) {
 
   function dispose() {
     clearPool();
+    cachedCrashGrad = null;
     canvas.remove();
   }
 
@@ -458,6 +530,7 @@ export function createFpvEffects({ isMobile = false } = {}) {
   return {
     resize,
     setEnabled,
+    setOsdEnabled,
     triggerImpact,
     update,
     reset,

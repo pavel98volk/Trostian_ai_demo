@@ -6,7 +6,6 @@ export const M_PER_UNIT = 10.0;
 
 /** 5-inch prop guard collision envelope (~28 cm radius). */
 export const DRONE_RADIUS_M = 0.28;
-export const DRONE_RADIUS_U = DRONE_RADIUS_M * UNIT_PER_M;
 
 const GRAVITY = 9.81;
 const MASS_KG = 0.65;
@@ -18,7 +17,17 @@ const MAX_FRAME_DT = 0.05;
 const MAX_SUBSTEPS = 12;
 
 const DEG2RAD = Math.PI / 180;
-const RAD2DEG = 180 / Math.PI;
+const THRUST_EXP = 1.65;
+
+// Precomputed FIXED_DT exponential decay/smoothing constants (zero exp() calls in hot loop)
+const FIXED_SPIN_DOWN = Math.exp(-FIXED_DT / 0.06);
+const FIXED_GROUND_ANG_DAMP = Math.exp(-FIXED_DT * 12.0);
+const FIXED_GROUND_FRIC = Math.exp(-FIXED_DT * 8.0);
+const FIXED_GROUND_SETTLE_ALPHA = 1 - Math.exp(-FIXED_DT * 6.0);
+const FIXED_I_DECAY = Math.exp(-FIXED_DT * 0.4);
+const FIXED_RATE_ALPHA = 1 - Math.exp(-FIXED_DT / 0.018);
+const FIXED_MOTOR_ALPHA = 1 - Math.exp(-FIXED_DT / MOTOR_TAU_S);
+const FIXED_VEL_SMOOTH = 1 - Math.exp(-FIXED_DT * 8.0);
 
 /** Physical drag parameters (quadratic in m/s + mild linear damping). */
 const CD_XY = 0.015; // Frontal/lateral frame drag
@@ -141,15 +150,15 @@ export function createFpvPhysics() {
   let simClock = 0;
   let accumulator = 0;
   let propwashIntensity = 0;
+  let tumblePhase = 0;
 
-  // Randomized mountain wind & weather-driven downdraft state (Angle/Acro only)
+  // Randomized mountain wind & weather-driven downdraft state
   const WIND_COMPASS = ['E', 'SE', 'S', 'SW', 'W', 'NW', 'N', 'NE'];
   let windEnabled = true;
   let windDirRad = 0;
-  let windDirX = 1;
-  let windDirZ = 0;
   let windRoll = 1.0;
   let windGustPhase = 0;
+  let cachedWindBuffet = 0;
 
   // Acro setpoint low-pass filter state (eliminates step-input jank)
   let filtRateX = 0;
@@ -179,8 +188,6 @@ export function createFpvPhysics() {
 
   function randomizeWind() {
     windDirRad = Math.random() * Math.PI * 2;
-    windDirX = Math.cos(windDirRad);
-    windDirZ = Math.sin(windDirRad);
     windRoll = 0.55 + Math.random() * 0.90;
     windGustPhase = Math.random() * 100.0;
     // Map direction vector (x, z) to 8-point compass (+X=E, +Z=S, -Z=N, -X=W)
@@ -196,6 +203,7 @@ export function createFpvPhysics() {
     if (!windEnabled) {
       state.windSpeedKmh = 0;
       state.windActive = false;
+      cachedWindBuffet = 0;
     }
   }
 
@@ -251,6 +259,7 @@ export function createFpvPhysics() {
     if (outVecM) outVecM.set(sWindWorld.x, -snowDownAccel, sWindWorld.z);
     return windBuffetAmp * windRoll * heightMult;
   }
+
   const sForceLocal = new THREE.Vector3();
   const sForceWorld = new THREE.Vector3();
   const sBodyFwd = new THREE.Vector3();
@@ -261,10 +270,7 @@ export function createFpvPhysics() {
   const sDeltaQ = new THREE.Quaternion();
   const sAxisX = new THREE.Vector3(1, 0, 0);
   const sAxisY = new THREE.Vector3(0, 1, 0);
-  const sAxisZ = new THREE.Vector3(0, 0, 1);
   const sEuler = new THREE.Euler(0, 0, 0, 'YXZ');
-  const sVecA = new THREE.Vector3();
-  const sVecB = new THREE.Vector3();
   const sPrevPosU = new THREE.Vector3();
   const sNextPosU = new THREE.Vector3();
   const sNormal = new THREE.Vector3();
@@ -276,15 +282,11 @@ export function createFpvPhysics() {
     hitKind: '',
     closestDistU: 99,
     groundY: 0,
+    hitPosU: new THREE.Vector3(),
+    hasHitPos: false,
   };
   const sShakeQ = new THREE.Quaternion();
   const sShakeEuler = new THREE.Euler(0, 0, 0, 'YXZ');
-
-  // Hover throttle satisfying T_max * thrustCurve(t) = m * g
-  // Using thrust = t^1.65 (realistic brushless + 5-inch prop thrust curve)
-  const HOVER_FRAC = MASS_KG * GRAVITY / MAX_TOTAL_THRUST_N; // ~0.118
-  const THRUST_EXP = 1.65;
-  const HOVER_CMD = Math.pow(HOVER_FRAC, 1 / THRUST_EXP); // ~0.274
 
   function resetControllers() {
     rateI.set(0, 0, 0);
@@ -385,20 +387,14 @@ export function createFpvPhysics() {
     state.armed = false;
     state.armBlockedReason = null;
     state.throttleOut = 0;
+    tumblePhase = Math.random() * Math.PI * 2;
     motorCmd.fill(0);
     rateI.set(0, 0, 0);
     prevRateErr.set(0, 0, 0);
     holdAltI = 0;
   }
 
-  function mixAndSpoolMotors(dt, collective, tPitch, tYaw, tRoll) {
-    // X-frame quad mixing:
-    //   FL (+x front? No: -Z front, -X left, +X right)
-    //   FL = front(-Z), left(-X)  -> +pitch? nose down is -omega.x, rear pushes harder => +pitch adds rear, -pitch adds front
-    //   Let's keep torque signs clean:
-    //     +tx (+omega.x, nose UP):   front (+), rear (-)
-    //     +ty (+omega.y, yaw LEFT):  CW/CCW pairs
-    //     +tz (+omega.z, roll LEFT): right (+), left (-)
+  function mixAndSpoolMotors(collective, tPitch, tYaw, tRoll) {
     const base = MOTOR_IDLE + (1 - MOTOR_IDLE) * clamp(collective, 0, 1);
 
     let fl = base + tPitch - tRoll + tYaw;
@@ -436,12 +432,10 @@ export function createFpvPhysics() {
     motorCmd[2] = clamp(rl, MOTOR_IDLE, 1);
     motorCmd[3] = clamp(rr, MOTOR_IDLE, 1);
 
-    const alpha = 1 - Math.exp(-dt / MOTOR_TAU_S);
     for (let i = 0; i < 4; i++) {
-      motorCur[i] += (motorCmd[i] - motorCur[i]) * alpha;
+      motorCur[i] += (motorCmd[i] - motorCur[i]) * FIXED_MOTOR_ALPHA;
     }
 
-    // Reconstruct effective collective thrust & body torques from actual spooled motors
     const m0 = Math.pow(motorCur[0], THRUST_EXP);
     const m1 = Math.pow(motorCur[1], THRUST_EXP);
     const m2 = Math.pow(motorCur[2], THRUST_EXP);
@@ -449,36 +443,27 @@ export function createFpvPhysics() {
     return (m0 + m1 + m2 + m3) * 0.25;
   }
 
-  function stepSingle(dt, input, colResolver, outImpact, weather = 'clear') {
+  function stepSingle(dt, input, colResolver, outImpact) {
     simClock += dt;
     prevPosM.copy(posM);
 
     const preset = RATE_PRESETS[state.ratePreset] || RATE_PRESETS.freestyle;
 
-    // Always sample ambient mountain wind when enabled so snowfall particles match,
-    // while only applying physical drift/buffet/downdraft forces in Angle & Acro modes
+    // Wind affects Angle/Acro always, and also Hold once disarmed so quads drift & flutter naturally
     let snowDownAccel = 0;
     let windBuffetAmp = 0;
-    const applyWeatherWind = windEnabled && (state.mode === 'angle' || state.mode === 'acro');
-    if (windEnabled) {
-      const sampledBuffet = sampleAmbientWind(weather);
-      if (applyWeatherWind) {
-        snowDownAccel = lastSnowDownAccel;
-        windBuffetAmp = sampledBuffet;
-        state.windSpeedKmh = Math.hypot(sWindWorld.x, sWindWorld.z) * 3.6;
-        state.windActive = true;
-      } else {
-        state.windSpeedKmh = 0;
-        state.windActive = false;
-      }
+    const applyWeatherWind = windEnabled && (!state.armed || state.mode !== 'hold');
+    if (applyWeatherWind) {
+      snowDownAccel = lastSnowDownAccel;
+      windBuffetAmp = cachedWindBuffet;
+      state.windSpeedKmh = Math.hypot(sWindWorld.x, sWindWorld.z) * 3.6;
+      state.windActive = true;
     } else {
-      sWindWorld.set(0, 0, 0);
-      lastSnowDownAccel = 0;
       state.windSpeedKmh = 0;
       state.windActive = false;
     }
 
-    // World/body relative air velocity transform (incorporates wind when active in Angle/Acro)
+    // World/body relative air velocity transform (incorporates wind when active)
     sInvQ.copy(quat).invert();
     if (applyWeatherWind) {
       sRelAirWorld.copy(velM).sub(sWindWorld);
@@ -493,34 +478,26 @@ export function createFpvPhysics() {
     let torqueZ = 0;
 
     if (state.armed) {
-      // Clear safety warning once throttle drops
-      if (state.armBlockedReason && input.throttle01 <= 0.15) {
-        state.armBlockedReason = null;
-      }
-
       let targetRateX = 0; // pitch (rad/s)
       let targetRateY = 0; // yaw (rad/s)
       let targetRateZ = 0; // roll (rad/s)
       let collectiveCmd = 0;
 
       if (state.mode === 'acro') {
-        // Full manual 6-DOF Betaflight Actual Rates with gentle S-curve pre-shaping + setpoint smoothing
         const sRoll = evalStickSCurve(input.roll, 0.42, 3.0);
         const sPitch = evalStickSCurve(input.pitch, 0.42, 3.0);
         const sYaw = evalStickSCurve(input.yaw, 0.42, 3.0);
         const rawRateZ = -evalActualRate(sRoll, preset.roll);
         const rawRateX = -evalActualRate(sPitch, preset.pitch);
         const rawRateY = -evalActualRate(sYaw, preset.yaw);
-        const rateAlpha = 1 - Math.exp(-dt / 0.018);
-        filtRateX += (rawRateX - filtRateX) * rateAlpha;
-        filtRateY += (rawRateY - filtRateY) * rateAlpha;
-        filtRateZ += (rawRateZ - filtRateZ) * rateAlpha;
+        filtRateX += (rawRateX - filtRateX) * FIXED_RATE_ALPHA;
+        filtRateY += (rawRateY - filtRateY) * FIXED_RATE_ALPHA;
+        filtRateZ += (rawRateZ - filtRateZ) * FIXED_RATE_ALPHA;
         targetRateX = filtRateX;
         targetRateY = filtRateY;
         targetRateZ = filtRateZ;
         collectiveCmd = evalThrottleCurve(input.throttle01);
       } else if (state.mode === 'angle') {
-        // Self-leveling roll/pitch (up to 50 deg) with gentle S-curves, manual throttle
         const sRoll = evalStickSCurve(input.roll, 0.62, 3.0);
         const sPitch = evalStickSCurve(input.pitch, 0.62, 3.0);
         const sYaw = evalStickSCurve(input.yaw, 0.55, 3.0);
@@ -533,7 +510,6 @@ export function createFpvPhysics() {
         sTiltQ.setFromEuler(sEuler);
         sTargetQ.copy(sYawQ).multiply(sTiltQ);
 
-        // Attitude error quaternion in body frame
         sDeltaQ.copy(sInvQ).multiply(sTargetQ);
         if (sDeltaQ.w < 0) {
           sDeltaQ.x = -sDeltaQ.x;
@@ -546,7 +522,6 @@ export function createFpvPhysics() {
         targetRateZ = clamp(2 * sDeltaQ.z * kpAtt, -8.0, 8.0);
         targetRateY = -evalActualRate(sYaw, preset.yaw) * 0.65;
 
-        // Gentle hover-band S-curve throttle feel for Angle mode (exact 0..1 endpoints)
         collectiveCmd = evalThrottleCurve(input.throttle01);
       } else {
         // 'hold' — Mavic-like altitude + velocity/position hold with smooth S-curves
@@ -559,32 +534,27 @@ export function createFpvPhysics() {
         const vzErr = vzTarget - velM.y;
         holdAltI = clamp(holdAltI + vzErr * dt, -0.35, 0.35);
 
-        // Compute world tilt compensation for gravity
         sBodyUp.set(0, 1, 0).applyQuaternion(quat);
         const cosTilt = Math.max(0.45, sBodyUp.y);
         const desiredThrustN = MASS_KG * (GRAVITY / cosTilt + vzErr * 4.2 + holdAltI * 1.6);
         const desiredFrac = clamp(desiredThrustN / MAX_TOTAL_THRUST_N, 0.02, 0.98);
         collectiveCmd = Math.pow(desiredFrac, 1 / THRUST_EXP);
 
-        // Horizontal velocity control in yaw heading frame
         const curYaw = extractYawFromQuat(quat);
         const sinY = Math.sin(curYaw);
         const cosY = Math.cos(curYaw);
-        // Forward = (-sinY, -cosY), Right = (cosY, -sinY)
         const maxHSpd = 16.0;
         const cmdFwd = sPitch * maxHSpd;
         const cmdRight = sRoll * maxHSpd;
         const tgtVX = -sinY * cmdFwd + cosY * cmdRight;
         const tgtVZ = -cosY * cmdFwd - sinY * cmdRight;
 
-        const velSmooth = 1 - Math.exp(-dt * 8.0);
-        holdTargetVelXZ_X += (tgtVX - holdTargetVelXZ_X) * velSmooth;
-        holdTargetVelXZ_Z += (tgtVZ - holdTargetVelXZ_Z) * velSmooth;
+        holdTargetVelXZ_X += (tgtVX - holdTargetVelXZ_X) * FIXED_VEL_SMOOTH;
+        holdTargetVelXZ_Z += (tgtVZ - holdTargetVelXZ_Z) * FIXED_VEL_SMOOTH;
 
         const errVX = holdTargetVelXZ_X - velM.x;
         const errVZ = holdTargetVelXZ_Z - velM.z;
 
-        // Project horizontal acceleration command into yaw-local forward/right
         const accFwd = -sinY * errVX - cosY * errVZ;
         const accRight = cosY * errVX - sinY * errVZ;
 
@@ -592,7 +562,6 @@ export function createFpvPhysics() {
         const tgtPitch = clamp(-Math.atan2(accFwd * 2.4, GRAVITY), -maxTiltHold, maxTiltHold);
         const tgtRoll = clamp(-Math.atan2(accRight * 2.4, GRAVITY), -maxTiltHold, maxTiltHold);
 
-        // Maintain heading smoothly when yaw stick centered
         const yawRateCmd = -sYaw * (140 * DEG2RAD);
         if (Math.abs(sYaw) > 0.02) {
           yawRef = curYaw + yawRateCmd * dt;
@@ -618,18 +587,16 @@ export function createFpvPhysics() {
         targetRateY = clamp(yawRateCmd + yawErr * 2.5, -3.5, 3.5);
       }
 
-      // Inner rate PID + feedforward (shared across all modes for authentic inertia)
+      // Inner rate PID + feedforward
       const errX = targetRateX - omega.x;
       const errY = targetRateY - omega.y;
       const errZ = targetRateZ - omega.z;
 
-      const iDecay = Math.exp(-dt * 0.4);
-      rateI.x = clamp((rateI.x + errX * dt) * iDecay, -0.45, 0.45);
-      rateI.y = clamp((rateI.y + errY * dt) * iDecay, -0.35, 0.35);
-      rateI.z = clamp((rateI.z + errZ * dt) * iDecay, -0.45, 0.45);
+      rateI.x = clamp((rateI.x + errX * dt) * FIXED_I_DECAY, -0.45, 0.45);
+      rateI.y = clamp((rateI.y + errY * dt) * FIXED_I_DECAY, -0.35, 0.35);
+      rateI.z = clamp((rateI.z + errZ * dt) * FIXED_I_DECAY, -0.45, 0.45);
 
       const dX = (errX - prevRateErr.x) / dt;
-      const dY = (errY - prevRateErr.y) / dt;
       const dZ = (errZ - prevRateErr.z) / dt;
       prevRateErr.set(errX, errY, errZ);
 
@@ -646,9 +613,7 @@ export function createFpvPhysics() {
       const mixRoll = clamp(errZ * kpRP + rateI.z * kiRP + dZ * kdRP + targetRateZ * ffRP, -0.55, 0.55);
       const mixYaw = clamp(errY * kpY + rateI.y * kiY + targetRateY * ffY, -0.40, 0.40);
 
-      // Keep motor mixer torque consistent with body torque
-      // Remember mixer uses: fl:+p -r +y, fr:+p +r -y, rl:-p -r -y, rr:-p +r +y
-      const effCollective = mixAndSpoolMotors(dt, collectiveCmd, mixPitch, mixYaw, mixRoll);
+      const effCollective = mixAndSpoolMotors(collectiveCmd, mixPitch, mixYaw, mixRoll);
       state.throttleOut = collectiveCmd;
 
       // High-speed inflow thrust roll-off so top speed caps realistically (~140-155 km/h)
@@ -670,25 +635,31 @@ export function createFpvPhysics() {
         state.groundDustIntensity = 0;
       }
 
-      // Propwash turbulence when descending steeply into own rotor downwash
+      // Propwash turbulence: steep descent into own downwash OR sharp high-G descent turns
       const horizAirSpd = Math.hypot(sBodyVel.x, sBodyVel.z);
       let wash = 0;
       if (sBodyVel.y < -3.2 && horizAirSpd < 11.0 && collectiveCmd > 0.12) {
         const downFactor = clamp((-sBodyVel.y - 3.2) / 9.0, 0, 1);
         const lowHFactor = clamp(1 - horizAirSpd / 11.0, 0, 1);
         wash = downFactor * lowHFactor;
+      } else if (sBodyVel.y < -1.8 && collectiveCmd > 0.15) {
+        const omSqW = omega.lengthSq();
+        if (omSqW > 4.0) {
+          const downFactor = clamp((-sBodyVel.y - 1.8) / 7.5, 0, 1);
+          const turnFactor = clamp((Math.sqrt(omSqW) - 2.0) / 5.0, 0, 1);
+          wash = downFactor * turnFactor * 0.65;
+        }
       }
       propwashIntensity += (wash - propwashIntensity) * Math.min(1, dt * 8.0);
       if (propwashIntensity > 0.01) {
         effThrustFrac *= 1 - 0.11 * propwashIntensity * (0.5 + 0.5 * Math.sin(simClock * 31.7));
       }
 
-      // Compute physical angular accelerations from spooled motor differences
       const tP = ((motorCur[0] + motorCur[1]) - (motorCur[2] + motorCur[3])) * 0.5;
       const tR = ((motorCur[1] + motorCur[3]) - (motorCur[0] + motorCur[2])) * 0.5;
       const tY = ((motorCur[0] + motorCur[3]) - (motorCur[1] + motorCur[2])) * 0.5;
 
-      const ANG_ACCEL_RP = 195.0; // rad/s² per unit differential
+      const ANG_ACCEL_RP = 195.0;
       const ANG_ACCEL_Y = 92.0;
 
       torqueX = tP * ANG_ACCEL_RP;
@@ -710,20 +681,54 @@ export function createFpvPhysics() {
         torqueZ += ge * 3.6 * Math.cos(simClock * 19.2 + 1.1);
       }
 
-      // Blend mild angular rate damping so response stays tight and never rings
       omega.x += (torqueX - omega.x * 1.4) * dt;
       omega.y += (torqueY - omega.y * 1.6) * dt;
       omega.z += (torqueZ - omega.z * 1.4) * dt;
     } else {
-      // Disarmed: spin motors down rapidly, free tumble with air damping
-      const spinDown = Math.exp(-dt / 0.06);
-      for (let i = 0; i < 4; i++) motorCur[i] *= spinDown;
-      propwashIntensity *= spinDown;
+      // Clear LOWER THROTTLE lockout once disarmed throttle drops
+      if (state.armBlockedReason && input.throttle01 <= 0.15) {
+        state.armBlockedReason = null;
+      }
+
+      // Spin motors down rapidly
+      for (let i = 0; i < 4; i++) motorCur[i] *= FIXED_SPIN_DOWN;
+      propwashIntensity *= FIXED_SPIN_DOWN;
       state.groundEffect = 0;
       state.groundDustIntensity = 0;
       state.throttleOut = 0;
-      const angDamp = Math.exp(-dt * (state.onGround ? 12.0 : 1.2));
-      omega.multiplyScalar(angDamp);
+
+      if (state.onGround) {
+        omega.multiplyScalar(FIXED_GROUND_ANG_DAMP);
+      } else {
+        // Gentle aerodynamic tumble & wind flutter in free fall
+        const airSpd = Math.hypot(sBodyVel.x, sBodyVel.y, sBodyVel.z);
+        const airDrag = Math.exp(-dt * (0.28 + 0.03 * airSpd));
+        omega.multiplyScalar(airDrag);
+
+        // Asymmetric CoP/CoM pitch/roll weathervane torque from relative airflow
+        let tx = clamp(-sBodyVel.z * sBodyVel.y * 0.045, -2.2, 2.2);
+        let tz = clamp(sBodyVel.x * sBodyVel.y * 0.040, -2.2, 2.2);
+        let ty = clamp((sBodyVel.x * 0.03 - sBodyVel.z * 0.025) * Math.sin(tumblePhase), -1.0, 1.0);
+
+        // Subtle asymmetric inertia coupling: -I^-1 (omega x I*omega), I = [1.0, 1.6, 0.85]
+        const ox = omega.x;
+        const oy = omega.y;
+        const oz = omega.z;
+        tx += -0.35 * (0.75 * oy * oz);
+        ty += -0.35 * (-0.09375 * oz * ox);
+        tz += -0.35 * (-0.70588 * ox * oy);
+
+        // Turbulent wind/falling gust flutter scaled by airspeed + wind buffet
+        const airNorm = clamp(airSpd / 12.0, 0.08, 1.0);
+        const gustAmp = 0.45 * airNorm + Math.min(1.6, windBuffetAmp * 0.45);
+        tx += gustAmp * Math.sin(simClock * 3.1 + tumblePhase);
+        tz += gustAmp * Math.cos(simClock * 2.6 + tumblePhase * 1.37);
+        ty += gustAmp * 0.35 * Math.sin(simClock * 1.9 + tumblePhase * 0.73);
+
+        omega.x += clamp(tx, -3.5, 3.5) * dt;
+        omega.y += clamp(ty, -1.8, 1.8) * dt;
+        omega.z += clamp(tz, -3.5, 3.5) * dt;
+      }
     }
 
     // Clamp extreme angular rates to keep quaternion integration rock-solid
@@ -751,11 +756,13 @@ export function createFpvPhysics() {
 
     sForceWorld.copy(sForceLocal).applyQuaternion(quat);
     sForceWorld.y -= MASS_KG * (GRAVITY + snowDownAccel);
+    // Apply linear drag to relative air velocity so wind cannot accelerate drone past wind speed
+    sForceWorld.addScaledVector(sRelAirWorld, -LINEAR_DRAG * MASS_KG);
     if (applyWeatherWind) {
-      // Direct lateral breeze pressure so wind tangibly carries the quad even near hover
-      sForceWorld.addScaledVector(sWindWorld, MASS_KG * 0.42);
+      // Gentle lateral breeze coupling proportional to (wind - vel) so gusts stay tangible near hover
+      sForceWorld.x -= sRelAirWorld.x * MASS_KG * 0.30;
+      sForceWorld.z -= sRelAirWorld.z * MASS_KG * 0.30;
     }
-    sForceWorld.addScaledVector(velM, -LINEAR_DRAG * MASS_KG);
 
     velM.addScaledVector(sForceWorld, dt / MASS_KG);
     posM.addScaledVector(velM, dt);
@@ -768,12 +775,20 @@ export function createFpvPhysics() {
 
       colResolver.resolveSweep(sPrevPosU, sNextPosU, DRONE_RADIUS_M * UNIT_PER_M, sColResult);
       state.closestDistU = sColResult.closestDistU;
-      state.aglM = Math.max(0, (posM.y - DRONE_RADIUS_M) - sColResult.groundY * M_PER_UNIT);
 
       if (sColResult.hit) {
         sNormal.copy(sColResult.normal);
         const penM = sColResult.penetration * M_PER_UNIT;
-        posM.addScaledVector(sNormal, penM);
+        if (sColResult.hasHitPos) {
+          // Rewind swept position to exact hit sample before pushing out along normal
+          posM.set(
+            sColResult.hitPosU.x * M_PER_UNIT + sNormal.x * penM,
+            sColResult.hitPosU.y * M_PER_UNIT + sNormal.y * penM,
+            sColResult.hitPosU.z * M_PER_UNIT + sNormal.z * penM
+          );
+        } else {
+          posM.addScaledVector(sNormal, penM);
+        }
 
         if (sNormal.y > 0.55) {
           state.onGround = true;
@@ -782,15 +797,39 @@ export function createFpvPhysics() {
         const vDotN = velM.dot(sNormal);
         const impactSpd = vDotN < 0 ? -vDotN : 0;
 
-        if (vDotN < 0) {
+        if (state.onGround && !state.armed && impactSpd < 0.25) {
+          // Resting contact: zero normal bounce, smooth snow friction & attitude settle
+          if (vDotN < 0) {
+            velM.addScaledVector(sNormal, -vDotN);
+          }
+          velM.multiplyScalar(FIXED_GROUND_FRIC);
+          omega.multiplyScalar(FIXED_GROUND_ANG_DAMP);
+
+          if (velM.lengthSq() < 0.08) {
+            velM.set(0, 0, 0);
+            sEuler.setFromQuaternion(quat, 'YXZ');
+            sBodyUp.set(0, 1, 0).applyQuaternion(quat);
+            if (sBodyUp.y >= 0) {
+              sEuler.x += (0 - sEuler.x) * FIXED_GROUND_SETTLE_ALPHA;
+              sEuler.z += (0 - sEuler.z) * FIXED_GROUND_SETTLE_ALPHA;
+            } else {
+              // Settle inverted quad upside-down without flipping it through terrain
+              const rTarget = sEuler.z >= 0 ? Math.PI : -Math.PI;
+              sEuler.x += (0 - sEuler.x) * FIXED_GROUND_SETTLE_ALPHA;
+              sEuler.z += (rTarget - sEuler.z) * FIXED_GROUND_SETTLE_ALPHA;
+            }
+            quat.setFromEuler(sEuler);
+          }
+        } else if (vDotN < 0) {
           const isHardCrash = impactSpd >= CRASH_MIN_SPEED;
           const restitution = state.armed ? (isHardCrash ? 0.28 : 0.34) : 0.18;
           velM.addScaledVector(sNormal, -(1 + restitution) * vDotN);
 
           // Tangential friction on contact
-          const vtX = velM.x - velM.dot(sNormal) * sNormal.x;
-          const vtY = velM.y - velM.dot(sNormal) * sNormal.y;
-          const vtZ = velM.z - velM.dot(sNormal) * sNormal.z;
+          const postDotN = velM.dot(sNormal);
+          const vtX = velM.x - postDotN * sNormal.x;
+          const vtY = velM.y - postDotN * sNormal.y;
+          const vtZ = velM.z - postDotN * sNormal.z;
           const fric = state.armed ? 0.86 : 0.65;
           velM.x += vtX * (fric - 1);
           velM.y += vtY * (fric - 1);
@@ -805,8 +844,8 @@ export function createFpvPhysics() {
             omega.z += kick * h2;
             omega.y += kick * 0.45 * (h1 - h2);
 
-            if (isHardCrash && state.armed) {
-              disarm();
+            if (isHardCrash) {
+              if (state.armed) disarm();
               state.crashed = true;
               state.hitKind = sColResult.hitKind;
               if (outImpact && impactSpd > outImpact.speed) {
@@ -822,21 +861,10 @@ export function createFpvPhysics() {
               outImpact.hitKind = sColResult.hitKind;
             }
           }
-        } else if (state.onGround && !state.armed) {
-          // Rest friction on snow/terrain
-          const groundFric = Math.exp(-dt * 8.0);
-          velM.x *= groundFric;
-          velM.z *= groundFric;
-          // Gentle settling when sitting on ground
-          if (velM.lengthSq() < 0.08) {
-            velM.set(0, 0, 0);
-            sEuler.setFromQuaternion(quat, 'YXZ');
-            sEuler.x *= Math.exp(-dt * 6.0);
-            sEuler.z *= Math.exp(-dt * 6.0);
-            quat.setFromEuler(sEuler);
-          }
         }
       }
+
+      state.aglM = Math.max(0, (posM.y - DRONE_RADIUS_M) - sColResult.groundY * M_PER_UNIT);
     }
 
     // Safety floor so drone never falls to -Infinity even if resolver unavailable
@@ -858,9 +886,18 @@ export function createFpvPhysics() {
     sImpactEvent.speed = 0;
     sImpactEvent.hitKind = '';
 
+    // Hoist ambient wind sampling to once per rendered frame (not per 240 Hz substep)
+    if (windEnabled) {
+      cachedWindBuffet = sampleAmbientWind(weather);
+    } else {
+      sWindWorld.set(0, 0, 0);
+      lastSnowDownAccel = 0;
+      cachedWindBuffet = 0;
+    }
+
     let steps = 0;
     while (accumulator >= FIXED_DT && steps < MAX_SUBSTEPS) {
-      stepSingle(FIXED_DT, input, colResolver, sImpactEvent, weather);
+      stepSingle(FIXED_DT, input, colResolver, sImpactEvent);
       accumulator -= FIXED_DT;
       steps++;
     }
@@ -880,8 +917,13 @@ export function createFpvPhysics() {
     return outVec;
   }
 
-  function getYawRad() {
-    return extractYawFromQuat(quat);
+  function getUpInto(outVec) {
+    return outVec.set(0, 1, 0).applyQuaternion(quat);
+  }
+
+  function getCameraSpaceUpInto(camera, outVec) {
+    sInvQ.copy(camera.quaternion).invert();
+    return outVec.set(0, 1, 0).applyQuaternion(sInvQ);
   }
 
   function writeCameraPose(camera, tiltDeg, shakePitch = 0, shakeYaw = 0, shakeRoll = 0) {
@@ -898,20 +940,6 @@ export function createFpvPhysics() {
     }
   }
 
-  // Expose lightweight motor preview helper for telemetry/debug if needed
-  function getVelocityM() {
-    return sVecA.copy(velM);
-  }
-
-  function getUpInto(outVec) {
-    return sVecB.set(0, 1, 0).applyQuaternion(quat);
-  }
-
-  function getWindInto(outVecM) {
-    outVecM.set(sWindWorld.x, -lastSnowDownAccel, sWindWorld.z);
-    return outVecM;
-  }
-
   function getCameraSpaceVelInto(camera, outVecM) {
     sInvQ.copy(camera.quaternion).invert();
     outVecM.copy(velM).applyQuaternion(sInvQ);
@@ -922,21 +950,17 @@ export function createFpvPhysics() {
     state,
     setMode,
     setRatePreset,
-    randomizeWind,
     setWindEnabled,
     sampleAmbientWind,
-    getWindInto,
     getCameraSpaceVelInto,
+    getCameraSpaceUpInto,
     resetAt,
-    flipRecover,
     arm,
     disarm,
     step,
     getPosInto,
     getForwardInto,
     getUpInto,
-    getYawRad,
-    getVelocityM,
     writeCameraPose,
   };
 }

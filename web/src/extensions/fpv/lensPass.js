@@ -20,14 +20,14 @@ const LENS_FRAG = /* glsl */ `
     vec2 asp = vec2(c.x * uAspect, c.y);
     float r2 = dot(asp, asp);
 
-    // Exact corner-safe auto-zoom so barrel curvature never reveals black borders
+    // Corner-safe auto-zoom accounting for both barrel distortion and lateral CA
     float r2Corner = 0.25 * (uAspect * uAspect + 1.0);
-    float zoom = 1.0 / (1.0 + uDistortion * r2Corner);
+    float zoom = 1.0 / (1.0 + (uDistortion + uChroma) * r2Corner);
 
-    // Pronounced 5-inch action-cam barrel (fisheye) distortion
+    // 5-inch action-cam barrel (fisheye) distortion
     vec2 uvG = c * (1.0 + uDistortion * r2) * zoom + 0.5;
 
-    // Direct radial lateral chromatic aberration: 0 at center, strong RGB split near corners
+    // Subtle radial lateral chromatic aberration: 0 at center, mild RGB split near corners
     vec2 caOff = c * (uChroma * r2);
     vec2 uvR = clamp(uvG + caOff, vec2(0.001), vec2(0.999));
     uvG = clamp(uvG, vec2(0.001), vec2(0.999));
@@ -47,6 +47,10 @@ const LENS_FRAG = /* glsl */ `
     #include <colorspace_fragment>
   }
 `;
+
+const BASE_CHROMA = 0.0085;
+const IMPACT_CHROMA_BOOST = 0.016;
+const DISABLE_DOF_OPTS = { disableDof: true };
 
 /**
  * Lightweight extension-only 5-inch FPV lens post-pass (3 texture taps):
@@ -73,7 +77,7 @@ export function createFpvLensPass({ renderer, isMobile = false }) {
       magFilter: THREE.LinearFilter,
       depthBuffer: true,
       stencilBuffer: false,
-      samples: isMobile ? 0 : 4,
+      samples: isMobile ? 0 : 2,
     });
 
     triGeo = new THREE.BufferGeometry();
@@ -94,7 +98,7 @@ export function createFpvLensPass({ renderer, isMobile = false }) {
         tDiffuse: { value: lensRT.texture },
         uAspect: { value: 16 / 9 },
         uDistortion: { value: 0.38 },
-        uChroma: { value: 0.018 },
+        uChroma: { value: BASE_CHROMA },
       },
       depthTest: false,
       depthWrite: false,
@@ -131,22 +135,23 @@ export function createFpvLensPass({ renderer, isMobile = false }) {
     }
   }
 
-  function render(defaultRender, { enabled = true, aspect = 16 / 9, impactBoost = 0 } = {}) {
+  function render(defaultRender, enabled = true, aspect = 16 / 9, impactBoost = 0) {
     if (!enabled) {
       if (lensRT) releaseTarget();
-      defaultRender({ disableDof: true });
+      defaultRender(DISABLE_DOF_OPTS);
       return;
     }
 
     ensureResources();
     lensMat.uniforms.uAspect.value = Number.isFinite(aspect) && aspect > 0.2 ? aspect : 16 / 9;
-    lensMat.uniforms.uChroma.value = 0.018 + Math.max(0, Math.min(1, impactBoost)) * 0.024;
+    lensMat.uniforms.uChroma.value =
+      BASE_CHROMA + Math.max(0, Math.min(1, impactBoost)) * IMPACT_CHROMA_BOOST;
 
     const prevTarget = renderer.getRenderTarget();
     try {
       renderer.setRenderTarget(lensRT);
       renderer.clear(true, true, false);
-      defaultRender({ disableDof: true });
+      defaultRender(DISABLE_DOF_OPTS);
 
       renderer.setRenderTarget(prevTarget);
       renderer.render(lensScene, orthoCam);

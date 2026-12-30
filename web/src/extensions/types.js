@@ -94,7 +94,7 @@
  * @property {(stepDt: number, simTimeSec: number) => void} [onBeforeSimStep]
  * @property {(dt: number, simTimeSec: number) => void} [onCameraUpdate]
  * @property {(outFocus: import('three').Vector3, outOpts: { halfSizeOverride: number|null }) => boolean} [getShadowFocus]
- * @property {(renderCtx: { renderer: import('three').WebGLRenderer, scene: import('three').Scene, camera: import('three').PerspectiveCamera, dt: number, defaultRender: () => void }) => void} [onRender]
+ * @property {(renderCtx: { renderer: import('three').WebGLRenderer, scene: import('three').Scene, camera: import('three').PerspectiveCamera, dt: number, defaultRender: (opts?: { disableDof?: boolean }) => void }) => void} [onRender]
  * @property {(mapActive: boolean) => void} [onMapModeChange]
  * @property {(tod: object, hours: number) => void} [onTimeOfDayChange]
  * @property {(snowMix: number, seasonProgress: number) => void} [onSeasonVisualsChange]

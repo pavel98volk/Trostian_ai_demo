@@ -18,6 +18,7 @@ const activeDevices = new Map(); // HIDDevice -> entry
 const listeners = new Set();
 let nextVirtualIndex = 100;
 let hidEventsBound = false;
+let hidSessionGen = 0;
 
 export function isWebHidSupported() {
   return typeof navigator !== 'undefined' && Boolean(navigator.hid) && typeof navigator.hid.requestDevice === 'function';
@@ -62,12 +63,13 @@ function readBits(view, bitOffset, bitLength, isSigned) {
     if (value & signBit) {
       value -= 1 << bitLength;
     }
+    return value;
   }
-  return value;
+  return isSigned ? value : value >>> 0;
 }
 
 function parseInputReports(device) {
-  const reports = new Map(); // reportId -> { axes: [], buttons: [] }
+  const reports = new Map(); // reportId -> { axes: [], buttons: [], bitOffset: 0 }
   let totalAxes = 0;
   let totalButtons = 0;
 
@@ -80,11 +82,11 @@ function parseInputReports(device) {
       const reportId = rep.reportId || 0;
       let layout = reports.get(reportId);
       if (!layout) {
-        layout = { axes: [], buttons: [] };
+        layout = { axes: [], buttons: [], bitOffset: 0 };
         reports.set(reportId, layout);
       }
 
-      let bitOffset = 0;
+      let bitOffset = layout.bitOffset;
       const items = rep.items || [];
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
@@ -140,6 +142,7 @@ function parseInputReports(device) {
           bitOffset += size;
         }
       }
+      layout.bitOffset = bitOffset;
     }
   }
 
@@ -165,14 +168,23 @@ function bindGlobalHidDisconnect() {
   });
 }
 
-async function attachDevice(device) {
+async function attachDevice(device, sessionGen = hidSessionGen) {
   if (!device) return null;
+  if (sessionGen !== hidSessionGen) return null;
   if (activeDevices.has(device)) return activeDevices.get(device).gamepad;
 
   bindGlobalHidDisconnect();
 
   if (!device.opened) {
     await device.open();
+  }
+  if (sessionGen !== hidSessionGen) {
+    try {
+      device.close?.().catch?.(() => {});
+    } catch {
+      // Ignore close errors after unmount
+    }
+    return null;
   }
 
   const parsed = parseInputReports(device);
@@ -253,12 +265,15 @@ export async function requestWebHidController({ showAll = false } = {}) {
  */
 export async function restorePairedWebHidControllers() {
   if (!isWebHidSupported()) return [];
+  const gen = hidSessionGen;
   try {
     const devices = await navigator.hid.getDevices();
+    if (gen !== hidSessionGen) return [];
     const out = [];
     for (let i = 0; i < devices.length; i++) {
+      if (gen !== hidSessionGen) break;
       try {
-        const gp = await attachDevice(devices[i]);
+        const gp = await attachDevice(devices[i], gen);
         if (gp) out.push(gp);
       } catch {
         // Skip devices that fail to reopen (e.g. busy or disconnected)
@@ -281,9 +296,11 @@ export function getWebHidGamepads() {
 }
 
 export function disposeWebHid() {
+  hidSessionGen++;
   for (const entry of activeDevices.values()) {
     try {
       entry.device.removeEventListener('inputreport', entry.onReport);
+      entry.device.close?.().catch?.(() => {});
     } catch {
       // Ignore cleanup errors
     }

@@ -10,7 +10,7 @@ import { createFpvPhysics, MODE_DEFAULT_TILT_DEG } from './physics.js';
 import { createFpvUi } from './ui.js';
 
 const SETTINGS_KEY = 'trostian_fpv_settings_v1';
-let hasAutoUpgradedGraphics = false;
+const DISABLE_DOF_OPTS = { disableDof: true };
 
 const CONTROLLER_ICON_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
   <path d="M6 11h4M8 9v4" />
@@ -40,7 +40,8 @@ const DEFAULT_SETTINGS = {
   ratePreset: 'freestyle',
   autoTilt: true,
   manualTiltDeg: 18,
-  fovH: 112, // True 5-inch action-cam horizontal FOV (~79° vertical on 16:9)
+  fovH: 112,
+  osdEnabled: true,
   closePassFx: true,
   windEnabled: true,
   lensFx: true,
@@ -56,6 +57,7 @@ function loadSettings(isMobile = false) {
       autoTilt: p?.autoTilt !== false,
       manualTiltDeg: Number.isFinite(p?.manualTiltDeg) ? Math.max(0, Math.min(45, p.manualTiltDeg)) : 18,
       fovH: Number.isFinite(p?.fovH) ? Math.max(90, Math.min(130, p.fovH)) : 112,
+      osdEnabled: p?.osdEnabled !== false,
       closePassFx: p?.closePassFx !== false,
       windEnabled: p?.windEnabled !== false,
       lensFx: typeof p?.lensFx === 'boolean' ? p.lensFx : !isMobile,
@@ -89,6 +91,18 @@ export function createExtension(ctx) {
   let savedNear = 0.5;
   let savedFar = 4000;
   let savedFov = 50;
+  const savedCamPos = new THREE.Vector3();
+  const savedCamQuat = new THREE.Quaternion();
+  const savedControlsTarget = new THREE.Vector3();
+  let hasSavedControlsTarget = false;
+
+  let savedGraphicsQuality = null;
+  let autoUpgradedQuality = false;
+
+  // Preserved mobile left stick state across Flight Settings open/close
+  let savedLeftStickX = 0;
+  let savedLeftStickY = -1;
+  let hasSavedLeftStick = false;
 
   let settings = loadSettings(isMobile);
   let physics = null;
@@ -105,13 +119,20 @@ export function createExtension(ctx) {
   const spawnPosU = new THREE.Vector3(0, 20, 0);
   let spawnYawRad = 0;
 
-  // Pre-allocated scratch vectors (zero per-frame allocations)
+  // Pre-allocated scratch vectors & OSD state (zero per-frame allocations)
   const sCamFwd = new THREE.Vector3();
+  const sCamUp = new THREE.Vector3();
   const sDronePos = new THREE.Vector3();
   const sDroneFwd = new THREE.Vector3();
   const sCamVelM = new THREE.Vector3();
   const sWindM = new THREE.Vector3();
   const sWeatherWind = { x: 0, z: 0, fallScale: 1.0 };
+  const sOsdState = {
+    show: false,
+    mode: 'hold',
+    horizonAngleRad: 0,
+    horizonAlpha: 0,
+  };
   let weatherWindOverridden = false;
   let lastAppliedFov = -1;
   let lastArmSwitch = null;
@@ -143,6 +164,20 @@ export function createExtension(ctx) {
     ctx.environment?.setWeatherWind?.(sWeatherWind);
   }
 
+  function updateOsdState() {
+    if (!physics || !settings.osdEnabled || phase === 'modal') {
+      sOsdState.show = false;
+      return;
+    }
+    physics.getCameraSpaceUpInto(ctx.camera, sCamUp);
+    const planarLen = Math.hypot(sCamUp.x, sCamUp.y);
+    sOsdState.show = true;
+    sOsdState.mode = physics.state.mode;
+    sOsdState.horizonAngleRad = Math.atan2(sCamUp.x, sCamUp.y);
+    sOsdState.horizonAlpha =
+      planarLen <= 0.08 ? 0 : planarLen >= 0.26 ? 1 : (planarLen - 0.08) / 0.18;
+  }
+
   function getEffectiveTiltDeg() {
     if (!physics) return 0;
     return settings.autoTilt
@@ -152,7 +187,6 @@ export function createExtension(ctx) {
 
   function applyFov(targetHFov) {
     if (!ctx.camera) return;
-    // Compensate pre-distortion FOV for barrel auto-zoom crop when lens pass is enabled
     const effHFov = settings.lensFx ? Math.min(138, targetHFov + 14) : targetHFov;
     const vFov = hFovToVFov(effHFov, ctx.camera.aspect);
     if (Math.abs(vFov - lastAppliedFov) > 0.05) {
@@ -195,7 +229,6 @@ export function createExtension(ctx) {
       return;
     }
 
-    // High-altitude orbital Mountain View: spawn on a scenic ridge approach facing the summit
     const summit = ctx.world?.meta?.summit_top_3;
     const sx = Array.isArray(summit) ? summit[0] : 0;
     const sz = Array.isArray(summit) ? summit[2] : 0;
@@ -211,7 +244,7 @@ export function createExtension(ctx) {
     }
     const rx = Math.max(xMin, Math.min(xMax, sx + dx * 24));
     const rz = Math.max(zMin, Math.min(zMax, sz + dz * 24));
-    const ry = ctx.terrain.sampleY(rx, rz) + 2.0; // ~20 m AGL ridge framing
+    const ry = ctx.terrain.sampleY(rx, rz) + 2.0;
     spawnPosU.set(rx, ry, rz);
     spawnYawRad = Math.atan2(-(sx - rx), -(sz - rz));
   }
@@ -222,17 +255,37 @@ export function createExtension(ctx) {
     ui.showStartPopup(parts.summary);
   }
 
-  function syncTouchPadVisibility() {
+  function syncTouchPadVisibility({ preserveLeft = false } = {}) {
     if (!touchPad) return;
+    const settingsOpen = Boolean(ui?.isSettingsOpen?.());
     const shouldShow =
       !disposed && phase !== 'modal' && input?.getInputMode() === 'joystick';
+
+    if (preserveLeft && settingsOpen && physics?.state.mode !== 'hold') {
+      const left = touchPad.values.left;
+      if (left) {
+        savedLeftStickX = left.x;
+        savedLeftStickY = left.y;
+        hasSavedLeftStick = true;
+      }
+    }
+
     touchPad.setVisible(shouldShow);
-    touchPad.setInert(!shouldShow || Boolean(ui?.isSettingsOpen?.()));
+    touchPad.setInert(!shouldShow || settingsOpen);
+
+    if (shouldShow && hasSavedLeftStick && !settingsOpen && physics?.state.mode !== 'hold') {
+      touchPad.setValue('left', { x: savedLeftStickX, y: savedLeftStickY });
+      hasSavedLeftStick = false;
+    } else if (shouldShow && settingsOpen && hasSavedLeftStick && physics?.state.mode !== 'hold') {
+      // Keep visual knob at preserved throttle behind Settings popover
+      touchPad.setValue('left', { x: savedLeftStickX, y: savedLeftStickY });
+    }
   }
 
   function syncTouchPadForMode(mode) {
     if (!touchPad) return;
     if (mode === 'hold') {
+      hasSavedLeftStick = false;
       touchPad.setControlOptions('left', {
         springY: true,
         restY: 0,
@@ -258,7 +311,33 @@ export function createExtension(ctx) {
     }
   }
 
-  function beginFlightFromWait({ autoArm = true, fromInput = false } = {}) {
+  function normalizeArmThrottle(rawThr) {
+    if (!input || !physics) return rawThr;
+    // Allow spring-centered gamepads (e.g. Xbox) to arm cleanly at neutral center (~0.5)
+    if (input.isSpringThrottleActive() && rawThr <= 0.58) {
+      return 0;
+    }
+    return rawThr;
+  }
+
+  function applyDisarm() {
+    if (!physics || !input) return;
+    physics.disarm();
+    const mode = input.getInputMode();
+    if (mode === 'keyboard') {
+      input.resetKeyboardThrottle(physics.state.mode === 'hold' ? 0.5 : 0);
+    } else if (mode === 'joystick' && physics.state.mode !== 'hold') {
+      hasSavedLeftStick = false;
+      touchPad?.reset('left');
+    }
+  }
+
+  function applyArm(rawThr) {
+    if (!physics) return false;
+    return physics.arm(normalizeArmThrottle(rawThr), ctx.terrain.sampleY);
+  }
+
+  function beginFlightFromWait({ autoArm = true, fromInput = false, prePolledThr = null } = {}) {
     if (phase !== 'waiting_start' || disposed) return;
     phase = 'flying';
     ui?.hideStartPopup();
@@ -271,8 +350,9 @@ export function createExtension(ctx) {
       } else if (mode === 'joystick' || fromInput) {
         physics.arm(0, ctx.terrain.sampleY);
       } else {
-        const curThr = input.poll(0, physics.state.mode).throttle01;
-        physics.arm(curThr, ctx.terrain.sampleY);
+        const curThr =
+          prePolledThr !== null ? prePolledThr : input.poll(0, physics.state.mode).throttle01;
+        applyArm(curThr);
       }
     }
   }
@@ -282,6 +362,7 @@ export function createExtension(ctx) {
     physics.resetAt(spawnPosU, spawnYawRad);
     physics.state.aglM = Math.max(0, (spawnPosU.y - ctx.terrain.sampleY(spawnPosU.x, spawnPosU.z)) * 10.0);
     input?.resetForWait(physics.state.mode === 'hold' ? 0.5 : 0.28);
+    hasSavedLeftStick = false;
     touchPad?.reset();
     syncTouchPadForMode(physics.state.mode);
     effects?.reset();
@@ -319,20 +400,18 @@ export function createExtension(ctx) {
     setFlightMode(next);
   }
 
-  function handleArmToggle() {
+  function handleArmToggle(prePolledThr = null) {
     if (!physics || !input) return;
     if (phase === 'waiting_start') {
-      beginFlightFromWait({ autoArm: true });
+      beginFlightFromWait({ autoArm: true, prePolledThr });
       return;
     }
     if (physics.state.armed) {
-      physics.disarm();
-      if (input.getInputMode() === 'joystick' && physics.state.mode !== 'hold') {
-        touchPad?.reset('left');
-      }
+      applyDisarm();
     } else {
-      const thr = input.getInputMode() === 'keyboard' ? 0 : input.poll(0, physics.state.mode).throttle01;
-      physics.arm(thr, ctx.terrain.sampleY);
+      const thr =
+        prePolledThr !== null ? prePolledThr : input.poll(0, physics.state.mode).throttle01;
+      applyArm(thr);
     }
   }
 
@@ -366,7 +445,7 @@ export function createExtension(ctx) {
       if (!fromChooser) {
         if (prevPhase === 'flying') {
           phase = 'flying';
-          ctx.sim.setPaused(false);
+          ctx.sim.setPaused(Boolean(ui?.isSettingsOpen?.()));
         } else {
           setFlightMode('acro');
           phase = 'waiting_start';
@@ -377,11 +456,10 @@ export function createExtension(ctx) {
       return res;
     }
 
-    // Cancelled
     if (!fromChooser) {
       if (prevPhase === 'flying') {
         phase = 'flying';
-        ctx.sim.setPaused(false);
+        ctx.sim.setPaused(Boolean(ui?.isSettingsOpen?.()));
       } else {
         phase = 'waiting_start';
         updateStartPopupText();
@@ -450,7 +528,6 @@ export function createExtension(ctx) {
         break;
       }
 
-      // choice === 'controller' → launch wizard immediately
       const wizRes = await openControllerWizardModal({ fromChooser: true });
       if (disposed) return;
       if (wizRes) {
@@ -459,10 +536,18 @@ export function createExtension(ctx) {
         setFlightMode('acro');
         break;
       }
-      // Wizard cancelled -> loop back to input chooser
     }
 
     if (disposed) return;
+
+    // Defer desktop 'normal' -> 'high' upgrade until AFTER chooser confirmation;
+    // never force 'high' on mobile or overwrite a user's 'low' setting.
+    if (!isMobile && savedGraphicsQuality === 'normal') {
+      autoUpgradedQuality = true;
+      mountCtx.environment?.setGraphicsQuality?.('high');
+      collisions?.syncSceneState?.();
+    }
+
     phase = 'waiting_start';
     lastArmSwitch = null;
     syncTouchPadVisibility();
@@ -484,31 +569,34 @@ export function createExtension(ctx) {
       disposed = false;
       isMobile = Boolean(mountCtx.isMobile);
 
-      // 1. Snapshot camera & pause state; immediately pause the simulation
+      // 1. Snapshot camera, controls target, graphics quality & pause state
       savedPaused = mountCtx.sim.isPaused();
       savedNear = mountCtx.camera.near;
       savedFar = mountCtx.camera.far;
       savedFov = mountCtx.camera.fov;
+      savedCamPos.copy(mountCtx.camera.position);
+      savedCamQuat.copy(mountCtx.camera.quaternion);
+      if (mountCtx.cameraCtrl?.controls?.target) {
+        savedControlsTarget.copy(mountCtx.cameraCtrl.controls.target);
+        hasSavedControlsTarget = true;
+      } else {
+        hasSavedControlsTarget = false;
+      }
+      savedGraphicsQuality = mountCtx.environment?.getGraphicsQuality?.() || null;
+      autoUpgradedQuality = false;
+      hasSavedLeftStick = false;
       mountCtx.sim.setPaused(true);
 
       // 2. Compute safe spawn pose from right-click point or current camera
       computeSpawnFromCamera(payload?.spawnPoint || null);
 
-      // 3. Lower near plane to ~15 cm for true 5-inch proximity optics (restored on unmount);
-      //    keep far plane >= 4000 so the 2200u skyDome is never clipped from off-origin positions
+      // 3. Lower near plane to ~15 cm for true 5-inch proximity optics (restored on unmount)
       mountCtx.camera.near = 0.015;
       mountCtx.camera.far = Math.max(savedFar, 4000);
       lastAppliedFov = -1;
       applyFov(settings.fovH);
 
-      // 3.5. Upgrade graphics quality to high once per session on first FPV entry
-      //      (must run before createFpvCollisions so deciduous trees are indexed)
-      if (!hasAutoUpgradedGraphics) {
-        hasAutoUpgradedGraphics = true;
-        mountCtx.environment?.setGraphicsQuality?.('high');
-      }
-
-      // 4. Build subsystems lazily
+      // 4. Build subsystems lazily (no graphics quality mutation before chooser confirmation)
       collisions = createFpvCollisions(mountCtx);
       physics = createFpvPhysics();
       physics.setRatePreset(settings.ratePreset);
@@ -559,6 +647,7 @@ export function createExtension(ctx) {
       input = createFpvInput({ isMobile, touchPad });
       effects = createFpvEffects({ isMobile: mountCtx.isMobile });
       effects.setEnabled(settings.closePassFx);
+      effects.setOsdEnabled(settings.osdEnabled !== false);
       groundDust = createFpvGroundDust(mountCtx.scene, { isMobile: mountCtx.isMobile });
       lensPass = createFpvLensPass({ renderer: mountCtx.renderer, isMobile: mountCtx.isMobile });
 
@@ -570,7 +659,7 @@ export function createExtension(ctx) {
         initialInputMode: input.getInputMode(),
         settings,
         onModeChange: setFlightMode,
-        onArmToggle: handleArmToggle,
+        onArmToggle: () => handleArmToggle(),
         onInputModeToggle: handleInputModeToggle,
         onSettingsChange: (next) => {
           const prevWind = settings.windEnabled;
@@ -582,9 +671,15 @@ export function createExtension(ctx) {
             syncWeatherSnowWind();
           }
           effects?.setEnabled(settings.closePassFx);
+          effects?.setOsdEnabled(settings.osdEnabled !== false);
           applyFov(settings.fovH);
         },
-        onSettingsOpenChange: () => syncTouchPadVisibility(),
+        onSettingsOpenChange: (isOpen) => {
+          if (phase === 'flying') {
+            ctx.sim.setPaused(Boolean(isOpen));
+          }
+          syncTouchPadVisibility({ preserveLeft: Boolean(isOpen) });
+        },
         onStartNow: () => beginFlightFromWait({ autoArm: true }),
         onReset: () => resetDrone(),
       });
@@ -629,8 +724,16 @@ export function createExtension(ctx) {
     onCameraUpdate(dt) {
       if (disposed || !physics || !input || !ui || !effects) return;
       if (phase === 'modal') {
-        // Hold camera steady while chooser/wizard modal is open
         physics.writeCameraPose(ctx.camera, getEffectiveTiltDeg(), 0, 0, 0);
+        return;
+      }
+
+      // Freeze flight while Flight Settings popover is open (ignore flight keys/sticks)
+      if (ui.isSettingsOpen()) {
+        physics.writeCameraPose(ctx.camera, getEffectiveTiltDeg(), 0, 0, 0);
+        updateOsdState();
+        effects.update(0, 0, 0, null, physics.state.aglM, sOsdState);
+        ui.updateStatus(dt, physics.state);
         return;
       }
 
@@ -666,34 +769,32 @@ export function createExtension(ctx) {
             fromInput: Boolean(
               firstInputTriggered && !inp.armTogglePressed && !armSwitchTurnedOn
             ),
+            prePolledThr: inp.throttle01,
           });
-          syncWeatherSnowWind();
-          physics.writeCameraPose(ctx.camera, getEffectiveTiltDeg(), 0, 0, 0);
-          ui.updateStatus(dt, physics.state);
-          return;
-        } else {
-          syncWeatherSnowWind();
-          physics.writeCameraPose(ctx.camera, getEffectiveTiltDeg(), 0, 0, 0);
-          ui.updateStatus(dt, physics.state);
-          return;
         }
+        syncWeatherSnowWind();
+        physics.writeCameraPose(ctx.camera, getEffectiveTiltDeg(), 0, 0, 0);
+        updateOsdState();
+        effects.update(dt, 0, 0, null, physics.state.aglM, sOsdState);
+        ui.updateStatus(dt, physics.state);
+        return;
       }
 
-      // Apply ARM / Disarm control during flight
+      // Unified ARM / Disarm control during flight
       if (inp.armSwitchState !== null) {
         if (inp.armSwitchState && !physics.state.armed && lastArmSwitch !== true) {
-          physics.arm(inp.throttle01, ctx.terrain.sampleY);
+          applyArm(inp.throttle01);
         } else if (!inp.armSwitchState && physics.state.armed) {
-          physics.disarm();
+          applyDisarm();
         }
         lastArmSwitch = inp.armSwitchState;
       } else if (inp.armTogglePressed) {
-        if (physics.state.armed) {
-          physics.disarm();
-        } else {
-          physics.arm(inp.throttle01, ctx.terrain.sampleY);
-        }
+        handleArmToggle(inp.throttle01);
       }
+
+      // Cache nearby dynamic lift carriers & sync tree/season state once per rendered frame
+      physics.getPosInto(sDronePos);
+      collisions?.beginFrame?.(sDronePos, physics.state.aglM);
 
       // Step 240 Hz 5-inch physics + full world collisions + weather wind forces
       const curWeather = ctx.environment?.getWeather?.() || 'clear';
@@ -705,30 +806,37 @@ export function createExtension(ctx) {
         input.getInputMode() === 'joystick' &&
         physics.state.mode !== 'hold'
       ) {
+        hasSavedLeftStick = false;
         touchPad?.reset('left');
       }
       syncWeatherSnowWind();
+
+      physics.getPosInto(sDronePos);
       if (impact.hit) {
         effects.triggerImpact(impact.severity, impact.speed);
+        if (impact.hitKind === 'terrain' && groundDust) {
+          const snowMix = ctx.environment?.getSnowMix ? ctx.environment.getSnowMix() : 1.0;
+          groundDust.triggerImpactBurst(sDronePos, impact.speed, snowMix);
+        }
       }
 
       // Sync unshaken camera pose first so velocity-directed speed lines use exact camera orientation
       physics.writeCameraPose(ctx.camera, getEffectiveTiltDeg(), 0, 0, 0);
       physics.getCameraSpaceVelInto(ctx.camera, sCamVelM);
+      updateOsdState();
 
-      // Update close-pass anime speed lines, shake & FOV kick
+      // Update speed lines, shake, FOV kick & minimalist OSD
       const fx = effects.update(
         dt,
         physics.state.speedMps,
-        physics.state.closestDistU,
         physics.state.propwashIntensity,
         sCamVelM,
-        physics.state.aglM
+        physics.state.aglM,
+        sOsdState
       );
 
       // Update rotor-wash snow/dust plume under the drone near terrain
       if (groundDust) {
-        physics.getPosInto(sDronePos);
         physics.getForwardInto(sDroneFwd);
         const gy = ctx.terrain.sampleY(sDronePos.x, sDronePos.z);
         const snowMix = ctx.environment?.getSnowMix ? ctx.environment.getSnowMix() : 1.0;
@@ -757,17 +865,22 @@ export function createExtension(ctx) {
       return true;
     },
 
+    onSeasonVisualsChange() {
+      collisions?.syncSceneState?.();
+    },
+
     onRender({ defaultRender, camera }) {
-      // Extension-only subtle 5-inch fisheye + CA lens pass while keeping weather fog/snow blur
-      if (lensPass) {
-        lensPass.render(defaultRender, {
-          enabled: Boolean(settings.lensFx),
-          aspect: camera.aspect,
-          impactBoost: lastImpactBoost,
-        });
-      } else {
-        defaultRender({ disableDof: true });
+      // Skip lens pass during chooser/wizard modal to avoid premature RT allocation
+      if (phase === 'modal' || !lensPass) {
+        defaultRender(DISABLE_DOF_OPTS);
+        return;
       }
+      lensPass.render(
+        defaultRender,
+        Boolean(settings.lensFx),
+        camera.aspect,
+        lastImpactBoost
+      );
     },
 
     onResize() {
@@ -810,25 +923,31 @@ export function createExtension(ctx) {
       }
       ctx.environment?.setWeatherWind?.(null);
 
+      // Restore auto-upgraded desktop quality unless the user changed it during FPV
+      if (
+        autoUpgradedQuality &&
+        savedGraphicsQuality &&
+        ctx.environment?.getGraphicsQuality?.() === 'high'
+      ) {
+        ctx.environment?.setGraphicsQuality?.(savedGraphicsQuality);
+      }
+      autoUpgradedQuality = false;
+
       // Always restore simulation pause state on every exit path
       ctx.sim.setPaused(savedPaused);
 
-      // Restore original diorama camera frustum & keep safe height above terrain
+      // Restore original diorama camera pose, frustum & OrbitControls target verbatim
       ctx.camera.near = savedNear;
       ctx.camera.far = savedFar;
       ctx.camera.fov = savedFov;
+      ctx.camera.position.copy(savedCamPos);
+      ctx.camera.quaternion.copy(savedCamQuat);
       ctx.camera.updateProjectionMatrix();
 
-      const gy = ctx.terrain.sampleY(ctx.camera.position.x, ctx.camera.position.z);
-      if (ctx.camera.position.y < gy + 1.5) {
-        ctx.camera.position.y = gy + 1.5;
+      if (hasSavedControlsTarget && ctx.cameraCtrl?.controls?.target) {
+        ctx.cameraCtrl.controls.target.copy(savedControlsTarget);
       }
-      if (ctx.cameraCtrl?.controls?.target) {
-        ctx.camera.getWorldDirection(sCamFwd);
-        ctx.cameraCtrl.controls.target
-          .copy(ctx.camera.position)
-          .addScaledVector(sCamFwd, 12.0);
-      }
+      ctx.cameraCtrl?.controls?.update?.();
     },
   };
 }

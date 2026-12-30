@@ -34,6 +34,33 @@ const AXIS_STEPS = [
   },
 ];
 
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function drawRoundedRectPath(ctx, x, y, w, h, r) {
+  if (typeof ctx.roundRect === 'function') {
+    ctx.roundRect(x, y, w, h, r);
+    return;
+  }
+  const rad = Math.min(r, w * 0.5, h * 0.5);
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
+}
+
 /**
  * Draws a crisp low-poly animated 3D wireframe X-frame quadcopter + twin gimbals
  * onto a 2D canvas.
@@ -198,7 +225,7 @@ function drawDroneGuide(ctx, w, h, { phase, axisKey, armed, throttle01, yaw, pit
     ctx.strokeStyle = hiX || hiY ? 'rgba(56, 189, 248, 0.9)' : 'rgba(148, 163, 184, 0.35)';
     ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.roundRect(gx - r, gy - r, r * 2, r * 2, 8);
+    drawRoundedRectPath(ctx, gx - r, gy - r, r * 2, r * 2, 8);
     ctx.fill();
     ctx.stroke();
 
@@ -303,6 +330,16 @@ export function showControllerWizard({ input, signal = null } = {}) {
 
     let guideCanvas = null;
     let guideCtx = null;
+    let cachedBarsEl = null;
+    let cachedBarFills = [];
+    let cachedBarVals = [];
+    let cachedAxisFill = null;
+    let cachedAxisRange = null;
+    let cachedArmPill = null;
+    let cachedArmText = null;
+    let cachedTestArmPill = null;
+    let cachedTestArmText = null;
+    let cachedStickSet = new Set();
     let startTime = performance.now();
 
     function getSelectedPad() {
@@ -409,6 +446,20 @@ export function showControllerWizard({ input, signal = null } = {}) {
       const pads = listConnectedGamepads();
       guideCanvas = null;
       guideCtx = null;
+      cachedBarsEl = null;
+      cachedBarFills = [];
+      cachedBarVals = [];
+      cachedAxisFill = null;
+      cachedAxisRange = null;
+      cachedArmPill = null;
+      cachedArmText = null;
+      cachedTestArmPill = null;
+      cachedTestArmText = null;
+      cachedStickSet.clear();
+      cachedStickSet.add(draft.axes.throttle.index);
+      cachedStickSet.add(draft.axes.yaw.index);
+      cachedStickSet.add(draft.axes.pitch.index);
+      cachedStickSet.add(draft.axes.roll.index);
 
       if (step === 'device') {
         const savedProf = gp ? input.getProfile(gp.id) : null;
@@ -418,7 +469,7 @@ export function showControllerWizard({ input, signal = null } = {}) {
             ? `<p class="fpv-warn-note">Browser requires HTTPS or localhost to access controllers.</p>`
             : '';
         const hidErrHtml = hidError
-          ? `<p class="fpv-warn-note">${hidError}</p>`
+          ? `<p class="fpv-warn-note">${escapeHtml(hidError)}</p>`
           : '';
         const hidRowHtml = hidSupported
           ? `<div class="fpv-hid-row">
@@ -441,7 +492,7 @@ export function showControllerWizard({ input, signal = null } = {}) {
                   const saved = input.hasSavedProfile(p.id);
                   const srcTag = p.source === 'webhid' ? 'WebHID' : 'Gamepad';
                   return `<button type="button" class="fpv-pad-item${active ? ' is-selected' : ''}" data-pad-idx="${p.index}">
-                    <span class="fpv-pad-name">${p.id}</span>
+                    <span class="fpv-pad-name">${escapeHtml(p.id)}</span>
                     <span class="fpv-pad-meta">[${srcTag}] ${p.axes.length} axes · ${p.buttons.length} btns${saved ? ' · Saved' : ''}</span>
                   </button>`;
                 })
@@ -491,22 +542,27 @@ export function showControllerWizard({ input, signal = null } = {}) {
         };
         card.querySelector('[data-action="webhid-connect"]')?.addEventListener('click', () => handleHidConnect(false));
         card.querySelector('[data-action="webhid-all"]')?.addEventListener('click', () => handleHidConnect(true));
+        cachedBarsEl = card.querySelector('#fpv-raw-bars');
         card.querySelector('[data-action="cancel"]')?.addEventListener('click', () => finish(null));
         card.querySelector('[data-action="std-preset"]')?.addEventListener('click', () => {
-          if (!gp) return;
-          draft = buildStandardGamepadPreset(gp.id);
+          const curPad = getSelectedPad();
+          if (!curPad) return;
+          draft = buildStandardGamepadPreset(curPad.id);
           startTestStep();
         });
         card.querySelector('[data-action="use-saved"]')?.addEventListener('click', () => {
-          if (!gp || !savedProf) return;
-          input.setActiveGamepad(gp);
-          finish({ gamepadId: normalizeGamepadId(gp.id), profile: savedProf });
+          const curPad = getSelectedPad();
+          const curSaved = curPad ? input.getProfile(curPad.id) : null;
+          if (!curPad || !curSaved) return;
+          input.setActiveGamepad(curPad);
+          finish({ gamepadId: normalizeGamepadId(curPad.id), profile: curSaved });
         });
         card.querySelector('[data-action="start-axes"]')?.addEventListener('click', () => {
-          if (!gp) return;
-          draft.gamepadId = normalizeGamepadId(gp.id);
+          const curPad = getSelectedPad();
+          if (!curPad) return;
+          draft.gamepadId = normalizeGamepadId(curPad.id);
           // Guess spring throttle for standard gamepads, non-spring for RC radios
-          const looksStandard = gp.mapping === 'standard' || /xbox|xinput|playstation|dualsense|dualshock/i.test(gp.id);
+          const looksStandard = curPad.mapping === 'standard' || /xbox|xinput|playstation|dualsense|dualshock/i.test(curPad.id);
           draft.isSpringThrottle = looksStandard;
           startAxisStep(0);
         });
@@ -552,6 +608,8 @@ export function showControllerWizard({ input, signal = null } = {}) {
 
         guideCanvas = card.querySelector('.fpv-guide-canvas');
         guideCtx = guideCanvas?.getContext('2d') || null;
+        cachedAxisFill = card.querySelector('#fpv-axis-fill');
+        cachedAxisRange = card.querySelector('#fpv-axis-range');
 
         card.querySelector('[data-action="cancel"]')?.addEventListener('click', () => finish(null));
         card.querySelector('[data-action="retry-axis"]')?.addEventListener('click', () => startAxisStep(axisStepIdx));
@@ -571,15 +629,16 @@ export function showControllerWizard({ input, signal = null } = {}) {
         });
         card.querySelector('[data-action="next"]')?.addEventListener('click', () => {
           if (capturedAxisIdx < 0) return;
+          const curPad = getSelectedPad();
           const axCfg = draft.axes[meta.key];
           axCfg.index = capturedAxisIdx;
-          axCfg.min = Math.min(-0.1, axisMinSeen);
-          axCfg.max = Math.max(0.1, axisMaxSeen);
+          axCfg.min = axisMinSeen;
+          axCfg.max = axisMaxSeen - axisMinSeen < 0.05 ? axisMinSeen + 0.05 : axisMaxSeen;
           if (meta.key === 'throttle' && !draft.isSpringThrottle) {
             axCfg.center = (axCfg.min + axCfg.max) * 0.5;
             axCfg.deadband = 0.02;
           } else {
-            const curRaw = gp?.axes?.[capturedAxisIdx] ?? 0;
+            const curRaw = curPad?.axes?.[capturedAxisIdx] ?? 0;
             axCfg.center = Math.abs(curRaw) < 0.25 ? curRaw : (axCfg.min + axCfg.max) * 0.5;
             axCfg.deadband = 0.06;
           }
@@ -647,6 +706,8 @@ export function showControllerWizard({ input, signal = null } = {}) {
 
         guideCanvas = card.querySelector('.fpv-guide-canvas');
         guideCtx = guideCanvas?.getContext('2d') || null;
+        cachedArmPill = card.querySelector('#fpv-arm-preview');
+        cachedArmText = card.querySelector('#fpv-arm-preview-text');
 
         card.querySelector('[data-action="cancel"]')?.addEventListener('click', () => finish(null));
         card.querySelector('#fpv-arm-invert')?.addEventListener('change', (e) => {
@@ -700,6 +761,8 @@ export function showControllerWizard({ input, signal = null } = {}) {
 
         guideCanvas = card.querySelector('.fpv-guide-canvas');
         guideCtx = guideCanvas?.getContext('2d') || null;
+        cachedTestArmPill = card.querySelector('#fpv-test-arm-pill');
+        cachedTestArmText = card.querySelector('#fpv-test-arm-text');
 
         card.querySelector('[data-action="cancel"]')?.addEventListener('click', () => finish(null));
         card.querySelector('[data-action="prev"]')?.addEventListener('click', () => startArmStep());
@@ -738,24 +801,26 @@ export function showControllerWizard({ input, signal = null } = {}) {
           lastPadSig = sig;
           render();
         }
-        const barsEl = card.querySelector('#fpv-raw-bars');
-        if (barsEl && gp) {
+        if (cachedBarsEl && gp) {
           const ax = gp.axes || [];
           const showCount = Math.min(8, ax.length);
-          if (barsEl.childElementCount !== showCount) {
-            barsEl.innerHTML = '';
+          if (cachedBarsEl.childElementCount !== showCount) {
+            cachedBarsEl.innerHTML = '';
+            cachedBarFills = [];
+            cachedBarVals = [];
             for (let i = 0; i < showCount; i++) {
               const row = document.createElement('div');
               row.className = 'fpv-raw-row';
               row.innerHTML = `<span>A${i}</span><div class="fpv-raw-track"><div class="fpv-raw-fill"></div></div><span class="fpv-raw-val">0.00</span>`;
-              barsEl.appendChild(row);
+              cachedBarsEl.appendChild(row);
+              cachedBarFills.push(row.querySelector('.fpv-raw-fill'));
+              cachedBarVals.push(row.querySelector('.fpv-raw-val'));
             }
           }
           for (let i = 0; i < showCount; i++) {
             const v = ax[i] ?? 0;
-            const row = barsEl.children[i];
-            const fill = row.querySelector('.fpv-raw-fill');
-            const val = row.querySelector('.fpv-raw-val');
+            const fill = cachedBarFills[i];
+            const val = cachedBarVals[i];
             if (fill) fill.style.width = `${Math.round(((v + 1) * 0.5) * 100)}%`;
             if (val) val.textContent = v.toFixed(2);
           }
@@ -789,12 +854,10 @@ export function showControllerWizard({ input, signal = null } = {}) {
           const cur = ax[capturedAxisIdx] ?? 0;
           if (cur < axisMinSeen) axisMinSeen = cur;
           if (cur > axisMaxSeen) axisMaxSeen = cur;
-          const fill = card.querySelector('#fpv-axis-fill');
-          const rng = card.querySelector('#fpv-axis-range');
           let pct = ((cur - axisMinSeen) / Math.max(0.05, axisMaxSeen - axisMinSeen)) * 100;
           if (draft.axes[meta.key].invert) pct = 100 - pct;
-          if (fill) fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
-          if (rng) rng.textContent = `min ${axisMinSeen.toFixed(2)} / max ${axisMaxSeen.toFixed(2)}`;
+          if (cachedAxisFill) cachedAxisFill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+          if (cachedAxisRange) cachedAxisRange.textContent = `min ${axisMinSeen.toFixed(2)} / max ${axisMaxSeen.toFixed(2)}`;
         }
 
         if (guideCtx && guideCanvas) {
@@ -812,17 +875,11 @@ export function showControllerWizard({ input, signal = null } = {}) {
       } else if (step === 'arm' && gp) {
         const ax = gp.axes || [];
         const btns = gp.buttons || [];
-        const stickSet = new Set([
-          draft.axes.throttle.index,
-          draft.axes.yaw.index,
-          draft.axes.pitch.index,
-          draft.axes.roll.index,
-        ]);
 
         // Detect unused axis flip or button press
         let detected = null;
         for (let i = 0; i < ax.length; i++) {
-          if (stickSet.has(i)) continue;
+          if (cachedStickSet.has(i)) continue;
           const base = baselineAxes[i] ?? 0;
           if (Math.abs(ax[i] - base) > 0.55) {
             detected = { kind: 'axis', index: i };
@@ -862,12 +919,10 @@ export function showControllerWizard({ input, signal = null } = {}) {
           if (pressed && !prevArmStepBtn) armStepState = !armStepState;
           prevArmStepBtn = pressed;
         }
-        const pill = card.querySelector('#fpv-arm-preview');
-        const txt = card.querySelector('#fpv-arm-preview-text');
-        if (pill && txt) {
-          pill.classList.toggle('is-armed', armStepState);
-          pill.classList.toggle('is-disarmed', !armStepState);
-          txt.textContent = armStepState ? 'ARMED' : 'DISARMED';
+        if (cachedArmPill && cachedArmText) {
+          cachedArmPill.classList.toggle('is-armed', armStepState);
+          cachedArmPill.classList.toggle('is-disarmed', !armStepState);
+          cachedArmText.textContent = armStepState ? 'ARMED' : 'DISARMED';
         }
         if (guideCtx && guideCanvas) {
           drawDroneGuide(guideCtx, guideCanvas.width, guideCanvas.height, {
@@ -901,12 +956,10 @@ export function showControllerWizard({ input, signal = null } = {}) {
           prevTestArmBtn = pressed;
         }
 
-        const pill = card.querySelector('#fpv-test-arm-pill');
-        const txt = card.querySelector('#fpv-test-arm-text');
-        if (pill && txt) {
-          pill.classList.toggle('is-armed', testArmState);
-          pill.classList.toggle('is-disarmed', !testArmState);
-          txt.textContent = testArmState ? 'ARMED' : 'DISARMED';
+        if (cachedTestArmPill && cachedTestArmText) {
+          cachedTestArmPill.classList.toggle('is-armed', testArmState);
+          cachedTestArmPill.classList.toggle('is-disarmed', !testArmState);
+          cachedTestArmText.textContent = testArmState ? 'ARMED' : 'DISARMED';
         }
         if (guideCtx && guideCanvas) {
           drawDroneGuide(guideCtx, guideCanvas.width, guideCanvas.height, {

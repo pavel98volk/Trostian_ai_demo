@@ -224,7 +224,10 @@ export function createFpvUi({
       </button>
     </div>
     <div class="fpv-set-group fpv-set-row-inline">
-      <label class="fpv-check"><input type="checkbox" id="fpv-fx-toggle" /> Close-pass speed lines</label>
+      <label class="fpv-check"><input type="checkbox" id="fpv-osd-toggle" /> FPV HUD / OSD</label>
+    </div>
+    <div class="fpv-set-group fpv-set-row-inline">
+      <label class="fpv-check"><input type="checkbox" id="fpv-fx-toggle" /> Speed lines</label>
     </div>
     <div class="fpv-set-group fpv-set-row-inline">
       <label class="fpv-check"><input type="checkbox" id="fpv-lens-toggle" /> FPV lens (fisheye + CA)</label>
@@ -240,10 +243,13 @@ export function createFpvUi({
   const tiltValEl = settingsEl.querySelector('#fpv-tilt-val');
   const fovSlider = settingsEl.querySelector('#fpv-fov-slider');
   const fovValEl = settingsEl.querySelector('#fpv-fov-val');
+  const osdToggleChk = settingsEl.querySelector('#fpv-osd-toggle');
   const fxToggleChk = settingsEl.querySelector('#fpv-fx-toggle');
   const lensToggleChk = settingsEl.querySelector('#fpv-lens-toggle');
   const windToggleBtn = settingsEl.querySelector('#fpv-wind-toggle');
   const windBadgeEl = settingsEl.querySelector('#fpv-wind-badge');
+
+  let lastWindBadge = '';
 
   function syncSettingsControls(curSettings, activeMode) {
     for (const b of rateBtns) {
@@ -258,12 +264,16 @@ export function createFpvUi({
     tiltValEl.textContent = `${effTilt}°`;
     fovSlider.value = String(curSettings.fovH);
     fovValEl.textContent = `${curSettings.fovH}°`;
+    osdToggleChk.checked = curSettings.osdEnabled !== false;
     fxToggleChk.checked = Boolean(curSettings.closePassFx);
     lensToggleChk.checked = Boolean(curSettings.lensFx);
     const wOn = curSettings.windEnabled !== false;
     windToggleBtn.classList.toggle('is-active', wOn);
     windToggleBtn.setAttribute('aria-pressed', wOn ? 'true' : 'false');
-    if (!wOn) windBadgeEl.textContent = 'OFF';
+    if (!wOn) {
+      windBadgeEl.textContent = 'OFF';
+      lastWindBadge = 'OFF';
+    }
   }
 
   let curMode = initialMode || 'hold';
@@ -290,6 +300,10 @@ export function createFpvUi({
   fovSlider.addEventListener('input', () => {
     localSettings.fovH = Number(fovSlider.value);
     fovValEl.textContent = `${localSettings.fovH}°`;
+    onSettingsChange?.({ ...localSettings });
+  });
+  osdToggleChk.addEventListener('change', () => {
+    localSettings.osdEnabled = osdToggleChk.checked;
     onSettingsChange?.({ ...localSettings });
   });
   fxToggleChk.addEventListener('change', () => {
@@ -359,7 +373,6 @@ export function createFpvUi({
   let lastSpdStr = '';
   let lastAltStr = '';
   let lastThrStr = '';
-  let lastWindBadge = '';
   let telTimer = 0;
 
   function updateStatus(dt, physState) {

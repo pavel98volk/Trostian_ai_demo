@@ -320,15 +320,11 @@ export function createFpvInput({ isMobile = false, touchPad = null } = {}) {
     return pads[0];
   }
 
-  function getArmLabel() {
-    if (inputMode === 'keyboard') return 'F';
-    if (inputMode === 'joystick') return 'ARM';
+  function isSpringThrottleActive() {
+    if (inputMode !== 'controller') return false;
     const gp = resolveActiveGamepad();
     const prof = gp ? getProfile(gp.id) : activeGamepadId ? getProfile(activeGamepadId) : null;
-    if (!prof?.arm) return 'ARM';
-    return prof.arm.kind === 'axis'
-      ? `AUX Axis ${prof.arm.index}`
-      : `Button ${prof.arm.index}`;
+    return Boolean(prof?.isSpringThrottle);
   }
 
   function getStartPromptParts(flightMode) {
@@ -497,7 +493,7 @@ export function createFpvInput({ isMobile = false, touchPad = null } = {}) {
       }
       const left = touchPad.values.left;
       const right = touchPad.values.right;
-      const JOY_ROTATION_SCALE = 0.5;
+      const JOY_ROTATION_SCALE = 0.78;
       out.yaw = applyDeadband(left ? left.x : 0, 0.05) * JOY_ROTATION_SCALE;
       out.pitch = applyDeadband(right ? right.y : 0, 0.05) * JOY_ROTATION_SCALE;
       out.roll = applyDeadband(right ? right.x : 0, 0.05) * JOY_ROTATION_SCALE;
@@ -569,9 +565,11 @@ export function createFpvInput({ isMobile = false, touchPad = null } = {}) {
       kbRoll = 0;
     } else {
       // Angle & Acro keyboard bindings:
-      // W/S gentle throttle ramp, A/D yaw, Arrow/IJKL pitch & roll (damped to ~25% stick)
+      // W/S gentle throttle ramp, A/D yaw, Arrow/IJKL pitch & roll
+      // In Acro, Shift boosts roll/pitch authority (0.45 -> 0.80) for flips/rolls
+      const shiftHeld = keys.has('ShiftLeft') || keys.has('ShiftRight');
       const thrUp = keys.has('KeyW') || keys.has('Space');
-      const thrDn = keys.has('KeyS') || keys.has('ShiftLeft') || keys.has('ShiftRight');
+      const thrDn = flightMode === 'acro' ? keys.has('KeyS') : keys.has('KeyS') || shiftHeld;
       if (thrUp) kbThrottle = clamp(kbThrottle + dt * 0.65, 0, 1);
       else if (thrDn) kbThrottle = clamp(kbThrottle - dt * 0.85, 0, 1);
 
@@ -583,8 +581,8 @@ export function createFpvInput({ isMobile = false, touchPad = null } = {}) {
         (keys.has('ArrowRight') || keys.has('KeyL') ? 1 : 0) -
         (keys.has('ArrowLeft') || keys.has('KeyJ') ? 1 : 0);
 
-      const rpScale = flightMode === 'acro' ? 0.25 : 0.30;
-      const yawScale = 0.25;
+      const rpScale = flightMode === 'acro' ? (shiftHeld ? 0.80 : 0.45) : 0.30;
+      const yawScale = flightMode === 'acro' && shiftHeld ? 0.50 : 0.28;
       const targetP = pitchCmd * rpScale;
       const targetR = rollCmd * rpScale;
       const targetY = yawCmd * yawScale;
@@ -651,7 +649,7 @@ export function createFpvInput({ isMobile = false, touchPad = null } = {}) {
     saveProfile,
     setActiveGamepad,
     resolveActiveGamepad,
-    getArmLabel,
+    isSpringThrottleActive,
     getStartPromptParts,
     resetKeyboardThrottle,
     resetForWait,
