@@ -10,6 +10,7 @@ import { createFpvPhysics, MODE_DEFAULT_TILT_DEG } from './physics.js';
 import { createFpvUi } from './ui.js';
 
 const SETTINGS_KEY = 'trostian_fpv_settings_v1';
+let hasAutoUpgradedGraphics = false;
 
 const CONTROLLER_ICON_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
   <path d="M6 11h4M8 9v4" />
@@ -430,6 +431,13 @@ export function createExtension(ctx) {
       mountCtx.camera.far = Math.max(savedFar, 4000);
       lastAppliedFov = -1;
       applyFov(settings.fovH);
+
+      // 3.5. Upgrade graphics quality to high once per session on first FPV entry
+      //      (must run before createFpvCollisions so deciduous trees are indexed)
+      if (!hasAutoUpgradedGraphics) {
+        hasAutoUpgradedGraphics = true;
+        mountCtx.environment?.setGraphicsQuality?.('high');
+      }
 
       // 4. Build subsystems lazily
       collisions = createFpvCollisions(mountCtx);

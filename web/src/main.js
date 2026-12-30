@@ -858,6 +858,7 @@ async function init() {
           weatherCtrl?.setWindOverride?.(extWeatherWind);
         },
         getGraphicsQuality: () => effectiveGraphicsQuality,
+        setGraphicsQuality,
         wakeMapRender,
       },
       hud,

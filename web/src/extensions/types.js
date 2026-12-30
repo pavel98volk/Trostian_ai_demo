@@ -176,6 +176,7 @@
  *   setWeather: (weather: string) => void,
  *   setWeatherWind: (wind: { x: number, z: number, fallScale?: number } | null) => void,
  *   getGraphicsQuality: () => string,
+ *   setGraphicsQuality: (quality: 'low'|'normal'|'high') => void,
  *   wakeMapRender: () => void,
  * }} environment
  * @property {object} hud
