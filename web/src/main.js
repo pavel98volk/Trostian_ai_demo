@@ -55,6 +55,7 @@ import { resolveHousesData } from './housesConfig.js';
 import { registerConfiguredBubbles } from './infoBubblesConfig.js';
 import { EXTENSION_REGISTRY, matchExtensionFromUrl } from './extensions/registry.js';
 import { createExtensionHost } from './extensions/host.js';
+import { createTouchJoysticks } from './touchJoysticks.js';
 import {
   buildGoogleMapsSatelliteUrl,
   buildShareMapUrl,
@@ -865,6 +866,11 @@ async function init() {
       ui: {
         root: hud.getExtensionUiRoot(),
         topBarSlot: hud.getExtensionTopBarSlot(),
+        createTouchJoysticks: (opts = {}) =>
+          createTouchJoysticks({
+            container: hud.getExtensionUiRoot() || document.body,
+            ...opts,
+          }),
       },
       assets: {
         url: assetUrl,
@@ -1754,13 +1760,21 @@ async function init() {
   const FLY_FREE_AGL = 8.0; // 80 m height for zero accel drag
   const FLY_SPEED_AGL = 10.0; // 100 m height for full 2x speed boost
   const flyHintEl = document.getElementById('fly-hint');
-  const flyJoy = document.getElementById('fly-joy');
-  const flyJoyKnob = document.getElementById('fly-joy-knob');
-  const flyVert = document.getElementById('fly-vert');
-  const flyVertKnob = document.getElementById('fly-vert-knob');
   let flyHintTimer = 0;
-  const flyPad = { jx: 0, jy: 0, v: 0 };
   if (isMobile) document.body.classList.add('is-fly-touch');
+  const flyTouchPad = isMobile
+    ? createTouchJoysticks({
+        id: 'fly-pad',
+        visible: false,
+        bottom: 120,
+        landscapeBottom: 24,
+        collapsible: { side: 'left' },
+        controls: [
+          { id: 'move', type: 'stick', position: 'left', size: 112, knobSize: 46 },
+          { id: 'elev', type: 'vertical', position: 'center', width: 34, height: 124, knobSize: 26 },
+        ],
+      })
+    : null;
 
   function showFlyHint() {
     if (isMobile || !flyHintEl || window.matchMedia('(pointer: coarse)').matches) return;
@@ -1774,13 +1788,15 @@ async function init() {
     flyDragId = null;
     syncControlsEnabled();
     flyKeys.clear();
-    flyPad.jx = flyPad.jy = flyPad.v = 0;
+    if (flyTouchPad) {
+      flyTouchPad.setMinimized(false);
+      flyTouchPad.reset();
+      flyTouchPad.setVisible(false);
+    }
     clearTimeout(flyHintTimer);
     if (flyHintEl) flyHintEl.classList.remove('is-visible');
     document.body.classList.remove('is-flying');
     renderer.domElement.style.cursor = '';
-    if (flyJoyKnob) flyJoyKnob.style.transform = '';
-    if (flyVertKnob) flyVertKnob.style.transform = '';
   }
 
   function enterFlyMode() {
@@ -1815,6 +1831,7 @@ async function init() {
     flyMode = true;
     syncControlsEnabled();
     document.body.classList.add('is-flying');
+    if (flyTouchPad) flyTouchPad.setVisible(true);
     renderer.domElement.style.cursor = 'grab';
     updateModeSliderUI('fly');
     showFlyHint();
@@ -1833,12 +1850,14 @@ async function init() {
     flyFwd.set(0, 0, -1).applyQuaternion(camera.quaternion);
     flyRight.set(1, 0, 0).applyQuaternion(camera.quaternion);
 
-    let ix = (flyKeys.has('KeyD') ? 1 : 0) - (flyKeys.has('KeyA') ? 1 : 0) + flyPad.jx;
-    let iz = (flyKeys.has('KeyW') ? 1 : 0) - (flyKeys.has('KeyS') ? 1 : 0) - flyPad.jy;
+    const movePad = flyTouchPad ? flyTouchPad.values.move : null;
+    const elevPad = flyTouchPad ? flyTouchPad.values.elev : null;
+    let ix = (flyKeys.has('KeyD') ? 1 : 0) - (flyKeys.has('KeyA') ? 1 : 0) + (movePad ? movePad.x : 0);
+    let iz = (flyKeys.has('KeyW') ? 1 : 0) - (flyKeys.has('KeyS') ? 1 : 0) + (movePad ? movePad.y : 0);
     let iy =
       (flyKeys.has('Space') ? 1 : 0) -
       (flyKeys.has('ShiftLeft') || flyKeys.has('ShiftRight') ? 1 : 0) +
-      flyPad.v;
+      (elevPad ? elevPad.value : 0);
     const hl = Math.hypot(ix, iz);
     if (hl > 1) {
       ix /= hl;
@@ -1921,67 +1940,6 @@ async function init() {
   renderer.domElement.addEventListener('pointerup', flyDragEnd);
   renderer.domElement.addEventListener('pointercancel', flyDragEnd);
   renderer.domElement.addEventListener('lostpointercapture', flyDragEnd);
-
-  // Virtual joystick (move) and vertical slider (up/down); both spring back to center on release
-  function bindPad(el, knob, onMove, onEnd) {
-    if (!el) return;
-    let id = null;
-    const handle = (e) => {
-      const r = el.getBoundingClientRect();
-      onMove(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2), r);
-    };
-    el.addEventListener('pointerdown', (e) => {
-      if (id !== null) return;
-      id = e.pointerId;
-      el.setPointerCapture(e.pointerId);
-      el.classList.add('is-dragging');
-      e.stopPropagation();
-      handle(e);
-    });
-    el.addEventListener('pointermove', (e) => {
-      if (e.pointerId === id) handle(e);
-    });
-    const end = (e) => {
-      if (e.pointerId !== id) return;
-      id = null;
-      el.classList.remove('is-dragging');
-      knob.style.transform = '';
-      onEnd();
-    };
-    el.addEventListener('pointerup', end);
-    el.addEventListener('pointercancel', end);
-  }
-  bindPad(
-    flyJoy,
-    flyJoyKnob,
-    (dx, dy, r) => {
-      const maxR = r.width / 2 - 23;
-      const len = Math.hypot(dx, dy);
-      const f = len > maxR ? maxR / len : 1;
-      dx *= f;
-      dy *= f;
-      flyJoyKnob.style.transform = `translate(${dx}px, ${dy}px)`;
-      flyPad.jx = dx / maxR;
-      flyPad.jy = dy / maxR;
-    },
-    () => {
-      flyPad.jx = 0;
-      flyPad.jy = 0;
-    }
-  );
-  bindPad(
-    flyVert,
-    flyVertKnob,
-    (dx, dy, r) => {
-      const maxR = r.height / 2 - 19;
-      dy = THREE.MathUtils.clamp(dy, -maxR, maxR);
-      flyVertKnob.style.transform = `translate(0, ${dy}px)`;
-      flyPad.v = -dy / maxR;
-    },
-    () => {
-      flyPad.v = 0;
-    }
-  );
 
   function updateModeSliderUI(mode, animate = true) {
     if (mode !== 'fly' && flyMode) exitFlyCleanup();
@@ -3005,7 +2963,7 @@ async function init() {
   const modalInertEls = [
     document.getElementById('hud-stack'),
     flyHintEl,
-    document.getElementById('fly-pad'),
+    flyTouchPad ? flyTouchPad.element : null,
     ctxMenuEl,
     document.getElementById('map-ctx-menu'),
   ].filter(Boolean);
@@ -3018,9 +2976,7 @@ async function init() {
       closeCtxMenu();
       mapCtxMenu.close();
       flyKeys.clear();
-      flyPad.jx = 0;
-      flyPad.jy = 0;
-      flyPad.v = 0;
+      if (flyTouchPad) flyTouchPad.reset();
       flyDragId = null;
       isPointerDown = false;
       isRightDown = false;

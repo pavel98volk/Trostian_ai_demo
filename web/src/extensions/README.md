@@ -61,7 +61,25 @@ Framework files (part of core):
 
 ### Key `ctx` Namespaces
 See [types.js](./types.js) for the exact JSDoc contract:
-`scene`, `camera`, `renderer`, `domElement`, `isMobile`, `terrain`, `world`, `sim`, `cameraCtrl` (includes `focusOnWorldPos`, `followPosition`, `getCameraPose`/`setCameraPose`), `environment`, `hud`, `ui` (`topBarSlot`, `root`), `assets` (`url`, `extensionUrl`), `url.sync()`, `exit(opts)`.
+`scene`, `camera`, `renderer`, `domElement`, `isMobile`, `terrain`, `world`, `sim`, `cameraCtrl` (includes `focusOnWorldPos`, `followPosition`, `getCameraPose`/`setCameraPose`), `environment`, `hud`, `ui` (`topBarSlot`, `root`, `createTouchJoysticks`), `assets` (`url`, `extensionUrl`), `url.sync()`, `exit(opts)`.
+
+### Reusable Touch Joysticks (`ctx.ui.createTouchJoysticks`)
+Behavior-agnostic mobile joystick/slider overlay implemented in `web/src/touchJoysticks.js` (also used by core free-camera mode). Supports configurable control layouts (`'stick'`, `'vertical'`, `'horizontal'`), positions (`'left'`, `'center'`, `'right'`), custom dimensions (`size` / `width` / `height` / `knobSize`), per-axis spring-to-rest options (`spring`, `springX`, `springY`, `restX`, `restY`, `restValue`), optional edge-collapse toggle (`collapsible: { side: 'left' | 'right' }`), callbacks (`onStart`, `onChange`, `onEnd`), and zero-allocation polling via `pad.values[id]`. Call `pad.destroy()` in `unmount()`.
+
+Example twin-stick configuration:
+```js
+const pads = ctx.ui.createTouchJoysticks({
+  bottom: 96,
+  landscapeBottom: 24,
+  collapsible: { side: 'left' },
+  controls: [
+    { id: 'left', type: 'stick', position: 'left', size: 120, springY: false, restY: -1 },
+    { id: 'right', type: 'stick', position: 'right', size: 120 },
+  ],
+});
+// In onFrame/onCameraUpdate: const { x, y } = pads.values.left;
+// In unmount: pads.destroy();
+```
 
 ## Zero-Overhead & Cleanup Rules
 

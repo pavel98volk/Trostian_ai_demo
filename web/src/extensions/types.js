@@ -180,7 +180,11 @@
  *   wakeMapRender: () => void,
  * }} environment
  * @property {object} hud
- * @property {{ root: HTMLElement|null, topBarSlot: HTMLElement|null }} ui
+ * @property {{
+ *   root: HTMLElement|null,
+ *   topBarSlot: HTMLElement|null,
+ *   createTouchJoysticks: (options?: import('../touchJoysticks.js').TouchJoysticksOptions) => import('../touchJoysticks.js').TouchJoysticksController,
+ * }} ui
  * @property {{ url: (name: string) => string, extensionUrl: (extId: string, relPath: string) => string }} assets
  * @property {{ sync: () => void }} url
  * @property {(opts?: { force?: boolean, restoreUrl?: boolean }) => Promise<boolean>} exit
