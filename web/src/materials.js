@@ -170,15 +170,17 @@ export function createSnowTerrainMaterial(normalTex, surfaceTex, roadTex, summer
     shader.uniforms.uSunDir = sunDirUniform;
     shader.uniforms.uSnowMix = snowMixUniform;
     shader.uniforms.uSurfUvTransform = { value: surfUvTransform };
-    if (enableCarve) {
-      shader.uniforms.uSnowCarveStrength = snowCarveUniforms.uSnowCarveStrength;
-      shader.uniforms.uSnowCarveHills = snowCarveUniforms.uSnowCarveHills;
-      shader.uniforms.uSnowCarveScale = snowCarveUniforms.uSnowCarveScale;
-      shader.uniforms.uCarveMaskMap = snowCarveUniforms.uCarveMaskMap;
-      shader.uniforms.uCarveTracksMap = snowCarveUniforms.uCarveTracksMap;
-      shader.uniforms.uSnowDetailMap = snowCarveUniforms.uSnowDetailMap;
-      shader.uniforms.uSnowGrainMap = snowCarveUniforms.uSnowGrainMap;
-    }
+    // Always attach snow-carve uniforms even on non-carve variants: Three.js shares a single
+    // `materialProperties.uniforms` map across all cached program variants of `mat`, so omitting
+    // them when compiling a low/normal/fogBlur variant drops them for cached high-carve programs
+    // and causes sampler2D/sampler2DShadow unit collisions (GL_INVALID_OPERATION).
+    shader.uniforms.uSnowCarveStrength = snowCarveUniforms.uSnowCarveStrength;
+    shader.uniforms.uSnowCarveHills = snowCarveUniforms.uSnowCarveHills;
+    shader.uniforms.uSnowCarveScale = snowCarveUniforms.uSnowCarveScale;
+    shader.uniforms.uCarveMaskMap = snowCarveUniforms.uCarveMaskMap;
+    shader.uniforms.uCarveTracksMap = snowCarveUniforms.uCarveTracksMap;
+    shader.uniforms.uSnowDetailMap = snowCarveUniforms.uSnowDetailMap;
+    shader.uniforms.uSnowGrainMap = snowCarveUniforms.uSnowGrainMap;
 
     shader.vertexShader = shader.vertexShader
       .replace(
