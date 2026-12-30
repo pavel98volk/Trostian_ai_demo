@@ -75,6 +75,7 @@
  * @property {(inert: boolean) => void} setInert
  * @property {(controlId?: string) => void} reset
  * @property {(controlId: string, val: number | { x?: number, y?: number }) => void} setValue
+ * @property {(controlId: string, opts?: { spring?: boolean, springX?: boolean, springY?: boolean, restX?: number, restY?: number, restValue?: number, snapIfIdle?: boolean }) => void} setControlOptions
  * @property {() => void} destroy
  */
 
@@ -568,6 +569,31 @@ export function createTouchJoysticks(options = {}) {
     applyKnobTransform(rec);
   }
 
+  function setControlOptions(controlId, opts = {}) {
+    const rec = records.get(controlId);
+    if (!rec || !opts || typeof opts !== 'object') return;
+    if (opts.spring !== undefined) {
+      const s = Boolean(opts.spring);
+      rec.spring = s;
+      rec.springX = s;
+      rec.springY = s;
+    }
+    if (opts.springX !== undefined) rec.springX = Boolean(opts.springX);
+    if (opts.springY !== undefined) rec.springY = Boolean(opts.springY);
+    if (Number.isFinite(opts.restX)) rec.restX = clamp(opts.restX, -1, 1);
+    if (Number.isFinite(opts.restY)) rec.restY = clamp(opts.restY, -1, 1);
+    if (Number.isFinite(opts.restValue)) rec.restValue = clamp(opts.restValue, -1, 1);
+    if (opts.snapIfIdle && !rec.state.active) {
+      if (rec.type === 'stick') {
+        rec.state.x = rec.restX;
+        rec.state.y = rec.restY;
+      } else {
+        rec.state.value = rec.restValue;
+      }
+      applyKnobTransform(rec);
+    }
+  }
+
   function destroy() {
     if (destroyed) return;
     destroyed = true;
@@ -598,6 +624,7 @@ export function createTouchJoysticks(options = {}) {
     setInert,
     reset,
     setValue,
+    setControlOptions,
     destroy,
   };
 }

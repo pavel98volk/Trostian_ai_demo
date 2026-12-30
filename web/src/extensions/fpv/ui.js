@@ -26,6 +26,13 @@ const PAD_ICON_SVG = `<svg class="fpv-input-icon" viewBox="0 0 24 24" fill="none
   <path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59l-.687 6.536a3.5 3.5 0 0 0 6.135 2.662l1.62-1.788h4.46l1.62 1.788a3.5 3.5 0 0 0 6.135-2.662l-.687-6.536A4 4 0 0 0 17.32 5z" />
 </svg>`;
 
+const JOY_ICON_SVG = `<svg class="fpv-input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <circle cx="7" cy="12" r="4.5" />
+  <circle cx="7" cy="12" r="1.4" fill="currentColor" stroke="none" />
+  <circle cx="17" cy="12" r="4.5" />
+  <circle cx="17" cy="12" r="1.4" fill="currentColor" stroke="none" />
+</svg>`;
+
 const ROTATE_ICON_SVG = `<svg class="fpv-swap-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
   <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
   <path d="M3 3v5h5" />
@@ -40,6 +47,7 @@ const ROTATE_ICON_SVG = `<svg class="fpv-swap-icon" viewBox="0 0 24 24" fill="no
 export function createFpvUi({
   topBarSlot,
   uiRoot,
+  isMobile = false,
   initialMode,
   initialInputMode,
   settings,
@@ -47,6 +55,7 @@ export function createFpvUi({
   onArmToggle,
   onInputModeToggle,
   onSettingsChange,
+  onSettingsOpenChange = null,
   onStartNow,
   onReset,
 }) {
@@ -79,7 +88,7 @@ export function createFpvUi({
   const armPill = document.createElement('button');
   armPill.type = 'button';
   armPill.className = 'fpv-arm-pill is-disarmed';
-  armPill.title = 'Click or press F to Arm / Disarm';
+  armPill.title = isMobile ? 'Tap to Arm / Disarm' : 'Click or press F to Arm / Disarm';
   armPill.innerHTML = '<span class="fpv-arm-led"></span><span class="fpv-arm-text">DISARMED</span>';
   armPill.addEventListener('pointerdown', (e) => e.stopPropagation());
   armPill.addEventListener('click', (e) => {
@@ -151,7 +160,7 @@ export function createFpvUi({
   bannerEl.hidden = true;
   bannerEl.innerHTML = `
     <span id="fpv-banner-text"></span>
-    <button type="button" class="fpv-banner-btn" id="fpv-banner-reset">Reset (R)</button>
+    <button type="button" class="fpv-banner-btn" id="fpv-banner-reset">${isMobile ? 'Reset' : 'Reset (R)'}</button>
   `;
   uiRoot.appendChild(bannerEl);
   const bannerTextEl = bannerEl.querySelector('#fpv-banner-text');
@@ -300,6 +309,7 @@ export function createFpvUi({
   function setSettingsOpen(open) {
     settingsOpen = Boolean(open);
     settingsEl.hidden = !settingsOpen;
+    onSettingsOpenChange?.(settingsOpen);
   }
 
   function toggleSettings() {
@@ -318,11 +328,16 @@ export function createFpvUi({
 
   function setInputMode(mode) {
     const isPad = mode === 'controller';
-    inputToggle.innerHTML = `${isPad ? PAD_ICON_SVG : KB_ICON_SVG}${ROTATE_ICON_SVG}`;
+    const isJoy = mode === 'joystick' || (!isPad && isMobile);
+    inputToggle.innerHTML = `${isPad ? PAD_ICON_SVG : isJoy ? JOY_ICON_SVG : KB_ICON_SVG}${ROTATE_ICON_SVG}`;
     inputToggle.classList.toggle('is-pad', isPad);
     const label = isPad
-      ? 'Controller active (click to switch to Keyboard)'
-      : 'Keyboard active (click to switch to Controller)';
+      ? isMobile
+        ? 'Controller active (tap to switch to Touch Joysticks)'
+        : 'Controller active (click to switch to Keyboard)'
+      : isJoy
+        ? 'Touch Joysticks active (tap to switch to Controller)'
+        : 'Keyboard active (click to switch to Controller)';
     inputToggle.setAttribute('aria-label', label);
     inputToggle.title = label;
   }
@@ -429,7 +444,7 @@ export function createFpvUi({
   }
 
   setMode(initialMode || 'hold');
-  setInputMode(initialInputMode || 'keyboard');
+  setInputMode(initialInputMode || (isMobile ? 'joystick' : 'keyboard'));
   syncSettingsControls(localSettings, curMode);
 
   return {

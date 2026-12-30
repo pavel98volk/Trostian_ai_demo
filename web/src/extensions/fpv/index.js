@@ -80,6 +80,7 @@ function saveSettings(s) {
  */
 export function createExtension(ctx) {
   let disposed = false;
+  let isMobile = Boolean(ctx?.isMobile);
   let phase = 'modal'; // 'modal' | 'waiting_start' | 'flying'
   let modalOpen = false;
   let modalAbort = null;
@@ -89,10 +90,11 @@ export function createExtension(ctx) {
   let savedFar = 4000;
   let savedFov = 50;
 
-  let settings = loadSettings(Boolean(ctx.isMobile));
+  let settings = loadSettings(isMobile);
   let physics = null;
   let collisions = null;
   let input = null;
+  let touchPad = null;
   let effects = null;
   let groundDust = null;
   let lensPass = null;
@@ -220,17 +222,58 @@ export function createExtension(ctx) {
     ui.showStartPopup(parts.summary);
   }
 
-  function beginFlightFromWait({ autoArm = true } = {}) {
+  function syncTouchPadVisibility() {
+    if (!touchPad) return;
+    const shouldShow =
+      !disposed && phase !== 'modal' && input?.getInputMode() === 'joystick';
+    touchPad.setVisible(shouldShow);
+    touchPad.setInert(!shouldShow || Boolean(ui?.isSettingsOpen?.()));
+  }
+
+  function syncTouchPadForMode(mode) {
+    if (!touchPad) return;
+    if (mode === 'hold') {
+      touchPad.setControlOptions('left', {
+        springY: true,
+        restY: 0,
+        snapIfIdle: true,
+      });
+      return;
+    }
+    touchPad.setControlOptions('left', {
+      springY: false,
+      restY: -1,
+      snapIfIdle: false,
+    });
+    if (!touchPad.values.left?.active) {
+      if (physics?.state.armed) {
+        const y = Math.max(
+          -1,
+          Math.min(1, (0.05 + physics.state.throttleOut * 0.93) * 2 - 1)
+        );
+        touchPad.setValue('left', { x: 0, y });
+      } else {
+        touchPad.setValue('left', { x: 0, y: -1 });
+      }
+    }
+  }
+
+  function beginFlightFromWait({ autoArm = true, fromStick = false } = {}) {
     if (phase !== 'waiting_start' || disposed) return;
     phase = 'flying';
     ui?.hideStartPopup();
     ctx.sim.setPaused(false);
     if (autoArm && physics && input) {
-      const curThr = input.getInputMode() === 'keyboard' ? 0 : (input.poll(0, physics.state.mode).throttle01);
-      if (input.getInputMode() === 'keyboard') {
+      const mode = input.getInputMode();
+      if (mode === 'keyboard') {
         input.resetKeyboardThrottle(physics.state.mode === 'hold' ? 0.5 : 0.28);
+        physics.arm(0, ctx.terrain.sampleY);
+      } else if (mode === 'joystick' && fromStick) {
+        physics.arm(0, ctx.terrain.sampleY);
+      } else {
+        const curThr = input.poll(0, physics.state.mode).throttle01;
+        physics.arm(curThr, ctx.terrain.sampleY);
       }
-      physics.arm(curThr, ctx.terrain.sampleY);
     }
   }
 
@@ -239,6 +282,7 @@ export function createExtension(ctx) {
     physics.resetAt(spawnPosU, spawnYawRad);
     physics.state.aglM = Math.max(0, (spawnPosU.y - ctx.terrain.sampleY(spawnPosU.x, spawnPosU.z)) * 10.0);
     input?.resetKeyboardThrottle(physics.state.mode === 'hold' ? 0.5 : 0.28);
+    touchPad?.reset();
     effects?.reset();
     groundDust?.reset();
     physics.writeCameraPose(ctx.camera, getEffectiveTiltDeg(), 0, 0, 0);
@@ -251,6 +295,7 @@ export function createExtension(ctx) {
     if (!physics || !ui) return;
     physics.setMode(nextMode);
     ui.setMode(nextMode);
+    syncTouchPadForMode(nextMode);
     if (phase === 'waiting_start') {
       updateStartPopupText();
     }
@@ -271,6 +316,9 @@ export function createExtension(ctx) {
     }
     if (physics.state.armed) {
       physics.disarm();
+      if (input.getInputMode() === 'joystick' && physics.state.mode !== 'hold') {
+        touchPad?.reset('left');
+      }
     } else {
       const thr = input.getInputMode() === 'keyboard' ? 0 : input.poll(0, physics.state.mode).throttle01;
       physics.arm(thr, ctx.terrain.sampleY);
@@ -283,6 +331,7 @@ export function createExtension(ctx) {
     phase = 'modal';
     modalOpen = true;
     input?.setEnabled(false);
+    syncTouchPadVisibility();
     ui?.hideStartPopup();
     if (prevPhase === 'flying') {
       ctx.sim.setPaused(true);
@@ -313,6 +362,7 @@ export function createExtension(ctx) {
           updateStartPopupText();
         }
       }
+      syncTouchPadVisibility();
       return res;
     }
 
@@ -326,16 +376,18 @@ export function createExtension(ctx) {
         updateStartPopupText();
       }
     }
+    syncTouchPadVisibility();
     return null;
   }
 
   async function handleInputModeToggle() {
     if (!input || !ui || modalOpen) return;
-    if (input.getInputMode() === 'keyboard') {
+    if (input.getInputMode() !== 'controller') {
       const gp = input.resolveActiveGamepad();
       if (gp && input.hasSavedProfile(gp.id)) {
         input.setInputMode('controller');
         ui.setInputMode('controller');
+        syncTouchPadVisibility();
         if (phase === 'waiting_start') {
           setFlightMode('acro');
           updateStartPopupText();
@@ -344,8 +396,11 @@ export function createExtension(ctx) {
         await openControllerWizardModal({ fromChooser: false });
       }
     } else {
-      input.setInputMode('keyboard');
-      ui.setInputMode('keyboard');
+      const nextMode = isMobile ? 'joystick' : 'keyboard';
+      input.setInputMode(nextMode);
+      ui.setInputMode(nextMode);
+      syncTouchPadForMode(physics?.state.mode || 'hold');
+      syncTouchPadVisibility();
       if (phase === 'waiting_start') {
         setFlightMode('hold');
         updateStartPopupText();
@@ -358,12 +413,13 @@ export function createExtension(ctx) {
       phase = 'modal';
       modalOpen = true;
       input?.setEnabled(false);
+      syncTouchPadVisibility();
 
       const ctrl = new AbortController();
       modalAbort = ctrl;
       let choice = null;
       try {
-        choice = await showFpvInputChooser({ allowCancel: true, signal: ctrl.signal });
+        choice = await showFpvInputChooser({ allowCancel: true, isMobile, signal: ctrl.signal });
       } finally {
         if (modalAbort === ctrl) modalAbort = null;
         modalOpen = false;
@@ -376,9 +432,9 @@ export function createExtension(ctx) {
         return;
       }
 
-      if (choice === 'keyboard') {
-        input.setInputMode('keyboard');
-        ui.setInputMode('keyboard');
+      if (choice === 'keyboard' || choice === 'joystick') {
+        input.setInputMode(choice);
+        ui.setInputMode(choice);
         setFlightMode('hold');
         break;
       }
@@ -398,6 +454,7 @@ export function createExtension(ctx) {
     if (disposed) return;
     phase = 'waiting_start';
     lastArmSwitch = null;
+    syncTouchPadVisibility();
     updateStartPopupText();
   }
 
@@ -414,6 +471,7 @@ export function createExtension(ctx) {
 
     async mount(mountCtx, payload = {}) {
       disposed = false;
+      isMobile = Boolean(mountCtx.isMobile);
 
       // 1. Snapshot camera & pause state; immediately pause the simulation
       savedPaused = mountCtx.sim.isPaused();
@@ -450,7 +508,44 @@ export function createExtension(ctx) {
       syncWeatherSnowWind();
       physics.writeCameraPose(mountCtx.camera, getEffectiveTiltDeg(), 0, 0, 0);
 
-      input = createFpvInput();
+      touchPad = isMobile
+        ? mountCtx.ui.createTouchJoysticks({
+            id: 'fpv-touch-pad',
+            className: 'fpv-touch-pad',
+            visible: false,
+            bottom: 112,
+            landscapeBottom: 26,
+            edgeInset: 12,
+            zIndex: 18,
+            collapsible: false,
+            controls: [
+              {
+                id: 'left',
+                type: 'stick',
+                position: 'left',
+                size: 136,
+                knobSize: 54,
+                springX: true,
+                springY: true,
+                restX: 0,
+                restY: 0,
+                label: 'THR / YAW',
+              },
+              {
+                id: 'right',
+                type: 'stick',
+                position: 'right',
+                size: 136,
+                knobSize: 54,
+                spring: true,
+                restX: 0,
+                restY: 0,
+                label: 'PITCH / ROLL',
+              },
+            ],
+          })
+        : null;
+      input = createFpvInput({ isMobile, touchPad });
       effects = createFpvEffects({ isMobile: mountCtx.isMobile });
       effects.setEnabled(settings.closePassFx);
       groundDust = createFpvGroundDust(mountCtx.scene, { isMobile: mountCtx.isMobile });
@@ -459,6 +554,7 @@ export function createExtension(ctx) {
       ui = createFpvUi({
         topBarSlot: mountCtx.ui.topBarSlot,
         uiRoot: mountCtx.ui.root,
+        isMobile,
         initialMode: physics.state.mode,
         initialInputMode: input.getInputMode(),
         settings,
@@ -477,6 +573,7 @@ export function createExtension(ctx) {
           effects?.setEnabled(settings.closePassFx);
           applyFov(settings.fovH);
         },
+        onSettingsOpenChange: () => syncTouchPadVisibility(),
         onStartNow: () => beginFlightFromWait({ autoArm: true }),
         onReset: () => resetDrone(),
       });
@@ -501,7 +598,7 @@ export function createExtension(ctx) {
         },
         {
           id: 'fpv-reset-drone',
-          label: 'Reset Drone (R)',
+          label: isMobile ? 'Reset Drone' : 'Reset Drone (R)',
           iconSvg: RESET_ICON_SVG,
           onClick: () => resetDrone(),
         },
@@ -546,7 +643,10 @@ export function createExtension(ctx) {
         lastArmSwitch = inp.armSwitchState;
 
         if (inp.armTogglePressed || armSwitchTurnedOn || inp.flyUpActive) {
-          beginFlightFromWait({ autoArm: true });
+          beginFlightFromWait({
+            autoArm: true,
+            fromStick: Boolean(inp.flyUpActive && !inp.armTogglePressed && !armSwitchTurnedOn),
+          });
           syncWeatherSnowWind();
           physics.writeCameraPose(ctx.camera, getEffectiveTiltDeg(), 0, 0, 0);
           ui.updateStatus(dt, physics.state);
@@ -577,7 +677,16 @@ export function createExtension(ctx) {
 
       // Step 240 Hz 5-inch physics + full world collisions + weather wind forces
       const curWeather = ctx.environment?.getWeather?.() || 'clear';
+      const wasCrashed = physics.state.crashed;
       const impact = physics.step(dt, inp, collisions, curWeather);
+      if (
+        !wasCrashed &&
+        physics.state.crashed &&
+        input.getInputMode() === 'joystick' &&
+        physics.state.mode !== 'hold'
+      ) {
+        touchPad?.reset('left');
+      }
       syncWeatherSnowWind();
       if (impact.hit) {
         effects.triggerImpact(impact.severity, impact.speed);
@@ -670,6 +779,8 @@ export function createExtension(ctx) {
       lensPass = null;
       input?.dispose();
       input = null;
+      touchPad?.destroy();
+      touchPad = null;
       collisions?.dispose();
       collisions = null;
       physics = null;

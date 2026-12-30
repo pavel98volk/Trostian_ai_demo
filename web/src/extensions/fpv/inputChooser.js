@@ -3,9 +3,9 @@ import './fpv.css';
 /**
  * Displays a compact centered split left/right input chooser modal (not fullscreen)
  * over the paused diorama.
- * Resolves to `'keyboard'`, `'controller'`, or `null` if cancelled.
+ * Resolves to `'keyboard'`, `'joystick'`, `'controller'`, or `null` if cancelled.
  */
-export function showFpvInputChooser({ allowCancel = true, signal = null } = {}) {
+export function showFpvInputChooser({ allowCancel = true, isMobile = false, signal = null } = {}) {
   return new Promise((resolve) => {
     if (signal?.aborted) {
       resolve(null);
@@ -18,17 +18,31 @@ export function showFpvInputChooser({ allowCancel = true, signal = null } = {}) 
     backdrop.setAttribute('aria-modal', 'true');
     backdrop.setAttribute('aria-label', 'Choose FPV Control Method');
 
-    const card = document.createElement('div');
-    card.className = 'fpv-chooser';
-    card.innerHTML = `
-      <div class="fpv-chooser-header">
-        <div class="fpv-chooser-title-wrap">
-          <span class="fpv-chooser-eyebrow">FPV Drone Mode</span>
-          <h2 class="fpv-chooser-heading">Choose your controls</h2>
-        </div>
-        ${allowCancel ? '<button type="button" class="fpv-modal-close" aria-label="Exit FPV Drone" title="Exit FPV">&times;</button>' : ''}
-      </div>
-      <div class="fpv-chooser-split">
+    const primaryChoice = isMobile ? 'joystick' : 'keyboard';
+    const primaryCardHtml = isMobile
+      ? `
+        <button type="button" class="fpv-choice fpv-choice-kb fpv-choice-joy" data-choice="joystick">
+          <div class="fpv-choice-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="7" cy="12" r="4.5" />
+              <circle cx="7" cy="12" r="1.4" fill="currentColor" stroke="none" />
+              <line x1="7" y1="8.7" x2="7" y2="9.7" />
+              <line x1="7" y1="14.3" x2="7" y2="15.3" />
+              <line x1="3.7" y1="12" x2="4.7" y2="12" />
+              <line x1="9.3" y1="12" x2="10.3" y2="12" />
+              <circle cx="17" cy="12" r="4.5" />
+              <circle cx="17" cy="12" r="1.4" fill="currentColor" stroke="none" />
+              <line x1="17" y1="8.7" x2="17" y2="9.7" />
+              <line x1="17" y1="14.3" x2="17" y2="15.3" />
+              <line x1="13.7" y1="12" x2="14.7" y2="12" />
+              <line x1="19.3" y1="12" x2="20.3" y2="12" />
+            </svg>
+          </div>
+          <div class="fpv-choice-title">Touch Joysticks</div>
+          <p class="fpv-choice-desc">Dual on-screen sticks · Instant flight in Hold, Angle &amp; Acro modes.</p>
+          <span class="fpv-choice-cta">Fly with Joysticks</span>
+        </button>`
+      : `
         <button type="button" class="fpv-choice fpv-choice-kb" data-choice="keyboard">
           <div class="fpv-choice-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -46,7 +60,20 @@ export function showFpvInputChooser({ allowCancel = true, signal = null } = {}) 
           <div class="fpv-choice-title">Keyboard</div>
           <p class="fpv-choice-desc">WASD + Arrows / Space · Instant flight in Hold, Angle &amp; Acro modes.</p>
           <span class="fpv-choice-cta">Fly with Keyboard</span>
-        </button>
+        </button>`;
+
+    const card = document.createElement('div');
+    card.className = 'fpv-chooser';
+    card.innerHTML = `
+      <div class="fpv-chooser-header">
+        <div class="fpv-chooser-title-wrap">
+          <span class="fpv-chooser-eyebrow">FPV Drone Mode</span>
+          <h2 class="fpv-chooser-heading">Choose your controls</h2>
+        </div>
+        ${allowCancel ? '<button type="button" class="fpv-modal-close" aria-label="Exit FPV Drone" title="Exit FPV">&times;</button>' : ''}
+      </div>
+      <div class="fpv-chooser-split">
+        ${primaryCardHtml}
 
         <button type="button" class="fpv-choice fpv-choice-pad" data-choice="controller">
           <div class="fpv-choice-icon" aria-hidden="true">
@@ -69,7 +96,7 @@ export function showFpvInputChooser({ allowCancel = true, signal = null } = {}) 
 
     let done = false;
     const closeBtn = card.querySelector('.fpv-modal-close');
-    const kbBtn = card.querySelector('[data-choice="keyboard"]');
+    const primaryBtn = card.querySelector(`[data-choice="${primaryChoice}"]`);
     const padBtn = card.querySelector('[data-choice="controller"]');
 
     const onAbort = () => finish(null, { immediate: true });
@@ -104,7 +131,7 @@ export function showFpvInputChooser({ allowCancel = true, signal = null } = {}) 
     if (closeBtn) {
       closeBtn.addEventListener('click', () => finish(null));
     }
-    kbBtn?.addEventListener('click', () => finish('keyboard'));
+    primaryBtn?.addEventListener('click', () => finish(primaryChoice));
     padBtn?.addEventListener('click', () => finish('controller'));
 
     // Slight entrance animation

@@ -10,18 +10,24 @@ function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-function loadStore() {
+function applyDeadband(v, db) {
+  const abs = Math.abs(v);
+  if (abs <= db) return 0;
+  return (v < 0 ? -1 : 1) * ((abs - db) / Math.max(0.01, 1 - db));
+}
+
+function loadStore(defaultNonPadMode = 'keyboard') {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { inputMode: 'keyboard', profiles: {}, lastGamepadId: '' };
+    if (!raw) return { inputMode: defaultNonPadMode, profiles: {}, lastGamepadId: '' };
     const parsed = JSON.parse(raw);
     return {
-      inputMode: parsed?.inputMode === 'controller' ? 'controller' : 'keyboard',
+      inputMode: parsed?.inputMode === 'controller' ? 'controller' : defaultNonPadMode,
       profiles: parsed?.profiles && typeof parsed.profiles === 'object' ? parsed.profiles : {},
       lastGamepadId: typeof parsed?.lastGamepadId === 'string' ? parsed.lastGamepadId : '',
     };
   } catch {
-    return { inputMode: 'keyboard', profiles: {}, lastGamepadId: '' };
+    return { inputMode: defaultNonPadMode, profiles: {}, lastGamepadId: '' };
   }
 }
 
@@ -118,11 +124,12 @@ export function listConnectedGamepads() {
 }
 
 /**
- * Manages Keyboard + Gamepad API input polling, calibration profiles,
- * and human-readable prompt labels for the ready-to-start popup.
+ * Manages Keyboard, Touch Joystick, and Gamepad API input polling, calibration
+ * profiles, and human-readable prompt labels for the ready-to-start popup.
  */
-export function createFpvInput() {
-  const store = loadStore();
+export function createFpvInput({ isMobile = false, touchPad = null } = {}) {
+  const defaultNonPadMode = isMobile ? 'joystick' : 'keyboard';
+  const store = loadStore(defaultNonPadMode);
   let inputMode = store.inputMode;
   let activeGamepadIndex = -1;
   let activeGamepadId = store.lastGamepadId || '';
@@ -231,7 +238,7 @@ export function createFpvInput() {
   }
 
   function setInputMode(mode) {
-    inputMode = mode === 'controller' ? 'controller' : 'keyboard';
+    inputMode = mode === 'controller' ? 'controller' : defaultNonPadMode;
     store.inputMode = inputMode;
     saveStore(store);
   }
@@ -291,6 +298,7 @@ export function createFpvInput() {
 
   function getArmLabel() {
     if (inputMode === 'keyboard') return 'F';
+    if (inputMode === 'joystick') return 'ARM';
     const gp = resolveActiveGamepad();
     const prof = gp ? getProfile(gp.id) : activeGamepadId ? getProfile(activeGamepadId) : null;
     if (!prof?.arm) return 'ARM';
@@ -300,6 +308,20 @@ export function createFpvInput() {
   }
 
   function getStartPromptParts(flightMode) {
+    if (inputMode === 'joystick') {
+      if (flightMode === 'hold') {
+        return {
+          armText: 'ARM',
+          flyUpText: 'Left Stick Up',
+          summary: 'Tap ARM or push Left Stick up to start',
+        };
+      }
+      return {
+        armText: 'ARM',
+        flyUpText: 'Left Stick Up',
+        summary: 'Tap ARM or push Throttle (left stick) up to start',
+      };
+    }
     if (inputMode === 'keyboard') {
       const flyUpKey = flightMode === 'hold' ? 'Space' : 'W';
       return {
@@ -430,6 +452,44 @@ export function createFpvInput() {
         out.armTogglePressed = true;
         armKeyLatched = false;
       }
+      return out;
+    }
+
+    // ── Touch Joystick Mode (Mobile) ────────────────────────────────────────
+    if (inputMode === 'joystick') {
+      out.gamepadConnected = false;
+      out.activeGamepadName = '';
+      if (enabled && armKeyLatched) {
+        out.armTogglePressed = true;
+        armKeyLatched = false;
+      }
+      if (!enabled || !touchPad) {
+        out.throttle01 = 0;
+        out.throttleCentered = 0;
+        out.yaw = 0;
+        out.pitch = 0;
+        out.roll = 0;
+        return out;
+      }
+      const left = touchPad.values.left;
+      const right = touchPad.values.right;
+      const JOY_ROTATION_SCALE = 0.5;
+      out.yaw = applyDeadband(left ? left.x : 0, 0.05) * JOY_ROTATION_SCALE;
+      out.pitch = applyDeadband(right ? right.y : 0, 0.05) * JOY_ROTATION_SCALE;
+      out.roll = applyDeadband(right ? right.x : 0, 0.05) * JOY_ROTATION_SCALE;
+      if (flightMode === 'hold') {
+        const tc = applyDeadband(left ? left.y : 0, 0.06);
+        out.throttleCentered = tc;
+        out.throttle01 = clamp((tc + 1) * 0.5, 0, 1);
+        out.flyUpActive = Boolean(left?.active) && tc > 0.30;
+      } else {
+        const rawT = clamp(((left ? left.y : -1) + 1) * 0.5, 0, 1);
+        const t01 = rawT <= 0.05 ? 0 : rawT >= 0.98 ? 1 : (rawT - 0.05) / 0.93;
+        out.throttle01 = t01;
+        out.throttleCentered = t01 * 2 - 1;
+        out.flyUpActive = Boolean(left?.active) && t01 > 0.30;
+      }
+      spaceLatchedInWait = false;
       return out;
     }
 
